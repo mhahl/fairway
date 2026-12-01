@@ -1,0 +1,170 @@
+"""Tests for BehavioralEngine: cross-node aggregation, escalation, /24 subnet, static asset skip."""
+
+import time
+
+
+def _ev(ip="198.51.100.10", path="/", status=200, ts=None, rule_id="", action="allow", ref_id="", query=""):
+    return {
+        "ts": ts if ts is not None else int(time.time()),
+        "ip": ip,
+        "host": "app.example.com",
+        "method": "GET",
+        "path": path,
+        "query": query,
+        "status": status,
+        "latency_ms": 2,
+        "ua": "Mozilla/5.0",
+        "rule_id": rule_id,
+        "action": action,
+        "ref_id": ref_id,
+    }
+
+
+def test_cross_node_404_probing_and_static_asset_skip(sarissa_ctx):
+    db = sarissa_ctx["db"]
+    engine = sarissa_ctx["engine"]
+    now = int(time.time())
+
+    # 25 static-asset 404s must NOT trigger 404_probing (ignore_static_assets=true)
+    engine.process_batch(
+        "edge-1",
+        [_ev(ip="198.51.100.11", path=f"/assets/img-{i}.png", status=404, ts=now + i) for i in range(25)],
+    )
+    assert (
+        db.get_sarissa_conn().execute(
+            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.11'"
+        ).fetchone()[0]
+        == 0
+    )
+
+    # 10 non-static distinct 404s from edge-1 + 10 from edge-2 -> triggers ban (threshold=20)
+    engine.process_batch(
+        "edge-1",
+        [_ev(ip="198.51.100.20", path=f"/admin-{i}", status=404, ts=now + i) for i in range(10)],
+    )
+    assert (
+        db.get_sarissa_conn().execute(
+            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.20'"
+        ).fetchone()[0]
+        == 0
+    )
+    engine.process_batch(
+        "edge-2",
+        [_ev(ip="198.51.100.20", path=f"/secret-{i}", status=404, ts=now + 10 + i) for i in range(10)],
+    )
+    dec = db.get_sarissa_conn().execute(
+        "SELECT scenario, source, offense_count, expires_at, created_at FROM decisions WHERE target = '198.51.100.20'"
+    ).fetchone()
+    assert dec is not None
+    assert dec["scenario"] == "http_404_probing"
+    assert dec["source"] == "scenario"
+    assert dec["offense_count"] == 1
+    assert dec["expires_at"] - dec["created_at"] == 14400
+
+
+def test_repeat_offender_escalation_and_7d_cap(sarissa_ctx):
+    db = sarissa_ctx["db"]
+    engine = sarissa_ctx["engine"]
+    now = int(time.time())
+    ip = "198.51.100.30"
+
+    # Offense 1: instant_ban rule (base 86400s -> 1x = 86400s)
+    engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now, rule_id="rule_env_probe", action="blocked", ref_id="sr-11111111")])
+    d1 = db.get_sarissa_conn().execute(
+        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
+    ).fetchone()
+    assert d1["offense_count"] == 1
+    assert d1["expires_at"] - d1["created_at"] == 86400
+
+    # Simulate expiry/removal and 2nd offense within 24h -> 4x = 345600s
+    with db.sarissa_tx() as conn:
+        conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
+    engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now + 100, rule_id="rule_env_probe", action="blocked", ref_id="sr-22222222")])
+    d2 = db.get_sarissa_conn().execute(
+        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
+    ).fetchone()
+    assert d2["offense_count"] == 2
+    assert d2["expires_at"] - d2["created_at"] == 345600
+
+    # 3rd offense -> 12x * 86400 = 1,036,800s -> capped at 7d = 604800s
+    with db.sarissa_tx() as conn:
+        conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
+    engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now + 200, rule_id="rule_env_probe", action="blocked", ref_id="sr-33333333")])
+    d3 = db.get_sarissa_conn().execute(
+        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
+    ).fetchone()
+    assert d3["offense_count"] == 3
+    assert d3["expires_at"] - d3["created_at"] == 604800
+
+
+def test_block_and_count_and_all_behavioral_scenarios(sarissa_ctx):
+    db = sarissa_ctx["db"]
+    engine = sarissa_ctx["engine"]
+    now = int(time.time())
+
+    # block_and_count: threshold 3 for rule_sqli_xss_query
+    ip_sqli = "198.51.100.40"
+    for i in range(2):
+        engine.process_batch("edge-1", [_ev(ip=ip_sqli, path="/s", query="q=union+select", status=403, ts=now + i, rule_id="rule_sqli_xss_query", action="blocked", ref_id=f"sr-aa00000{i}")])
+    assert db.get_sarissa_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = ?", (ip_sqli,)).fetchone()[0] == 0
+    engine.process_batch("edge-1", [_ev(ip=ip_sqli, path="/s", query="q=union+select", status=403, ts=now + 2, rule_id="rule_sqli_xss_query", action="blocked", ref_id="sr-aa000002")])
+    assert db.get_sarissa_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_sqli,)).fetchone()["scenario"] == "rule_sqli_xss_query"
+
+    # auth_bruteforce: threshold 10 on status 401/403 with rule_id="" and action="allow"
+    ip_auth = "198.51.100.41"
+    engine.process_batch("edge-1", [_ev(ip=ip_auth, path="/login", status=401, ts=now + i) for i in range(10)])
+    assert db.get_sarissa_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_auth,)).fetchone()["scenario"] == "http_auth_bruteforce"
+
+    # 5xx_abuse: threshold 15
+    ip_5xx = "198.51.100.42"
+    engine.process_batch("edge-1", [_ev(ip=ip_5xx, path="/api/crash", status=502, ts=now + i) for i in range(15)])
+    assert db.get_sarissa_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_5xx,)).fetchone()["scenario"] == "http_5xx_abuse"
+
+    # Allowlisted IP is never banned
+    ip_allow = "10.0.0.55"
+    engine.process_batch("edge-1", [_ev(ip=ip_allow, path="/.env", status=403, ts=now, rule_id="rule_env_probe", action="blocked")])
+    assert db.get_sarissa_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = ?", (ip_allow,)).fetchone()[0] == 0
+
+
+def test_opt_in_subnet_escalation_and_allowlist_skip(sarissa_ctx):
+    db = sarissa_ctx["db"]
+    cache = sarissa_ctx["cache"]
+    engine = sarissa_ctx["engine"]
+    now = int(time.time())
+
+    db.set_setting("subnet_escalation_enabled", "true")
+
+    # 5 distinct IPs in 203.0.113.0/24 trigger /24 CIDR ban
+    for i in range(1, 6):
+        engine.process_batch(
+            "edge-1",
+            [_ev(ip=f"203.0.113.{i}", path="/.env", status=403, ts=now + i, rule_id="rule_env_probe", action="blocked", ref_id=f"sr-sub0000{i}")],
+        )
+
+    cidr_row = db.get_sarissa_conn().execute(
+        "SELECT scope, scenario, expires_at, created_at FROM decisions WHERE target = '203.0.113.0/24'"
+    ).fetchone()
+    assert cidr_row is not None
+    assert cidr_row["scope"] == "cidr"
+    assert cidr_row["scenario"] == "subnet_escalation"
+    assert cidr_row["expires_at"] - cidr_row["created_at"] == 7200
+
+    # Subnet overlapping an allowlisted IP MUST NOT be escalated to /24
+    with db.sarissa_tx() as conn:
+        conn.execute(
+            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.250/32', 'allow', 'vip', ?)",
+            (now,),
+        )
+    cache.mark_dirty()
+
+    for i in range(1, 6):
+        engine.process_batch(
+            "edge-1",
+            [_ev(ip=f"198.51.100.{100 + i}", path="/.env", status=403, ts=now + i, rule_id="rule_env_probe", action="blocked")],
+        )
+    assert (
+        db.get_sarissa_conn().execute(
+            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.0/24'"
+        ).fetchone()[0]
+        == 0
+    )

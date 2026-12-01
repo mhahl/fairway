@@ -1,0 +1,90 @@
+{% extends 'base.html' %}
+{% from 'partials/_icons.html' import icon %}
+
+{% block content %}
+<div class="space-y-4" x-data="{ enrollModal: false, nodeName: 'edge-eu-01', variant: 'base' }">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p class="text-xs text-base-content/55">Manage Caddy edge instances enrolled in your Sarissa perimeter.</p>
+    </div>
+    <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
+      {{ icon('plus', 'w-4 h-4') }} Enroll New Caddy Node
+    </button>
+  </div>
+
+  <div
+    id="nodes-table-wrap"
+    hx-get="{{ url_for('ui.partial_nodes_table') }}"
+    hx-trigger="every 10s"
+    hx-swap="innerHTML"
+  >
+    {% include 'partials/nodes_table.html' %}
+  </div>
+
+  <!-- Enroll New Caddy Node Wizard Modal -->
+  <div x-show="enrollModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+    <div @click.outside="enrollModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-base-content/10 pb-3">
+        <div>
+          <h3 class="text-base font-semibold">Enroll New Caddy Security Engine</h3>
+          <p class="text-xs text-base-content/55">Drop-in deployment with zero extra volumes</p>
+        </div>
+        <button type="button" @click="enrollModal = false" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs font-medium text-base-content/75">Node Name</label>
+          <input type="text" x-model="nodeName" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label class="text-xs font-medium text-base-content/75">Image Variant</label>
+          <select x-model="variant" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="base">Base (sarissa-caddy:latest)</option>
+            <option value="cloudflare">Cloudflare DNS (latest-cloudflare)</option>
+            <option value="desec">deSEC DNS (latest-desec)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="space-y-4 text-xs">
+        <!-- Step 1 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold">1. Docker Compose / Environment Variables</span>
+            <button type="button" @click="copyText($refs.step1.innerText, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+          </div>
+          <pre x-ref="step1" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code x-text="`services:
+  caddy:
+    image: ghcr.io/mhahl/sarissa-caddy:${variant === 'base' ? 'latest' : 'latest-' + variant}
+    environment:
+      SARISSA_URL: {{ public_url }}
+      SARISSA_ENROLL_TOKEN: {{ enroll_token }}
+      SARISSA_NODE_NAME: ${nodeName || 'edge-01'}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data`"></code></pre>
+        </div>
+
+        <!-- Step 2 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold">2. Add 1 Line to Caddyfile</span>
+            <button type="button" @click="copyText($refs.step2.innerText, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+          </div>
+          <pre x-ref="step2" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code>example.com {
+    sarissa
+    reverse_proxy app:8080
+}</code></pre>
+        </div>
+
+        <!-- Step 3 -->
+        <div class="space-y-1">
+          <div class="font-semibold">3. Start &amp; Confirm Online</div>
+          <p class="text-base-content/60">Run <code class="font-mono bg-base-200 px-1.5 py-0.5 rounded">docker compose up -d</code> — the node will automatically enroll, store credentials in <code class="font-mono">/data/sarissa/credentials.json</code>, and appear Online above.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

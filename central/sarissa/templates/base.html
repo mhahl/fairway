@@ -1,0 +1,336 @@
+{% from 'partials/_icons.html' import icon %}
+<!doctype html>
+<html lang="en" data-theme="sarissa-dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{{ page_title }} · Sarissa Console</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='sarissa.svg') }}">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('sarissa-theme');
+        if (t === 'sarissa-light' || t === 'sarissa-dark') {
+          document.documentElement.setAttribute('data-theme', t);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='vendor/htmx.min.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='vendor/alpine.min.js') }}"></script>
+  {% block head_extra %}{% endblock %}
+</head>
+<body
+  class="min-h-screen bg-base-300 text-base-content"
+  x-data="sarissaShell()"
+  @keydown.window="handleShortcut($event)"
+  @showtoast.window="addToast($event.detail)"
+  @show-toast.window="addToast($event.detail)"
+>
+  <div class="drawer lg:drawer-open min-h-screen">
+    <input id="sarissa-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
+
+    <div class="drawer-content flex flex-col min-w-0">
+      <!-- Sticky Glassmorphic Topbar -->
+      <header class="sticky top-0 z-30 h-14 backdrop-blur-md bg-base-200/80 border-b border-base-content/10 px-4 lg:px-6 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <label for="sarissa-drawer" class="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Open menu">
+            {{ icon('menu', 'w-5 h-5') }}
+          </label>
+          <div class="flex items-center gap-2 text-sm truncate">
+            <span class="text-base-content/45 hidden sm:inline">Sarissa</span>
+            <span class="text-base-content/30 hidden sm:inline">/</span>
+            <h1 class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</h1>
+          </div>
+        </div>
+
+        <!-- Global Quick Search (/) -->
+        <form action="{{ url_for('ui.global_search') }}" method="get" class="hidden md:flex items-center flex-1 max-w-md">
+          <div class="relative w-full">
+            <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">
+              {{ icon('search', 'w-4 h-4') }}
+            </span>
+            <input
+              x-ref="globalSearch"
+              type="text"
+              name="q"
+              value="{{ request.args.get('q', '') }}"
+              placeholder="Jump to IP, CIDR, host, or sr-... Ref ID"
+              class="input input-sm w-full pl-9 pr-10 bg-base-100 border border-base-content/10 focus:border-primary/60 focus:outline-none text-xs font-mono"
+            >
+            <kbd class="kbd kbd-xs absolute right-2.5 top-1/2 -translate-y-1/2 bg-base-200 border-base-content/15 text-base-content/50">/</kbd>
+          </div>
+        </form>
+
+        <!-- Right Controls -->
+        <div class="flex items-center gap-2 shrink-0">
+          {% if page in ('overview', 'alerts') %}
+          <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 hidden sm:inline-flex">
+            {% for rk in ('1h', '24h', '7d') %}
+            <a
+              href="?range={{ rk }}"
+              class="px-2.5 py-1 text-xs font-medium rounded-md transition-colors {{ 'bg-primary text-primary-content' if range_key == rk else 'text-base-content/60 hover:text-base-content' }}"
+            >{{ rk }}</a>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <div
+            class="flex items-center gap-2 px-2.5 py-1 rounded-full text-xs border {{ 'bg-warning/10 border-warning/25 text-warning' if fleet_has_stale else 'bg-success/10 border-success/25 text-success' }}"
+            title="Active Fleet Sync ETag"
+          >
+            <span class="relative flex h-2 w-2">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 {{ 'bg-warning' if fleet_has_stale else 'bg-success' }}"></span>
+              <span class="relative inline-flex rounded-full h-2 w-2 {{ 'bg-warning' if fleet_has_stale else 'bg-success' }}"></span>
+            </span>
+            <span class="hidden sm:inline font-medium">{{ 'Node Stale' if fleet_has_stale else 'Fleet Synced' }}</span>
+            <span class="text-base-content/40 hidden xl:inline">·</span>
+            <span class="tabular-mono text-[11px] hidden xl:inline">{{ fleet_etag }}</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+
+    <!-- CrowdSec-Style Left Sidebar -->
+    <div class="drawer-side z-40">
+      <label for="sarissa-drawer" class="drawer-overlay"></label>
+      <aside
+        class="bg-base-200 border-r border-base-content/10 flex flex-col justify-between min-h-full transition-all duration-200"
+        :class="collapsed ? 'w-16' : 'w-64'"
+      >
+        <div>
+          <!-- Brand Header -->
+          <div class="h-14 px-3.5 flex items-center justify-between border-b border-base-content/10">
+            <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-2.5 min-w-0">
+              <img src="{{ url_for('static', filename='sarissa.svg') }}" alt="Sarissa" class="w-8 h-8 shrink-0">
+              <div x-show="!collapsed" class="flex items-center gap-2 truncate">
+                <span class="font-bold tracking-tight text-base">Sarissa</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">v{{ sarissa_version }}</span>
+              </div>
+            </a>
+            <button
+              type="button"
+              @click="toggleCollapse()"
+              class="hidden lg:flex btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-base-content"
+              title="Toggle sidebar"
+            >
+              <span class="transition-transform" :class="collapsed ? 'rotate-180' : ''">{{ icon('chevron-left', 'w-4 h-4') }}</span>
+            </button>
+          </div>
+
+          <!-- Grouped Navigation -->
+          <nav class="p-2.5 space-y-5 text-sm">
+            <div>
+              <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Monitoring</div>
+              <ul class="space-y-0.5">
+                <li>
+                  <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'overview' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    {{ icon('activity') }}
+                    <span x-show="!collapsed" class="truncate">Overview</span>
+                  </a>
+                </li>
+                <li>
+                  <a href="{{ url_for('ui.alerts') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'alerts' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    <span class="flex items-center gap-3 min-w-0">{{ icon('alert') }}<span x-show="!collapsed" class="truncate">Alerts</span></span>
+                    <span x-show="!collapsed" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded-full bg-warning/15 text-warning border border-warning/25">{{ nav_alerts_24h }}</span>
+                  </a>
+                </li>
+                <li>
+                  <a href="{{ url_for('ui.logs') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'logs' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    {{ icon('terminal') }}
+                    <span x-show="!collapsed" class="truncate">Access Logs</span>
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Protection</div>
+              <ul class="space-y-0.5">
+                <li>
+                  <a href="{{ url_for('ui.decisions') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'decisions' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    <span class="flex items-center gap-3 min-w-0">{{ icon('ban') }}<span x-show="!collapsed" class="truncate">Decisions</span></span>
+                    <span x-show="!collapsed" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded-full bg-error/15 text-error border border-error/25">{{ nav_decisions_active }}</span>
+                  </a>
+                </li>
+                <li>
+                  <a href="{{ url_for('ui.blocklists') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'blocklists' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    {{ icon('layers') }}
+                    <span x-show="!collapsed" class="truncate">Blocklists</span>
+                  </a>
+                </li>
+                <li>
+                  <a href="{{ url_for('ui.rules') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'rules' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    {{ icon('sliders') }}
+                    <span x-show="!collapsed" class="truncate">Rules &amp; Scenarios</span>
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Infrastructure</div>
+              <ul class="space-y-0.5">
+                <li>
+                  <a href="{{ url_for('ui.nodes') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'nodes' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    <span class="flex items-center gap-3 min-w-0">{{ icon('server') }}<span x-show="!collapsed" class="truncate">Security Engines</span></span>
+                    <span x-show="!collapsed" class="flex items-center gap-1.5 text-[11px] tabular-mono px-1.5 py-0.5 rounded-full bg-success/15 text-success border border-success/25">
+                      <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span>
+                      {{ nav_online_nodes }}/{{ nav_total_nodes }}
+                    </span>
+                  </a>
+                </li>
+                <li>
+                  <a href="{{ url_for('ui.settings') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'settings' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    {{ icon('settings') }}
+                    <span x-show="!collapsed" class="truncate">Settings</span>
+                  </a>
+                </li>
+              </ul>
+            </div>
+          </nav>
+        </div>
+
+        <!-- Sidebar Footer: OIDC Admin + Theme Toggle + Sign Out -->
+        <div class="p-3 border-t border-base-content/10 space-y-2.5">
+          <div class="flex items-center gap-2.5" :class="collapsed ? 'justify-center' : ''">
+            <div class="w-8 h-8 rounded-full bg-primary/20 text-primary border border-primary/30 flex items-center justify-center text-xs font-bold shrink-0">
+              {{ admin_initials }}
+            </div>
+            <div x-show="!collapsed" class="min-w-0 flex-1">
+              <div class="text-xs font-medium truncate" title="{{ admin_user }}">{{ admin_user }}</div>
+              <div class="flex items-center gap-1.5 mt-0.5">
+                <span class="text-[10px] px-1.5 py-0.2 rounded bg-primary/15 text-primary border border-primary/25 font-medium">Admin</span>
+                {% if dev_no_auth %}
+                <span class="text-[10px] px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25">Dev</span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5" :class="collapsed ? 'flex-col' : ''">
+            <button
+              type="button"
+              @click="toggleTheme()"
+              class="btn btn-ghost btn-xs flex-1 border border-base-content/10 justify-center gap-1.5"
+              title="Switch theme"
+            >
+              <span x-show="theme === 'sarissa-dark'">{{ icon('sun', 'w-3.5 h-3.5') }}</span>
+              <span x-show="theme === 'sarissa-light'">{{ icon('moon', 'w-3.5 h-3.5') }}</span>
+              <span x-show="!collapsed" x-text="theme === 'sarissa-dark' ? 'Light' : 'Dark'"></span>
+            </button>
+            {% if not dev_no_auth %}
+            <a
+              href="/oauth2/sign_out"
+              class="btn btn-ghost btn-xs border border-base-content/10 text-base-content/65 hover:text-error"
+              title="Sign Out"
+            >
+              {{ icon('logout', 'w-3.5 h-3.5') }}
+              <span x-show="!collapsed">Sign out</span>
+            </a>
+            {% endif %}
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Slide-over Drawer Container (used by Alerts Inspector) -->
+  <div id="sarissa-slide-drawer"></div>
+
+  <!-- Fixed Bottom-Right Toast Stack -->
+  <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none">
+    <template x-for="toast in toasts" :key="toast.id">
+      <div
+        class="pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border bg-base-100/95 backdrop-blur shadow-lg text-sm"
+        :class="{
+          'border-success/35 text-success': toast.level === 'success',
+          'border-warning/35 text-warning': toast.level === 'warning',
+          'border-error/35 text-error': toast.level === 'error'
+        }"
+      >
+        <span class="text-base-content text-xs font-medium" x-text="toast.message"></span>
+        <button type="button" @click="removeToast(toast.id)" class="text-base-content/45 hover:text-base-content">&times;</button>
+      </div>
+    </template>
+  </div>
+
+  <script>
+    // Attach CSRF token automatically to all HTMX requests
+    document.addEventListener('htmx:configRequest', function (evt) {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      if (meta) {
+        evt.detail.headers['X-CSRF-Token'] = meta.getAttribute('content');
+      }
+    });
+
+    // Bridge HTMX HX-Trigger showToast -> Alpine toast stack
+    document.addEventListener('showToast', function (evt) {
+      window.dispatchEvent(new CustomEvent('showtoast', { detail: evt.detail }));
+    });
+
+    function sarissaShell() {
+      var savedTheme = 'sarissa-dark';
+      var savedCol = false;
+      try {
+        savedTheme = localStorage.getItem('sarissa-theme') || 'sarissa-dark';
+        savedCol = localStorage.getItem('sarissa-sidebar-collapsed') === '1';
+      } catch (e) {}
+      return {
+        mobileOpen: false,
+        collapsed: savedCol,
+        theme: savedTheme,
+        toasts: [],
+        toggleCollapse() {
+          this.collapsed = !this.collapsed;
+          try { localStorage.setItem('sarissa-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
+        },
+        toggleTheme() {
+          this.theme = this.theme === 'sarissa-dark' ? 'sarissa-light' : 'sarissa-dark';
+          document.documentElement.setAttribute('data-theme', this.theme);
+          try { localStorage.setItem('sarissa-theme', this.theme); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('sarissa-theme-changed', { detail: { theme: this.theme } }));
+        },
+        handleShortcut(e) {
+          if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+            if (this.$refs.globalSearch) {
+              e.preventDefault();
+              this.$refs.globalSearch.focus();
+            }
+          }
+        },
+        addToast(detail) {
+          if (!detail || !detail.message) return;
+          var id = Date.now() + Math.random();
+          this.toasts.push({ id: id, message: detail.message, level: detail.level || 'success' });
+          setTimeout(() => this.removeToast(id), 4000);
+        },
+        removeToast(id) {
+          this.toasts = this.toasts.filter(t => t.id !== id);
+        }
+      };
+    }
+
+    function copyText(txt, btn) {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(txt).then(function () {
+        window.dispatchEvent(new CustomEvent('showtoast', { detail: { message: 'Copied to clipboard', level: 'success' } }));
+        if (btn) {
+          var orig = btn.dataset.orig || btn.innerText;
+          btn.dataset.orig = orig;
+          btn.innerText = 'Copied!';
+          setTimeout(function () { btn.innerText = orig; }, 1500);
+        }
+      });
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

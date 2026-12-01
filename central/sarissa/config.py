@@ -1,0 +1,76 @@
+"""Configuration parsing from environment variables."""
+
+from dataclasses import dataclass
+import os
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass(frozen=True)
+class Config:
+    data_dir: str
+    seed_file: str
+    public_url: str
+    oidc_issuer_url: str
+    oidc_client_id: str
+    oidc_client_secret: str
+    oidc_cookie_secret: str
+    oidc_allowed_groups: str
+    oidc_email_domains: str
+    oidc_allowed_emails: str
+    dev_no_auth: bool
+    enroll_token: str
+    disable_background: bool
+
+    @classmethod
+    def from_env(cls, overrides: dict | None = None) -> "Config":
+        overrides = overrides or {}
+        default_seed = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "seed", "defaults.yaml")
+        )
+        return cls(
+            data_dir=overrides.get("data_dir", os.environ.get("SARISSA_DATA_DIR", "/data")),
+            seed_file=overrides.get(
+                "seed_file", os.environ.get("SARISSA_SEED_FILE", default_seed)
+            ),
+            public_url=overrides.get(
+                "public_url", os.environ.get("SARISSA_PUBLIC_URL", "http://localhost:5000")
+            ).rstrip("/"),
+            oidc_issuer_url=overrides.get(
+                "oidc_issuer_url", os.environ.get("SARISSA_OIDC_ISSUER_URL", "")
+            ),
+            oidc_client_id=overrides.get(
+                "oidc_client_id", os.environ.get("SARISSA_OIDC_CLIENT_ID", "")
+            ),
+            oidc_client_secret=overrides.get(
+                "oidc_client_secret", os.environ.get("SARISSA_OIDC_CLIENT_SECRET", "")
+            ),
+            oidc_cookie_secret=overrides.get(
+                "oidc_cookie_secret", os.environ.get("SARISSA_OIDC_COOKIE_SECRET", "")
+            ),
+            oidc_allowed_groups=overrides.get(
+                "oidc_allowed_groups", os.environ.get("SARISSA_OIDC_ALLOWED_GROUPS", "")
+            ),
+            oidc_email_domains=overrides.get(
+                "oidc_email_domains", os.environ.get("SARISSA_OIDC_EMAIL_DOMAINS", "*")
+            ),
+            oidc_allowed_emails=overrides.get(
+                "oidc_allowed_emails", os.environ.get("SARISSA_OIDC_ALLOWED_EMAILS", "")
+            ),
+            dev_no_auth=bool(
+                overrides.get("dev_no_auth", _env_bool("SARISSA_DEV_NO_AUTH", False))
+            ),
+            enroll_token=overrides.get(
+                "enroll_token", os.environ.get("SARISSA_ENROLL_TOKEN", "")
+            ),
+            disable_background=bool(
+                overrides.get(
+                    "disable_background", _env_bool("SARISSA_DISABLE_BACKGROUND", False)
+                )
+            ),
+        )

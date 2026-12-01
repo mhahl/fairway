@@ -1,0 +1,91 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+  {% if logs %}
+  <div class="overflow-x-auto">
+    <table class="table table-xs w-full">
+      <thead>
+        <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+          <th>Time</th>
+          <th>Node / Host</th>
+          <th>Client IP</th>
+          <th>Request</th>
+          <th>Status</th>
+          <th>Action</th>
+          <th>Ref ID</th>
+          <th class="text-right">Quick</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-base-content/5">
+        {% for row in logs %}
+        <tr class="hover:bg-base-200/40 group">
+          <td class="tabular-mono text-[11px] text-base-content/60 whitespace-nowrap" title="{{ row.ts|fmt_utc }}">{{ row.ts|fmt_ts }}</td>
+          <td class="whitespace-nowrap">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ row.node_name }}</span>
+            <span class="tabular-mono text-[11px] text-base-content/70 ml-1">{{ row.host or '-' }}</span>
+          </td>
+          <td class="whitespace-nowrap">
+            <span class="mr-1">{{ row.country|country_flag }}</span>
+            <a href="{{ url_for('ui.logs', q=row.ip) }}" class="tabular-mono text-xs hover:text-primary">{{ row.ip }}</a>
+          </td>
+          <td class="max-w-[360px]">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/20 shrink-0">{{ row.method }}</span>
+              <span class="tabular-mono text-xs truncate" title="{{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}">
+                {{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}
+              </span>
+            </div>
+          </td>
+          <td class="whitespace-nowrap">
+            {% set st = row.status %}
+            <span class="tabular-mono text-[11px] px-1.5 py-0.5 rounded border {{ 'bg-error/15 text-error border-error/25' if st >= 500 or st == 403 else ('bg-warning/15 text-warning border-warning/25' if st >= 400 else 'bg-success/15 text-success border-success/25') }}">
+              {{ st }}
+            </span>
+            <span class="tabular-mono text-[10px] text-base-content/45 ml-1">{{ row.latency_ms }}ms</span>
+          </td>
+          <td class="whitespace-nowrap">
+            {% if row.action == 'blocked' %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-error/15 text-error border border-error/25">blocked</span>
+            {% elif row.action.startswith('dry_run') %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-warning/15 text-warning border border-warning/25">{{ row.action }}</span>
+            {% else %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-base-200 text-base-content/65">allow</span>
+            {% endif %}
+          </td>
+          <td class="whitespace-nowrap">
+            {% if row.ref_id %}
+            <button type="button" onclick="copyText('{{ row.ref_id }}', this)" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
+            {% else %}
+            <span class="text-base-content/30">-</span>
+            {% endif %}
+          </td>
+          <td class="text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1 opacity-75 group-hover:opacity-100">
+              <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
+                <input type="hidden" name="target" value="{{ row.ip }}">
+                <input type="hidden" name="duration_sec" value="86400">
+                <input type="hidden" name="reason" value="Banned from access logs">
+                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-error hover:bg-error/15" title="Ban IP 24h">Ban</button>
+              </form>
+              <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" class="inline">
+                <input type="hidden" name="cidr" value="{{ row.ip }}">
+                <input type="hidden" name="kind" value="allow">
+                <input type="hidden" name="note" value="Allowlisted from access logs">
+                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-success hover:bg-success/15" title="Allowlist IP">Allow</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="py-16 px-6 text-center space-y-3">
+    <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
+      {{ icon('terminal', 'w-6 h-6') }}
+    </div>
+    <h3 class="text-sm font-semibold">No access logs recorded</h3>
+    <p class="text-xs text-base-content/55 max-w-md mx-auto">Edge Caddy nodes flush gzipped request metadata every 5 seconds. Send traffic through an enrolled node or adjust your filters.</p>
+  </div>
+  {% endif %}
+</div>

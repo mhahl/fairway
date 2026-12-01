@@ -1,0 +1,74 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+  {% if alerts %}
+  <div class="overflow-x-auto">
+    <table class="table table-sm w-full">
+      <thead>
+        <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+          <th>Scenario</th>
+          <th>Attacker</th>
+          <th>Target</th>
+          <th>Hits</th>
+          <th>Status</th>
+          <th class="text-right">Time</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-base-content/5">
+        {% for a in alerts %}
+        <tr
+          hx-get="{{ url_for('ui.partial_alert_drawer', alert_id=a.id) }}"
+          hx-target="#sarissa-slide-drawer"
+          class="hover:bg-base-200/50 cursor-pointer transition-colors"
+        >
+          <td>
+            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-mono bg-primary/15 text-primary border border-primary/25">
+              {{ icon('alert', 'w-3.5 h-3.5') }}
+              {{ a.scenario }}
+            </span>
+          </td>
+          <td>
+            <div class="flex items-center gap-1.5">
+              <span>{{ a.country|country_flag }}</span>
+              <span class="tabular-mono text-xs font-semibold">{{ a.ip }}</span>
+            </div>
+            {% if a.asn_org %}
+            <div class="text-[11px] text-base-content/50 truncate max-w-[240px]">{{ a.asn_org }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="flex items-center gap-1.5">
+              <span class="px-1.5 py-0.5 rounded text-[11px] bg-base-200 border border-base-content/10 font-mono">{{ a.node_name or '-' }}</span>
+              <span class="tabular-mono text-xs text-base-content/75 truncate max-w-[180px]">{{ a.host or '-' }}</span>
+            </div>
+          </td>
+          <td>
+            <span class="tabular-mono text-xs px-2 py-0.5 rounded-full bg-base-200 border border-base-content/10">{{ a.events_count|fmt_num }}</span>
+          </td>
+          <td>
+            {% if a.decision_id is none %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] bg-warning/15 text-warning border border-warning/25">Dry-Run</span>
+            {% elif a.decision_expires_at == 0 or (a.decision_expires_at and a.decision_expires_at > now) %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] bg-error/15 text-error border border-error/25 tabular-mono">Banned · {{ a.decision_expires_at|fmt_ttl }}</span>
+            {% else %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] bg-base-content/10 text-base-content/60">Expired</span>
+            {% endif %}
+          </td>
+          <td class="text-right tabular-mono text-xs text-base-content/60" title="{{ a.created_at|fmt_utc }}">
+            {{ a.created_at|fmt_ts }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="py-16 px-6 text-center space-y-3">
+    <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
+      {{ icon('shield', 'w-6 h-6') }}
+    </div>
+    <h3 class="text-sm font-semibold">No security alerts match these filters</h3>
+    <p class="text-xs text-base-content/55 max-w-md mx-auto">Behavioral scenarios and URL trap rules automatically generate alerts and fleet-wide bans when threats hit your Caddy edge nodes.</p>
+    <a href="{{ url_for('ui.rules') }}" class="btn btn-sm btn-primary">Review Detection Rules</a>
+  </div>
+  {% endif %}
+</div>

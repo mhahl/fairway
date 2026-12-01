@@ -1,0 +1,224 @@
+{% extends 'base.html' %}
+{% from 'partials/_icons.html' import icon %}
+
+{% block head_extra %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- KPI Stat Row (auto-refresh 10s) -->
+  <div
+    id="overview-kpis"
+    hx-get="{{ url_for('ui.partial_overview_kpis', range=range_key) }}"
+    hx-trigger="every 10s"
+    hx-swap="innerHTML"
+  >
+    {% include 'partials/overview_kpis.html' %}
+  </div>
+
+  <!-- Traffic & Threat Timeline -->
+  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h2 class="text-sm font-semibold">Traffic &amp; Threat Timeline</h2>
+        <p class="text-xs text-base-content/55">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
+      </div>
+      <div class="flex items-center gap-4 text-xs">
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>Total Requests</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-error"></span>Blocked</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-warning"></span>Alerts</span>
+      </div>
+    </div>
+    <div class="h-64 w-full relative">
+      <canvas id="sarissa-timeline-chart"></canvas>
+    </div>
+  </section>
+
+  <!-- 3-Column Intelligence Strip -->
+  <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <!-- Top Attacker IPs -->
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Attacker IPs ({{ range_key }})</h3>
+        <a href="{{ url_for('ui.logs', action='blocked') }}" class="text-xs text-primary hover:underline">View all</a>
+      </div>
+      {% if top_ips %}
+      <div class="space-y-3">
+        {% for item in top_ips %}
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:text-primary">
+              <span>{{ item.country|country_flag }}</span>
+              <span class="tabular-mono font-medium truncate">{{ item.ip }}</span>
+            </a>
+            <span class="tabular-mono text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-base-content/50 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-base-content/10 overflow-hidden">
+            <div class="h-full rounded-full bg-error/75" style="width: {{ item.pct }}%"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="py-8 text-center text-xs text-base-content/50">No blocked attacker traffic in this window.</div>
+      {% endif %}
+    </div>
+
+    <!-- Top Triggered Scenarios -->
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Triggered Scenarios</h3>
+        <a href="{{ url_for('ui.alerts') }}" class="text-xs text-primary hover:underline">Alerts</a>
+      </div>
+      {% if top_scenarios %}
+      <div class="space-y-2.5">
+        {% for sc in top_scenarios %}
+        <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="p-1.5 rounded-md bg-warning/15 text-warning border border-warning/25 shrink-0">{{ icon('alert', 'w-3.5 h-3.5') }}</span>
+            <span class="tabular-mono text-xs truncate">{{ sc.scenario }}</span>
+          </div>
+          <span class="tabular-mono text-xs px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/25 shrink-0">{{ sc.count|fmt_num }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="py-8 text-center text-xs text-base-content/50">No behavioral or rule alerts triggered yet.</div>
+      {% endif %}
+    </div>
+
+    <!-- Top Targeted Hosts -->
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Targeted Hosts</h3>
+        <a href="{{ url_for('ui.logs') }}" class="text-xs text-primary hover:underline">Explorer</a>
+      </div>
+      {% if top_hosts %}
+      <div class="space-y-2.5">
+        {% for h in top_hosts %}
+        <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+          <span class="tabular-mono text-xs truncate">{{ h.host }}</span>
+          <div class="flex items-center gap-2 text-xs tabular-mono shrink-0">
+            <span class="text-error">{{ h.blocked|fmt_num }}</span>
+            <span class="text-base-content/35">/</span>
+            <span class="text-base-content/75">{{ h.total|fmt_num }}</span>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="py-8 text-center text-xs text-base-content/50">Waiting for access telemetry from edge nodes.</div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    var canvas = document.getElementById('sarissa-timeline-chart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    var ctx = canvas.getContext('2d');
+
+    var gradPrimary = ctx.createLinearGradient(0, 0, 0, 260);
+    gradPrimary.addColorStop(0, 'rgba(99, 102, 241, 0.28)');
+    gradPrimary.addColorStop(1, 'rgba(99, 102, 241, 0.0)');
+
+    var gradError = ctx.createLinearGradient(0, 0, 0, 260);
+    gradError.addColorStop(0, 'rgba(244, 63, 94, 0.28)');
+    gradError.addColorStop(1, 'rgba(244, 63, 94, 0.0)');
+
+    var chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Total Requests',
+            data: [],
+            borderColor: '#6366f1',
+            backgroundColor: gradPrimary,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4
+          },
+          {
+            label: 'Blocked',
+            data: [],
+            borderColor: '#f43f5e',
+            backgroundColor: gradError,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4
+          },
+          {
+            label: 'Alerts',
+            data: [],
+            borderColor: '#f59e0b',
+            backgroundColor: 'transparent',
+            borderWidth: 1.5,
+            borderDash: [4, 4],
+            fill: false,
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#101626',
+            borderColor: 'rgba(148,163,184,0.2)',
+            borderWidth: 1,
+            titleColor: '#e2e8f0',
+            bodyColor: '#cbd5e1',
+            padding: 10
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: 'rgba(148,163,184,0.65)', font: { size: 11, family: 'monospace' }, maxTicksLimit: 8 }
+          },
+          y: {
+            beginAtZero: true,
+            border: { display: false },
+            grid: { color: 'rgba(148, 163, 184, 0.08)', tickBorderDash: [4, 4] },
+            ticks: { color: 'rgba(148,163,184,0.65)', font: { size: 11, family: 'monospace' }, precision: 0 }
+          }
+        }
+      }
+    });
+
+    function refreshChart() {
+      fetch("{{ url_for('ui.ui_timeline', range=range_key) }}")
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          chart.data.labels = d.labels;
+          chart.data.datasets[0].data = d.total;
+          chart.data.datasets[1].data = d.blocked;
+          chart.data.datasets[2].data = d.alerts;
+          chart.update('none');
+        })
+        .catch(function () {});
+    }
+    refreshChart();
+    setInterval(refreshChart, 15000);
+  })();
+</script>
+{% endblock %}

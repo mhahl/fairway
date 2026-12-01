@@ -1,0 +1,4 @@
+:80 {
+	sarissa
+	reverse_proxy echo:8080
+}

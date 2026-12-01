@@ -1,0 +1,144 @@
+"""IPtoASN GeoIP & ASN enrichment with O(log N) bisect lookup."""
+
+from bisect import bisect_right
+import gzip
+import ipaddress
+import os
+import threading
+import time
+import urllib.request
+
+IPTOASN_URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz"
+REFRESH_AGE_SEC = 7 * 86400
+
+
+class GeoIPIndex:
+    """In-memory sorted integer-range index built from IPtoASN TSV gzip data."""
+
+    def __init__(self, data_dir: str, url: str = IPTOASN_URL) -> None:
+        self.data_dir = data_dir
+        self.tsv_gz_path = os.path.join(data_dir, "ip2asn-combined.tsv.gz")
+        self.url = url
+        self._lock = threading.RLock()
+        self._v4_starts: list[int] = []
+        self._v4_ends: list[int] = []
+        self._v4_vals: list[tuple[str, str]] = []
+        self._v6_starts: list[int] = []
+        self._v6_ends: list[int] = []
+        self._v6_vals: list[tuple[str, str]] = []
+
+    def load_cached(self) -> bool:
+        """Load local cached TSV.gz if present."""
+        if not os.path.exists(self.tsv_gz_path):
+            return False
+        try:
+            with gzip.open(self.tsv_gz_path, "rt", encoding="utf-8", errors="replace") as fh:
+                self.load_from_lines(fh)
+            return True
+        except Exception:
+            return False
+
+    def needs_refresh(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        if not os.path.exists(self.tsv_gz_path):
+            return True
+        try:
+            mtime = os.path.getmtime(self.tsv_gz_path)
+            return (now - mtime) >= REFRESH_AGE_SEC
+        except OSError:
+            return True
+
+    def refresh(self, timeout: int = 30) -> bool:
+        """Download ip2asn-combined.tsv.gz atomically and rebuild RAM index."""
+        os.makedirs(self.data_dir, exist_ok=True)
+        tmp_path = self.tsv_gz_path + ".tmp"
+        try:
+            req = urllib.request.Request(
+                self.url, headers={"User-Agent": "sarissa-central/0.1"}
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with open(tmp_path, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+            os.replace(tmp_path, self.tsv_gz_path)
+            return self.load_cached()
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            return False
+
+    def load_from_lines(self, lines) -> int:
+        """Parse TSV lines (`start_ip\\tend_ip\\tasn\\tcc\\torg`) into sorted IPv4/IPv6 arrays."""
+        v4_rows: list[tuple[int, int, tuple[str, str]]] = []
+        v6_rows: list[tuple[int, int, tuple[str, str]]] = []
+
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 5:
+                continue
+            start_s, end_s, asn_s, cc_s, org_s = parts[0], parts[1], parts[2], parts[3], parts[4]
+            try:
+                start_ip = ipaddress.ip_address(start_s)
+                end_ip = ipaddress.ip_address(end_s)
+            except ValueError:
+                continue
+            if start_ip.version != end_ip.version:
+                continue
+
+            cc = "" if cc_s in ("None", "ZZ", "-") else cc_s.upper()[:8]
+            asn_org = ""
+            if asn_s and asn_s != "0":
+                org_clean = "" if org_s in ("None", "Not routed") else org_s.strip()
+                asn_org = f"AS{asn_s} {org_clean}".strip()
+
+            entry = (int(start_ip), int(end_ip), (cc, asn_org))
+            if start_ip.version == 4:
+                v4_rows.append(entry)
+            else:
+                v6_rows.append(entry)
+
+        v4_rows.sort(key=lambda r: r[0])
+        v6_rows.sort(key=lambda r: r[0])
+
+        with self._lock:
+            self._v4_starts = [r[0] for r in v4_rows]
+            self._v4_ends = [r[1] for r in v4_rows]
+            self._v4_vals = [r[2] for r in v4_rows]
+            self._v6_starts = [r[0] for r in v6_rows]
+            self._v6_ends = [r[1] for r in v6_rows]
+            self._v6_vals = [r[2] for r in v6_rows]
+
+        return len(v4_rows) + len(v6_rows)
+
+    def lookup(self, ip_str: str) -> tuple[str, str]:
+        """Return (country_code, asn_org) for an IP address, or ('', '') if unknown."""
+        try:
+            addr = ipaddress.ip_address(ip_str.strip())
+        except ValueError:
+            return ("", "")
+
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+
+        target = int(addr)
+        with self._lock:
+            if addr.version == 4:
+                starts, ends, vals = self._v4_starts, self._v4_ends, self._v4_vals
+            else:
+                starts, ends, vals = self._v6_starts, self._v6_ends, self._v6_vals
+
+            if not starts:
+                return ("", "")
+            idx = bisect_right(starts, target) - 1
+            if idx >= 0 and starts[idx] <= target <= ends[idx]:
+                return vals[idx]
+            return ("", "")

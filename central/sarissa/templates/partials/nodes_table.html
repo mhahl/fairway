@@ -1,0 +1,118 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="space-y-4">
+  <!-- Summary Strip -->
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Online</div>
+      <div class="mt-1 text-xl font-bold tabular-mono text-success">{{ counts.online }}</div>
+    </div>
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Stale</div>
+      <div class="mt-1 text-xl font-bold tabular-mono text-warning">{{ counts.stale }}</div>
+    </div>
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Offline</div>
+      <div class="mt-1 text-xl font-bold tabular-mono text-error">{{ counts.offline }}</div>
+    </div>
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Pending</div>
+      <div class="mt-1 text-xl font-bold tabular-mono text-info">{{ counts.pending }}</div>
+    </div>
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Revoked</div>
+      <div class="mt-1 text-xl font-bold tabular-mono text-base-content/60">{{ counts.revoked }}</div>
+    </div>
+  </div>
+
+  <!-- Nodes Table -->
+  <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+    {% if nodes %}
+    <div class="overflow-x-auto">
+      <table class="table table-sm w-full">
+        <thead>
+          <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+            <th>Status</th>
+            <th>Node Name</th>
+            <th>Versions</th>
+            <th>Last Heartbeat</th>
+            <th>Blocked / Requests</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-content/5">
+          {% for n in nodes %}
+          <tr class="hover:bg-base-200/40">
+            <td>
+              {% if n.health == 'online' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-success/15 text-success border border-success/25">
+                  <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span> Online
+                </span>
+              {% elif n.health == 'stale' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-warning/15 text-warning border border-warning/25">Stale</span>
+              {% elif n.health == 'offline' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-error/15 text-error border border-error/25">Offline</span>
+              {% elif n.health == 'pending' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-info/15 text-info border border-info/25">Pending</span>
+              {% else %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-base-content/10 text-base-content/60">Revoked</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="font-mono text-xs font-semibold">{{ n.name }}</div>
+              <div class="tabular-mono text-[10px] text-base-content/45">{{ n.id }}</div>
+            </td>
+            <td>
+              <div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
+                <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">caddy {{ n.caddy_version or '?' }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">sarissa {{ n.plugin_version or '?' }}</span>
+              </div>
+            </td>
+            <td class="tabular-mono text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
+            <td class="tabular-mono text-xs">
+              <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
+              <span class="text-base-content/35">/</span>
+              <span>{{ n.total_requests|fmt_num }}</span>
+            </td>
+            <td class="text-right space-x-1">
+              {% if n.status != 'active' %}
+              <button
+                type="button"
+                hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                hx-vals='{"status":"active"}'
+                hx-target="#nodes-table-wrap"
+                class="btn btn-xs bg-success/15 text-success border border-success/25"
+              >Approve</button>
+              {% else %}
+              <button
+                type="button"
+                hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                hx-vals='{"status":"revoked"}'
+                hx-target="#nodes-table-wrap"
+                class="btn btn-xs btn-ghost border border-base-content/15 text-warning"
+              >Revoke</button>
+              {% endif %}
+              <button
+                type="button"
+                hx-delete="{{ url_for('ui.delete_node', node_id=n.id) }}"
+                hx-target="#nodes-table-wrap"
+                hx-confirm="Delete node '{{ n.name }}'?"
+                class="btn btn-xs btn-ghost text-base-content/55 hover:text-error"
+              >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="py-16 px-6 text-center space-y-3">
+      <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
+        {{ icon('server', 'w-6 h-6') }}
+      </div>
+      <h3 class="text-sm font-semibold">No Caddy nodes enrolled yet</h3>
+      <p class="text-xs text-base-content/55 max-w-md mx-auto">Add the <code class="font-mono">sarissa</code> directive to any Caddyfile and set 3 environment variables to connect your first edge engine.</p>
+      <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary">Enroll Your First Node</button>
+    </div>
+    {% endif %}
+  </div>
+</div>

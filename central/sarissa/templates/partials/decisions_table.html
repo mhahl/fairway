@@ -1,0 +1,110 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+  {% if tab == 'active' %}
+    {% if decisions %}
+    <div class="overflow-x-auto">
+      <table class="table table-sm w-full">
+        <thead>
+          <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+            <th>Target IP / CIDR</th>
+            <th>Source &amp; Scenario</th>
+            <th>Offenses</th>
+            <th>Remaining TTL</th>
+            <th class="text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-content/5">
+          {% for d in decisions %}
+          <tr class="hover:bg-base-200/40">
+            <td>
+              <div class="flex items-center gap-2">
+                <span>{{ d.country|country_flag }}</span>
+                <span class="tabular-mono text-xs font-semibold">{{ d.target }}</span>
+                <span class="text-[10px] uppercase px-1.5 py-0.2 rounded bg-base-200 border border-base-content/10 text-base-content/60">{{ d.scope }}</span>
+              </div>
+              {% if d.asn_org %}
+              <div class="text-[11px] text-base-content/50 truncate max-w-[260px]">{{ d.asn_org }}</div>
+              {% endif %}
+            </td>
+            <td>
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-full text-[11px] bg-primary/15 text-primary border border-primary/25">{{ d.source }}</span>
+                <span class="tabular-mono text-xs text-base-content/80">{{ d.scenario or d.reason }}</span>
+              </div>
+            </td>
+            <td>
+              <span class="tabular-mono text-xs px-2 py-0.5 rounded-full bg-warning/15 text-warning border border-warning/25">{{ d.offense_count }}&times;</span>
+            </td>
+            <td>
+              <span class="tabular-mono text-xs px-2 py-0.5 rounded-full bg-error/15 text-error border border-error/25">{{ d.expires_at|fmt_ttl }}</span>
+            </td>
+            <td class="text-right">
+              <button
+                type="button"
+                hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, source=source_filter, q=q) }}"
+                hx-target="#decisions-table-wrap"
+                class="btn btn-xs btn-ghost border border-base-content/15 hover:border-success/40 hover:text-success"
+              >Revoke</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="py-16 px-6 text-center space-y-3">
+      <div class="w-12 h-12 rounded-xl bg-success/15 text-success border border-success/25 flex items-center justify-center mx-auto">
+        {{ icon('check', 'w-6 h-6') }}
+      </div>
+      <h3 class="text-sm font-semibold">No active manual or behavioral bans</h3>
+      <p class="text-xs text-base-content/55 max-w-md mx-auto">All fleet edge nodes are currently clear of manual or behavioral IP bans.</p>
+    </div>
+    {% endif %}
+  {% else %}
+    {% if bl_entries %}
+    <div class="overflow-x-auto">
+      <table class="table table-sm w-full">
+        <thead>
+          <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+            <th>Target IP / CIDR</th>
+            <th>Scope</th>
+            <th>Blocklist Feed</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-content/5">
+          {% for e in bl_entries %}
+          <tr class="hover:bg-base-200/40">
+            <td class="tabular-mono text-xs font-medium">{{ e.target }}</td>
+            <td><span class="text-[11px] uppercase px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">{{ e.scope }}</span></td>
+            <td class="text-xs text-base-content/75">{{ e.blocklist_name }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="py-16 px-6 text-center space-y-3">
+      <div class="w-12 h-12 rounded-xl bg-info/15 text-info border border-info/25 flex items-center justify-center mx-auto">
+        {{ icon('layers', 'w-6 h-6') }}
+      </div>
+      <h3 class="text-sm font-semibold">No blocklist entries synced yet</h3>
+      <p class="text-xs text-base-content/55">Visit Blocklists to sync or enable threat intelligence feeds.</p>
+      <a href="{{ url_for('ui.blocklists') }}" class="btn btn-sm btn-primary">Manage Blocklists</a>
+    </div>
+    {% endif %}
+  {% endif %}
+
+  {% if page_num > 1 or has_next %}
+  <div class="flex items-center justify-between px-4 py-3 border-t border-base-content/10 bg-base-200/40 text-xs">
+    <span class="tabular-mono text-base-content/55">Page {{ page_num }}</span>
+    <div class="flex gap-2">
+      {% if page_num > 1 %}
+      <button type="button" hx-get="{{ url_for('ui.partial_decisions_table', tab=tab, source=source_filter, q=q, p=page_num-1) }}" hx-target="#decisions-table-wrap" class="btn btn-xs btn-ghost border border-base-content/10">Prev</button>
+      {% endif %}
+      {% if has_next %}
+      <button type="button" hx-get="{{ url_for('ui.partial_decisions_table', tab=tab, source=source_filter, q=q, p=page_num+1) }}" hx-target="#decisions-table-wrap" class="btn btn-xs btn-ghost border border-base-content/10">Next</button>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>

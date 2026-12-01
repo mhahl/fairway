@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% from 'partials/_icons.html' import icon %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Filter Bar -->
+  <form
+    id="alerts-filter"
+    hx-get="{{ url_for('ui.partial_alerts_table') }}"
+    hx-target="#alerts-table-wrap"
+    hx-trigger="change, keyup changed delay:300ms from:input[name='q']"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center gap-3"
+  >
+    <div class="relative flex-1 min-w-[220px]">
+      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
+      <input
+        type="text"
+        name="q"
+        value="{{ q }}"
+        placeholder="Search IP, host, scenario, ASN, or sr-... Ref ID"
+        class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
+      >
+    </div>
+
+    <select name="node" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+      <option value="">All Security Engines</option>
+      {% for n in nodes %}
+      <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="range" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+      {% for rk, label in [('1h', 'Last 1 hour'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('all', 'All time')] %}
+      <option value="{{ rk }}" {{ 'selected' if range_key == rk }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+
+    <label class="label cursor-pointer gap-2 py-0">
+      <input type="checkbox" name="active_only" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if active_only }}>
+      <span class="text-xs text-base-content/75">Active bans only</span>
+    </label>
+
+    <span class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
+  </form>
+
+  <!-- Table Container -->
+  <div id="alerts-table-wrap">
+    {% include 'partials/alerts_table.html' %}
+  </div>
+</div>
+{% endblock %}

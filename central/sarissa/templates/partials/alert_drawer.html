@@ -1,0 +1,114 @@
+{% from 'partials/_icons.html' import icon %}
+<div
+  class="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs"
+  x-data="{ open: true }"
+  x-show="open"
+  @keydown.escape.window="open = false; document.getElementById('sarissa-slide-drawer').innerHTML = ''"
+>
+  <div class="flex-1" @click="open = false; document.getElementById('sarissa-slide-drawer').innerHTML = ''"></div>
+
+  <aside class="w-full max-w-xl bg-base-100 border-l border-base-content/10 h-full overflow-y-auto p-6 space-y-6 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 border-b border-base-content/10 pb-4">
+      <div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Incident Inspector</div>
+        <div class="mt-1 flex items-center gap-2">
+          <span class="text-lg">{{ alert.country|country_flag }}</span>
+          <h2 class="text-lg font-bold tabular-mono">{{ alert.ip }}</h2>
+          <button type="button" onclick="copyText('{{ alert.ip }}', this)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+        </div>
+        <div class="text-xs text-base-content/55 mt-0.5">{{ alert.asn_org or 'ASN Unknown' }}</div>
+      </div>
+      <button
+        type="button"
+        @click="open = false; document.getElementById('sarissa-slide-drawer').innerHTML = ''"
+        class="btn btn-ghost btn-sm btn-square"
+      >{{ icon('x', 'w-4 h-4') }}</button>
+    </div>
+
+    <!-- Quick Action Toolbar -->
+    <div class="flex flex-wrap items-center gap-2">
+      <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
+        <input type="hidden" name="target" value="{{ alert.ip }}">
+        <input type="hidden" name="duration_sec" value="86400">
+        <input type="hidden" name="reason" value="Escalated from alert #{{ alert.id }}">
+        <button type="submit" class="btn btn-sm bg-error/15 text-error border border-error/25 hover:bg-error hover:text-error-content">Ban / Extend 24h</button>
+      </form>
+
+      {% if alert.decision_id %}
+      <button
+        type="button"
+        hx-delete="{{ url_for('ui.delete_decision', decision_id=alert.decision_id, **{'from': 'drawer'}) }}"
+        hx-swap="none"
+        class="btn btn-sm btn-ghost border border-base-content/15"
+      >Unban</button>
+      {% endif %}
+
+      <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" class="inline">
+        <input type="hidden" name="cidr" value="{{ alert.ip }}">
+        <input type="hidden" name="kind" value="allow">
+        <input type="hidden" name="note" value="Allowlisted from alert #{{ alert.id }}">
+        <button type="submit" class="btn btn-sm bg-success/15 text-success border border-success/25 hover:bg-success hover:text-success-content">Allowlist IP</button>
+      </form>
+
+      <a href="{{ url_for('ui.logs', q=alert.ip) }}" class="btn btn-sm btn-ghost border border-base-content/15">View Logs for IP</a>
+    </div>
+
+    <!-- Metadata Grid -->
+    <div class="grid grid-cols-2 gap-3 text-xs">
+      <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/50">Scenario</div>
+        <div class="mt-1 tabular-mono font-medium text-primary">{{ alert.scenario }}</div>
+      </div>
+      <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/50">Security Engine</div>
+        <div class="mt-1 tabular-mono">{{ alert.node_name or '-' }}</div>
+      </div>
+      <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/50">Target Host</div>
+        <div class="mt-1 tabular-mono truncate">{{ alert.host or '-' }}</div>
+      </div>
+      <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/50">Triggered At</div>
+        <div class="mt-1 tabular-mono">{{ alert.created_at|fmt_utc }}</div>
+      </div>
+    </div>
+
+    <!-- User-Agent -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50 mb-1.5">User-Agent</div>
+      <div class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-xs break-all">
+        {{ alert.user_agent or '(empty)' }}
+      </div>
+    </div>
+
+    <!-- Reference IDs -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50 mb-1.5">Reference IDs</div>
+      {% if alert.ref_ids %}
+      <div class="flex flex-wrap gap-2">
+        {% for rid in alert.ref_ids %}
+        <button type="button" onclick="copyText('{{ rid }}', this)" class="px-2 py-1 rounded-md bg-base-200 border border-base-content/10 font-mono text-xs hover:border-primary/40">
+          {{ rid }}
+        </button>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="text-xs text-base-content/50">No block Reference IDs recorded on this alert.</div>
+      {% endif %}
+    </div>
+
+    <!-- Offending URLs -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50 mb-1.5">Captured Offending URLs ({{ alert.sample_urls|length }})</div>
+      {% if alert.sample_urls %}
+      <div class="rounded-lg bg-base-300 border border-base-content/10 divide-y divide-base-content/5 max-h-60 overflow-y-auto">
+        {% for u in alert.sample_urls %}
+        <div class="px-3 py-2 font-mono text-xs break-all">{{ u }}</div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="text-xs text-base-content/50">No sample URLs captured.</div>
+      {% endif %}
+    </div>
+  </aside>
+</div>

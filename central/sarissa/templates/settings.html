@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+{% from 'partials/_icons.html' import icon %}
+
+{% block content %}
+<div class="space-y-6" x-data="{ showToken: false }">
+  <!-- 1. Allowlists & Trusted Proxies -->
+  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+    <div>
+      <h2 class="text-sm font-semibold">Allowlists &amp; Trusted Proxies</h2>
+      <p class="text-xs text-base-content/55">Allowlisted CIDRs never get banned; trusted proxies resolve <code class="font-mono">CF-Connecting-IP</code> and <code class="font-mono">X-Forwarded-For</code>.</p>
+    </div>
+
+    <form
+      hx-post="{{ url_for('ui.add_allowlist') }}"
+      hx-target="#allowlists-table-wrap"
+      class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
+    >
+      <div>
+        <label class="text-base-content/60">IP / CIDR</label>
+        <input type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+      </div>
+      <div>
+        <label class="text-base-content/60">Kind</label>
+        <select name="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <option value="allow">allow</option>
+          <option value="trusted_proxy">trusted_proxy</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-base-content/60">Note</label>
+        <input type="text" name="note" placeholder="Office VPN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+      </div>
+      <button type="submit" class="btn btn-sm btn-primary">Add Entry</button>
+    </form>
+
+    <div id="allowlists-table-wrap">
+      {% include 'partials/allowlists_table.html' %}
+    </div>
+  </section>
+
+  <!-- 2. Fleet Enrollment & Retention -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <h2 class="text-sm font-semibold">Fleet Enrollment</h2>
+      <div class="space-y-2">
+        <label class="text-xs text-base-content/60">SARISSA_ENROLL_TOKEN</label>
+        <div class="flex items-center gap-2">
+          <input
+            :type="showToken ? 'text' : 'password'"
+            readonly
+            value="{{ s.enroll_token }}"
+            class="input input-sm flex-1 bg-base-200 border border-base-content/10 font-mono text-xs"
+          >
+          <button type="button" @click="showToken = !showToken" class="btn btn-sm btn-ghost border border-base-content/10" x-text="showToken ? 'Hide' : 'Reveal'"></button>
+          <button type="button" onclick="copyText('{{ s.enroll_token }}', this)" class="btn btn-sm btn-ghost border border-base-content/10">Copy</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
+        <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="toggle_auto">
+          <button type="submit" class="btn btn-xs border border-base-content/15 {{ 'btn-success' if s.auto_approve_nodes == 'true' else 'btn-ghost' }}">
+            Auto-Approve New Nodes: {{ 'ON' if s.auto_approve_nodes == 'true' else 'OFF' }}
+          </button>
+        </form>
+        <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" onsubmit="return confirm('Rotate enrollment token? New nodes will need the new token.');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="rotate_token">
+          <button type="submit" class="btn btn-xs bg-warning/15 text-warning border border-warning/25">Rotate Token</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Access Log Retention</h2>
+        <span class="tabular-mono text-xs px-2 py-0.5 rounded bg-base-200 border border-base-content/10">logs.db: {{ logs_size|fmt_bytes }}</span>
+      </div>
+      <form action="{{ url_for('ui.update_retention') }}" method="post" class="flex flex-wrap items-end gap-3 text-xs">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="flex-1 min-w-[140px]">
+          <label class="text-base-content/60">Retention Days (1&ndash;30)</label>
+          <input type="number" name="log_retention_days" value="{{ s.log_retention_days }}" min="1" max="30" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save</button>
+        <button type="submit" name="action" value="prune" class="btn btn-sm btn-ghost border border-base-content/15">Prune Now</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- 3. Notifications (SMTP & Telegram) -->
+  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+    <h2 class="text-sm font-semibold">Notifications (SMTP &amp; Telegram)</h2>
+    <form hx-post="{{ url_for('ui.update_notifications') }}" hx-swap="none" class="space-y-4 text-xs">
+      <div class="flex flex-wrap gap-5 pb-3 border-b border-base-content/10">
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="notify_on_ban" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_ban == 'true' }}>
+          <span>Notify on New Ban</span>
+        </label>
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="notify_on_node_offline" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_node_offline == 'true' }}>
+          <span>Notify on Node Offline</span>
+        </label>
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="notify_on_feed_error" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_feed_error == 'true' }}>
+          <span>Notify on Feed Error</span>
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold">SMTP Email</span>
+            <button type="submit" name="test_channel" value="smtp" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <input type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" class="input input-xs col-span-2 bg-base-100 border border-base-content/10 font-mono">
+            <input type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="password" name="smtp_password" placeholder="Password (leave blank to keep)" class="input input-xs bg-base-100 border border-base-content/10">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="sarissa@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+          </div>
+          <label class="label cursor-pointer justify-start gap-2 py-0">
+            <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if s.smtp_use_tls == 'true' }}>
+            <span>Use STARTTLS / TLS</span>
+          </label>
+        </div>
+
+        <div class="p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold">Telegram Bot</span>
+            <button type="submit" name="test_channel" value="telegram" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
+          </div>
+          <input type="password" name="telegram_bot_token" placeholder="Bot Token (leave blank to keep)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
+          <input type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="Chat ID (e.g. -1001234567890)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="btn btn-sm btn-primary">Save Notification Settings</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 4. Backup & Config -->
+  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h2 class="text-sm font-semibold">Backup &amp; Configuration</h2>
+      <p class="text-xs text-base-content/55">Download an online SQLite snapshot of <code class="font-mono">sarissa.db</code> or export declarative YAML config.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{{ url_for('ui.download_db_backup') }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
+        {{ icon('download', 'w-3.5 h-3.5') }} Download sarissa.db
+      </a>
+      <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-primary gap-1.5">
+        {{ icon('download', 'w-3.5 h-3.5') }} Export YAML Config
+      </a>
+    </div>
+  </section>
+</div>
+{% endblock %}

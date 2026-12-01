@@ -1,0 +1,320 @@
+package sarissa
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
+	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
+	"go.uber.org/zap"
+)
+
+func init() {
+	caddy.RegisterModule(App{})
+	caddy.RegisterModule(Middleware{})
+	httpcaddyfile.RegisterHandlerDirective("sarissa", parseCaddyfile)
+	httpcaddyfile.RegisterDirectiveOrder("sarissa", httpcaddyfile.Before, "header")
+}
+
+// App is the process-wide Sarissa singleton managing enrollment, state sync, and event flushing.
+type App struct {
+	cfg          Config
+	dataDir      string
+	caddyVersion string
+	logger       *zap.Logger
+	httpClient   *http.Client
+
+	credsMu sync.RWMutex
+	creds   *Credentials
+
+	state         atomic.Pointer[MatcherState]
+	blockedDelta  atomic.Int64
+	requestsDelta atomic.Int64
+	droppedEvents atomic.Int64
+	eventsCh      chan AccessEvent
+
+	startOnce sync.Once
+	stopOnce  sync.Once
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+}
+
+// CaddyModule returns the Caddy module information.
+func (App) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{
+		ID:  "sarissa",
+		New: func() caddy.Module { return new(App) },
+	}
+}
+
+// Provision configures the Sarissa App singleton.
+func (a *App) Provision(ctx caddy.Context) error {
+	a.logger = ctx.Logger()
+	a.cfg = LoadConfigFromEnv()
+	a.dataDir = caddy.AppDataDir()
+	_, a.caddyVersion = caddy.Version()
+	a.httpClient = &http.Client{Timeout: 15 * time.Second}
+	a.eventsCh = make(chan AccessEvent, eventQueueCapacity)
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+
+	if a.cfg.CentralURL != "" {
+		if err := ValidateCentralURL(a.cfg.CentralURL, a.cfg.AllowInsecureHTTP); err != nil {
+			a.logger.Error("sarissa configuration error", zap.Error(err))
+			return err
+		}
+	}
+	return nil
+}
+
+// Start launches the background sync and event flusher goroutines.
+func (a *App) Start() error {
+	a.ensureStarted()
+	return nil
+}
+
+func (a *App) ensureStarted() {
+	a.startOnce.Do(func() {
+		if a.ctx == nil {
+			a.ctx, a.cancel = context.WithCancel(context.Background())
+		}
+		a.wg.Add(2)
+		go func() {
+			defer a.wg.Done()
+			a.runSyncLoop(a.ctx)
+		}()
+		go func() {
+			defer a.wg.Done()
+			a.runFlusher(a.ctx)
+		}()
+	})
+}
+
+// Stop shuts down background goroutines cleanly.
+func (a *App) Stop() error {
+	a.stopOnce.Do(func() {
+		if a.cancel != nil {
+			a.cancel()
+		}
+		a.wg.Wait()
+	})
+	return nil
+}
+
+func (a *App) getCredentials() *Credentials {
+	a.credsMu.RLock()
+	defer a.credsMu.RUnlock()
+	if a.creds == nil {
+		return nil
+	}
+	cp := *a.creds
+	return &cp
+}
+
+func (a *App) setCredentials(c *Credentials) {
+	a.credsMu.Lock()
+	defer a.credsMu.Unlock()
+	if c == nil {
+		a.creds = nil
+		return
+	}
+	cp := *c
+	a.creds = &cp
+}
+
+func (a *App) clearCredentials() {
+	a.credsMu.Lock()
+	defer a.credsMu.Unlock()
+	a.creds = nil
+}
+
+// Middleware is the per-site Caddy HTTP handler delegating to the shared Sarissa App.
+type Middleware struct {
+	DryRun   bool `json:"dry_run,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
+
+	app *App
+}
+
+// CaddyModule returns the Caddy module information.
+func (Middleware) CaddyModule() caddy.ModuleInfo {
+	return caddy.ModuleInfo{
+		ID:  "http.handlers.sarissa",
+		New: func() caddy.Module { return new(Middleware) },
+	}
+}
+
+// Provision links the middleware to the shared Sarissa App singleton.
+func (m *Middleware) Provision(ctx caddy.Context) error {
+	if m.Disabled {
+		return nil
+	}
+	appRaw, err := ctx.App("sarissa")
+	if err != nil {
+		return err
+	}
+	app, ok := appRaw.(*App)
+	if !ok {
+		return nil
+	}
+	m.app = app
+	m.app.ensureStarted()
+	return nil
+}
+
+// ServeHTTP enforces allowlists, IP/CIDR bans, and URL/header rules zero-copy and lock-free.
+func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+	if m.Disabled || m.app == nil {
+		return next.ServeHTTP(w, r)
+	}
+
+	// Invariant 4: Always exempt ACME HTTP-01 challenges.
+	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
+		return next.ServeHTTP(w, r)
+	}
+
+	a := m.app
+	a.requestsDelta.Add(1)
+
+	state := a.state.Load()
+	clientIP := resolveClientIP(r, state)
+	clientIPStr := ""
+	if clientIP.IsValid() {
+		clientIPStr = clientIP.String()
+	}
+
+	allowlisted := state != nil && clientIP.IsValid() && state.IsAllowlisted(clientIP)
+	effectiveDryRun := a.cfg.DryRun || m.DryRun
+
+	action := "allow"
+	matchedRuleID := ""
+	nowUnix := time.Now().Unix()
+	host := normalizeHost(r.Host)
+	ua := r.UserAgent()
+
+	if !allowlisted && state != nil {
+		if clientIP.IsValid() && state.IsBanned(clientIP) {
+			if !effectiveDryRun {
+				refID := newRefID()
+				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+				a.blockedDelta.Add(1)
+				a.enqueueEvent(AccessEvent{
+					Ts:        nowUnix,
+					IP:        clientIPStr,
+					Host:      host,
+					Method:    r.Method,
+					Path:      r.URL.Path,
+					Query:     r.URL.RawQuery,
+					Status:    a.cfg.BlockStatus,
+					LatencyMs: 0,
+					UA:        ua,
+					RuleID:    "",
+					Action:    "blocked",
+					RefID:     refID,
+				})
+				return nil
+			}
+			action = "dry_run_block"
+		} else if rule, matched := state.MatchURLRule(r); matched {
+			shouldBlock := (rule.Action == "instant_ban" || rule.Action == "block_and_count") &&
+				!rule.DryRun && !effectiveDryRun
+			if shouldBlock {
+				refID := newRefID()
+				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+				a.blockedDelta.Add(1)
+				a.enqueueEvent(AccessEvent{
+					Ts:        nowUnix,
+					IP:        clientIPStr,
+					Host:      host,
+					Method:    r.Method,
+					Path:      r.URL.Path,
+					Query:     r.URL.RawQuery,
+					Status:    a.cfg.BlockStatus,
+					LatencyMs: 0,
+					UA:        ua,
+					RuleID:    rule.ID,
+					Action:    "blocked",
+					RefID:     refID,
+				})
+				return nil
+			}
+			matchedRuleID = rule.ID
+			action = "dry_run_rule"
+		}
+	}
+
+	rec := newStatusRecorder(w)
+	start := time.Now()
+	err := next.ServeHTTP(rec, r)
+	latencyMs := time.Since(start).Milliseconds()
+
+	a.enqueueEvent(AccessEvent{
+		Ts:        nowUnix,
+		IP:        clientIPStr,
+		Host:      host,
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		Query:     r.URL.RawQuery,
+		Status:    rec.status,
+		LatencyMs: latencyMs,
+		UA:        ua,
+		RuleID:    matchedRuleID,
+		Action:    action,
+		RefID:     "",
+	})
+	return err
+}
+
+// UnmarshalCaddyfile parses `sarissa [dry_run|off]`.
+func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
+	for d.Next() {
+		if d.NextArg() {
+			switch strings.ToLower(d.Val()) {
+			case "dry_run":
+				m.DryRun = true
+			case "off":
+				m.Disabled = true
+			default:
+				return d.ArgErr()
+			}
+		}
+		if d.NextArg() {
+			return d.ArgErr()
+		}
+		for nesting := d.Nesting(); d.NextBlock(nesting); {
+			switch strings.ToLower(d.Val()) {
+			case "dry_run":
+				m.DryRun = true
+			case "off":
+				m.Disabled = true
+			default:
+				return d.Errf("unrecognized sarissa subdirective %q", d.Val())
+			}
+		}
+	}
+	return nil
+}
+
+func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error) {
+	var m Middleware
+	if err := m.UnmarshalCaddyfile(h.Dispenser); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+var (
+	_ caddy.Module                = (*App)(nil)
+	_ caddy.Provisioner           = (*App)(nil)
+	_ caddy.App                   = (*App)(nil)
+	_ caddy.Module                = (*Middleware)(nil)
+	_ caddy.Provisioner           = (*Middleware)(nil)
+	_ caddyhttp.MiddlewareHandler = (*Middleware)(nil)
+	_ caddyfile.Unmarshaler       = (*Middleware)(nil)
+)

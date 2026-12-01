@@ -1,0 +1,25 @@
+<div class="p-3.5 rounded-lg bg-base-200/70 border border-base-content/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+  <div class="space-y-1">
+    <div>
+      <span class="text-base-content/55">Normalized Path:</span>
+      <code class="ml-1 font-mono text-primary">{{ normalized_path }}</code>
+    </div>
+    {% if decoded_query %}
+    <div>
+      <span class="text-base-content/55">Decoded Query:</span>
+      <code class="ml-1 font-mono">{{ decoded_query }}</code>
+    </div>
+    {% endif %}
+  </div>
+  <div>
+    {% if matched_rule %}
+    <span class="px-2.5 py-1 rounded-full bg-error/15 text-error border border-error/25 font-mono">
+      Matched: {{ matched_rule.name }} ({{ 'dry_run' if matched_rule.dry_run else matched_rule.action }})
+    </span>
+    {% else %}
+    <span class="px-2.5 py-1 rounded-full bg-success/15 text-success border border-success/25 font-mono">
+      No rule matched (allow)
+    </span>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,40 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="overflow-x-auto border border-base-content/10 rounded-lg">
+  {% if allowlists %}
+  <table class="table table-xs w-full">
+    <thead>
+      <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+        <th>CIDR</th>
+        <th>Kind</th>
+        <th>Note</th>
+        <th class="text-right">Remove</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-base-content/5">
+      {% for a in allowlists %}
+      <tr class="hover:bg-base-200/40">
+        <td class="tabular-mono text-xs font-medium">{{ a.cidr }}</td>
+        <td>
+          {% if a.kind == 'trusted_proxy' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] bg-info/15 text-info border border-info/25">trusted_proxy</span>
+          {% else %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] bg-success/15 text-success border border-success/25">allow</span>
+          {% endif %}
+        </td>
+        <td class="text-xs text-base-content/70">{{ a.note or '-' }}</td>
+        <td class="text-right">
+          <button
+            type="button"
+            hx-delete="{{ url_for('ui.delete_allowlist', entry_id=a.id) }}"
+            hx-target="#allowlists-table-wrap"
+            class="btn btn-ghost btn-xs text-base-content/50 hover:text-error"
+          >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="py-8 text-center text-xs text-base-content/50">No allowlists or trusted proxies configured.</div>
+  {% endif %}
+</div>
