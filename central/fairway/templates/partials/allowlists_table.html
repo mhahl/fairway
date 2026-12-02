@@ -13,7 +13,7 @@
     <tbody class="divide-y divide-base-content/5">
       {% for a in allowlists %}
       <tr class="hover:bg-base-200/40">
-        <td class="tabular-mono text-xs font-medium">{{ a.cidr }}</td>
+        <td class="font-mono tabular-nums text-xs font-medium">{{ a.cidr }}</td>
         <td>
           {% if a.kind == 'trusted_proxy' %}
           <span class="px-2 py-0.5 rounded-full text-[10px] bg-info/15 text-info border border-info/25">trusted_proxy</span>

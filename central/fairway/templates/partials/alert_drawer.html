@@ -13,7 +13,7 @@
         <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Incident Inspector</div>
         <div class="mt-1 flex items-center gap-2">
           <span class="text-lg">{{ alert.country|country_flag }}</span>
-          <h2 class="text-lg font-bold tabular-mono">{{ alert.ip }}</h2>
+          <h2 class="text-lg font-bold font-mono tabular-nums">{{ alert.ip }}</h2>
           <button type="button" onclick="copyText('{{ alert.ip }}', this)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
         </div>
         <div class="text-xs text-base-content/55 mt-0.5">{{ alert.asn_org or 'ASN Unknown' }}</div>
@@ -57,19 +57,19 @@
     <div class="grid grid-cols-2 gap-3 text-xs">
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Scenario</div>
-        <div class="mt-1 tabular-mono font-medium text-primary">{{ alert.scenario }}</div>
+        <div class="mt-1 font-mono tabular-nums font-medium text-primary">{{ alert.scenario }}</div>
       </div>
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Security Engine</div>
-        <div class="mt-1 tabular-mono">{{ alert.node_name or '-' }}</div>
+        <div class="mt-1 font-mono tabular-nums">{{ alert.node_name or '-' }}</div>
       </div>
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Target Host</div>
-        <div class="mt-1 tabular-mono truncate">{{ alert.host or '-' }}</div>
+        <div class="mt-1 font-mono tabular-nums truncate">{{ alert.host or '-' }}</div>
       </div>
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Triggered At</div>
-        <div class="mt-1 tabular-mono">{{ alert.created_at|fmt_utc }}</div>
+        <div class="mt-1 font-mono tabular-nums">{{ alert.created_at|fmt_utc }}</div>
       </div>
     </div>
 

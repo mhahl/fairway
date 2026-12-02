@@ -21,7 +21,7 @@
               <div class="font-medium text-xs">{{ r.name }}</div>
               <div class="flex items-center gap-1.5 mt-1">
                 <span class="px-1.5 py-0.2 rounded text-[10px] bg-info/15 text-info border border-info/25">{{ r.category }}</span>
-                <span class="tabular-mono text-[10px] text-base-content/45">{{ r.id }}</span>
+                <span class="font-mono tabular-nums text-[10px] text-base-content/45">{{ r.id }}</span>
               </div>
             </td>
             <td class="max-w-[340px]">
@@ -51,6 +51,7 @@
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
                 hx-target="#rules-content-wrap"
                 name="action"
+                aria-label="Action for {{ r.name }}"
                 class="select select-xs bg-base-200 border border-base-content/10 font-mono"
               >
                 {% for act in ('instant_ban', 'block_and_count', 'log_only') %}
@@ -61,6 +62,7 @@
             <td>
               <input
                 type="checkbox"
+                aria-label="Dry-run mode for {{ r.name }}"
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
                 hx-vals='{"toggle":"dry_run"}'
                 hx-target="#rules-content-wrap"
@@ -71,6 +73,7 @@
             <td>
               <input
                 type="checkbox"
+                aria-label="Enable {{ r.name }}"
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
                 hx-vals='{"toggle":"enabled"}'
                 hx-target="#rules-content-wrap"
@@ -156,6 +159,7 @@
             </label>
             <input
               type="checkbox"
+              aria-label="Enable {{ sc.name }}"
               hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
               hx-vals='{"toggle":"enabled"}'
               hx-target="#rules-content-wrap"
@@ -171,16 +175,16 @@
           class="grid grid-cols-3 gap-2.5 items-end text-xs"
         >
           <div>
-            <label class="text-[11px] text-base-content/55">Threshold</label>
-            <input type="number" name="threshold" value="{{ sc.threshold }}" min="1" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <label for="sc-threshold-{{ sc.id }}" class="text-[11px] text-base-content/55">Threshold</label>
+            <input id="sc-threshold-{{ sc.id }}" type="number" name="threshold" value="{{ sc.threshold }}" min="1" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
           </div>
           <div>
-            <label class="text-[11px] text-base-content/55">Window (sec)</label>
-            <input type="number" name="window_sec" value="{{ sc.window_sec }}" min="10" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <label for="sc-window-{{ sc.id }}" class="text-[11px] text-base-content/55">Window (sec)</label>
+            <input id="sc-window-{{ sc.id }}" type="number" name="window_sec" value="{{ sc.window_sec }}" min="10" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
           </div>
           <div>
-            <label class="text-[11px] text-base-content/55">Ban (sec)</label>
-            <input type="number" name="ban_duration_sec" value="{{ sc.ban_duration_sec }}" min="60" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <label for="sc-ban-{{ sc.id }}" class="text-[11px] text-base-content/55">Ban (sec)</label>
+            <input id="sc-ban-{{ sc.id }}" type="number" name="ban_duration_sec" value="{{ sc.ban_duration_sec }}" min="60" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
           </div>
           <div class="col-span-3 flex items-center justify-between pt-2 border-t border-base-content/10">
             <label class="label cursor-pointer gap-2 py-0">

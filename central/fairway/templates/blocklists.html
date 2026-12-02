@@ -28,21 +28,21 @@
         class="space-y-3"
       >
         <div>
-          <label class="text-xs font-medium text-base-content/75">Feed Name</label>
-          <input type="text" name="name" required placeholder="My Custom Threat Feed" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <label for="bl-feed-name" class="text-xs font-medium text-base-content/75">Feed Name</label>
+          <input id="bl-feed-name" type="text" name="name" required placeholder="My Custom Threat Feed" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
         </div>
         <div>
-          <label class="text-xs font-medium text-base-content/75">Feed URL (plain IP/CIDR lines)</label>
-          <input type="url" name="url" required placeholder="https://example.com/blocklist.txt" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">
+          <label for="bl-feed-url" class="text-xs font-medium text-base-content/75">Feed URL (plain IP/CIDR lines)</label>
+          <input id="bl-feed-url" type="url" name="url" required placeholder="https://example.com/blocklist.txt" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="text-xs font-medium text-base-content/75">Refresh (minutes)</label>
-            <input type="number" name="refresh_minutes" value="60" min="5" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <label for="bl-refresh-min" class="text-xs font-medium text-base-content/75">Refresh (minutes)</label>
+            <input id="bl-refresh-min" type="number" name="refresh_minutes" value="60" min="5" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
           </div>
           <div>
-            <label class="text-xs font-medium text-base-content/75">Min Score (0 = off)</label>
-            <input type="number" name="min_score" value="0" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <label for="bl-min-score" class="text-xs font-medium text-base-content/75">Min Score (0 = off)</label>
+            <input id="bl-min-score" type="number" name="min_score" value="0" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-2">

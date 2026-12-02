@@ -5,12 +5,12 @@
 <div class="space-y-4" x-data="{ banModal: false, duration: '86400' }">
   <!-- Header Controls -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="tabs tabs-boxed bg-base-100 border border-base-content/10 p-1">
+    <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
       <a href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'active' else '' }}">
-        Active Bans <span class="ml-1.5 tabular-mono text-[11px] opacity-80">({{ active_total|fmt_num }})</span>
+        Active Bans <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ active_total|fmt_num }})</span>
       </a>
       <a href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'blocklists' else '' }}">
-        Blocklist Entries <span class="ml-1.5 tabular-mono text-[11px] opacity-80">({{ bl_total|fmt_num }})</span>
+        Blocklist Entries <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ bl_total|fmt_num }})</span>
       </a>
     </div>
 
@@ -29,7 +29,7 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="relative flex-1 min-w-[220px]">
       <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
-      <input type="text" name="q" value="{{ q }}" placeholder="Filter by IP, CIDR, scenario, or reason..." class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs">
+      <input type="text" name="q" value="{{ q }}" aria-label="Filter decisions by IP, CIDR, scenario, or reason" placeholder="Filter by IP, CIDR, scenario, or reason..." class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs">
     </div>
 
     {% if tab == 'active' %}
@@ -62,11 +62,11 @@
         class="space-y-4"
       >
         <div>
-          <label class="text-xs font-medium text-base-content/75">Target IP or CIDR</label>
-          <input type="text" name="target" required placeholder="203.0.113.45 or 198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <label for="ban-target" class="text-xs font-medium text-base-content/75">Target IP or CIDR</label>
+          <input id="ban-target" type="text" name="target" required placeholder="203.0.113.45 or 198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
         <div>
-          <label class="text-xs font-medium text-base-content/75">Duration</label>
+          <span class="text-xs font-medium text-base-content/75">Duration</span>
           <input type="hidden" name="duration_sec" :value="duration">
           <div class="grid grid-cols-5 gap-1.5 mt-1">
             {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d'), ('0', 'Perm')] %}
@@ -75,8 +75,8 @@
           </div>
         </div>
         <div>
-          <label class="text-xs font-medium text-base-content/75">Reason</label>
-          <input type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <label for="ban-reason" class="text-xs font-medium text-base-content/75">Reason</label>
+          <input id="ban-reason" type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" @click="banModal = false" class="btn btn-sm btn-ghost">Cancel</button>

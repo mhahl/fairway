@@ -16,19 +16,19 @@
       class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
     >
       <div>
-        <label class="text-base-content/60">IP / CIDR</label>
-        <input type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        <label for="allow-cidr" class="text-base-content/60">IP / CIDR</label>
+        <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
       </div>
       <div>
-        <label class="text-base-content/60">Kind</label>
-        <select name="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        <label for="allow-kind" class="text-base-content/60">Kind</label>
+        <select id="allow-kind" name="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
           <option value="allow">allow</option>
           <option value="trusted_proxy">trusted_proxy</option>
         </select>
       </div>
       <div>
-        <label class="text-base-content/60">Note</label>
-        <input type="text" name="note" placeholder="Office VPN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        <label for="allow-note" class="text-base-content/60">Note</label>
+        <input id="allow-note" type="text" name="note" placeholder="Office VPN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
       </div>
       <button type="submit" class="btn btn-sm btn-primary">Add Entry</button>
     </form>
@@ -43,9 +43,10 @@
     <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
       <h2 class="text-sm font-semibold">Fleet Enrollment</h2>
       <div class="space-y-2">
-        <label class="text-xs text-base-content/60">FAIRWAY_ENROLL_TOKEN</label>
+        <label for="enroll-token-field" class="text-xs text-base-content/60">FAIRWAY_ENROLL_TOKEN</label>
         <div class="flex items-center gap-2">
           <input
+            id="enroll-token-field"
             :type="showToken ? 'text' : 'password'"
             readonly
             value="{{ s.enroll_token }}"
@@ -74,13 +75,13 @@
     <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">Access Log Retention</h2>
-        <span class="tabular-mono text-xs px-2 py-0.5 rounded bg-base-200 border border-base-content/10">logs.db: {{ logs_size|fmt_bytes }}</span>
+        <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded bg-base-200 border border-base-content/10">logs.db: {{ logs_size|fmt_bytes }}</span>
       </div>
       <form action="{{ url_for('ui.update_retention') }}" method="post" class="flex flex-wrap items-end gap-3 text-xs">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="flex-1 min-w-[140px]">
-          <label class="text-base-content/60">Retention Days (1&ndash;30)</label>
-          <input type="number" name="log_retention_days" value="{{ s.log_retention_days }}" min="1" max="30" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <label for="log-retention-days" class="text-base-content/60">Retention Days (1&ndash;30)</label>
+          <input id="log-retention-days" type="number" name="log_retention_days" value="{{ s.log_retention_days }}" min="1" max="30" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
         <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save</button>
         <button type="submit" name="action" value="prune" class="btn btn-sm btn-ghost border border-base-content/15">Prune Now</button>
@@ -114,16 +115,16 @@
             <button type="submit" name="test_channel" value="smtp" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
           </div>
           <div class="grid grid-cols-3 gap-2">
-            <input type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" class="input input-xs col-span-2 bg-base-100 border border-base-content/10 font-mono">
-            <input type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="text" name="smtp_host" value="{{ s.smtp_host }}" aria-label="SMTP host" placeholder="smtp.example.com" class="input input-xs col-span-2 bg-base-100 border border-base-content/10 font-mono">
+            <input type="number" name="smtp_port" value="{{ s.smtp_port }}" aria-label="SMTP port" placeholder="587" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <input type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
-            <input type="password" name="smtp_password" placeholder="Password (leave blank to keep)" class="input input-xs bg-base-100 border border-base-content/10">
+            <input type="text" name="smtp_username" value="{{ s.smtp_username }}" aria-label="SMTP username" placeholder="Username" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="password" name="smtp_password" aria-label="SMTP password" placeholder="Password (leave blank to keep)" class="input input-xs bg-base-100 border border-base-content/10">
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
-            <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" aria-label="SMTP from address" placeholder="fairway@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" aria-label="SMTP recipient addresses" placeholder="secops@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
           </div>
           <label class="label cursor-pointer justify-start gap-2 py-0">
             <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if s.smtp_use_tls == 'true' }}>
@@ -136,8 +137,8 @@
             <span class="font-semibold">Telegram Bot</span>
             <button type="submit" name="test_channel" value="telegram" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
           </div>
-          <input type="password" name="telegram_bot_token" placeholder="Bot Token (leave blank to keep)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
-          <input type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="Chat ID (e.g. -1001234567890)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
+          <input type="password" name="telegram_bot_token" aria-label="Telegram bot token" placeholder="Bot Token (leave blank to keep)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
+          <input type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" aria-label="Telegram chat ID" placeholder="Chat ID (e.g. -1001234567890)" class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
         </div>
       </div>
 

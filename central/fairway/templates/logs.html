@@ -16,32 +16,33 @@
         type="text"
         name="q"
         value="{{ q }}"
+        aria-label="Search access logs by IP, path, query, host, or reference ID"
         placeholder="Search IP, path, query, host, or fw-... Ref ID"
         class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
       >
     </div>
 
-    <select name="host" class="select select-sm bg-base-200 border border-base-content/10 text-xs font-mono">
+    <select name="host" aria-label="Filter by host" class="select select-sm bg-base-200 border border-base-content/10 text-xs font-mono">
       <option value="">All Hosts</option>
       {% for h in hosts %}
       <option value="{{ h }}" {{ 'selected' if selected_host == h }}>{{ h }}</option>
       {% endfor %}
     </select>
 
-    <select name="node" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="node" aria-label="Filter by node" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
       <option value="">All Nodes</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="status" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
       {% for val, lbl in [('all', 'All Statuses'), ('2xx', '2xx OK'), ('4xx', '4xx Client'), ('403', '403 Forbidden'), ('5xx', '5xx Server')] %}
       <option value="{{ val }}" {{ 'selected' if status_grp == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
 
-    <select name="action" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="action" aria-label="Filter by action" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
       {% for val, lbl in [('all', 'All Actions'), ('blocked', 'Blocked'), ('dry_run', 'Dry-Run'), ('allow', 'Allowed')] %}
       <option value="{{ val }}" {{ 'selected' if selected_action == val }}>{{ lbl }}</option>
       {% endfor %}

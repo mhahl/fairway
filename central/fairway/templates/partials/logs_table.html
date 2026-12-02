@@ -18,29 +18,29 @@
       <tbody class="divide-y divide-base-content/5">
         {% for row in logs %}
         <tr class="hover:bg-base-200/40 group">
-          <td class="tabular-mono text-[11px] text-base-content/60 whitespace-nowrap" title="{{ row.ts|fmt_utc }}">{{ row.ts|fmt_ts }}</td>
+          <td class="font-mono tabular-nums text-[11px] text-base-content/60 whitespace-nowrap" title="{{ row.ts|fmt_utc }}">{{ row.ts|fmt_ts }}</td>
           <td class="whitespace-nowrap">
             <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ row.node_name }}</span>
-            <span class="tabular-mono text-[11px] text-base-content/70 ml-1">{{ row.host or '-' }}</span>
+            <span class="font-mono tabular-nums text-[11px] text-base-content/70 ml-1">{{ row.host or '-' }}</span>
           </td>
           <td class="whitespace-nowrap">
             <span class="mr-1">{{ row.country|country_flag }}</span>
-            <a href="{{ url_for('ui.logs', q=row.ip) }}" class="tabular-mono text-xs hover:text-primary">{{ row.ip }}</a>
+            <a href="{{ url_for('ui.logs', q=row.ip) }}" class="font-mono tabular-nums text-xs hover:text-primary">{{ row.ip }}</a>
           </td>
           <td class="max-w-[360px]">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/20 shrink-0">{{ row.method }}</span>
-              <span class="tabular-mono text-xs truncate" title="{{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}">
+              <span class="font-mono tabular-nums text-xs truncate" title="{{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}">
                 {{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}
               </span>
             </div>
           </td>
           <td class="whitespace-nowrap">
             {% set st = row.status %}
-            <span class="tabular-mono text-[11px] px-1.5 py-0.5 rounded border {{ 'bg-error/15 text-error border-error/25' if st >= 500 or st == 403 else ('bg-warning/15 text-warning border-warning/25' if st >= 400 else 'bg-success/15 text-success border-success/25') }}">
+            <span class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded border {{ 'bg-error/15 text-error border-error/25' if st >= 500 or st == 403 else ('bg-warning/15 text-warning border-warning/25' if st >= 400 else 'bg-success/15 text-success border-success/25') }}">
               {{ st }}
             </span>
-            <span class="tabular-mono text-[10px] text-base-content/45 ml-1">{{ row.latency_ms }}ms</span>
+            <span class="font-mono tabular-nums text-[10px] text-base-content/45 ml-1">{{ row.latency_ms }}ms</span>
           </td>
           <td class="whitespace-nowrap">
             {% if row.action == 'blocked' %}
@@ -53,7 +53,7 @@
           </td>
           <td class="whitespace-nowrap">
             {% if row.ref_id %}
-            <button type="button" onclick="copyText('{{ row.ref_id }}', this)" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
+            <button type="button" onclick="copyText('{{ row.ref_id }}', this)" class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
             {% else %}
             <span class="text-base-content/30">-</span>
             {% endif %}

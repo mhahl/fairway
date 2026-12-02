@@ -84,7 +84,7 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, fairway_ctx):
         assert "sigaint" not in text.lower(), f"Sigaint branding found in {path}"
         if path == "/":
             csrf_token = _extract_csrf(text)
-            assert 'data-theme="night"' in text
+            assert "savedTheme = 'night'" in text
 
     # Timeline JSON endpoint
     r_tl = client.get("/api/ui/timeline?range=24h")

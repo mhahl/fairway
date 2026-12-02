@@ -50,9 +50,9 @@
           <div class="flex items-center justify-between gap-2 text-xs">
             <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:text-primary">
               <span>{{ item.country|country_flag }}</span>
-              <span class="tabular-mono font-medium truncate">{{ item.ip }}</span>
+              <span class="font-mono tabular-nums font-medium truncate">{{ item.ip }}</span>
             </a>
-            <span class="tabular-mono text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
+            <span class="font-mono tabular-nums text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
           </div>
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] text-base-content/50 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
@@ -80,9 +80,9 @@
         <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="p-1.5 rounded-md bg-warning/15 text-warning border border-warning/25 shrink-0">{{ icon('alert', 'w-3.5 h-3.5') }}</span>
-            <span class="tabular-mono text-xs truncate">{{ sc.scenario }}</span>
+            <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
           </div>
-          <span class="tabular-mono text-xs px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/25 shrink-0">{{ sc.count|fmt_num }}</span>
+          <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/25 shrink-0">{{ sc.count|fmt_num }}</span>
         </a>
         {% endfor %}
       </div>
@@ -101,8 +101,8 @@
       <div class="space-y-2.5">
         {% for h in top_hosts %}
         <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
-          <span class="tabular-mono text-xs truncate">{{ h.host }}</span>
-          <div class="flex items-center gap-2 text-xs tabular-mono shrink-0">
+          <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
+          <div class="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
             <span class="text-error">{{ h.blocked|fmt_num }}</span>
             <span class="text-base-content/35">/</span>
             <span class="text-base-content/75">{{ h.total|fmt_num }}</span>

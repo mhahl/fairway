@@ -17,19 +17,20 @@
         type="text"
         name="q"
         value="{{ q }}"
+        aria-label="Search alerts by IP, host, scenario, ASN, or reference ID"
         placeholder="Search IP, host, scenario, ASN, or fw-... Ref ID"
         class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
       >
     </div>
 
-    <select name="node" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="node" aria-label="Filter by security engine" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
       <option value="">All Security Engines</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="range" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="range" aria-label="Filter by time range" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
       {% for rk, label in [('1h', 'Last 1 hour'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('all', 'All time')] %}
       <option value="{{ rk }}" {{ 'selected' if range_key == rk }}>{{ label }}</option>
       {% endfor %}

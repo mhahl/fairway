@@ -4,23 +4,23 @@
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
       <div class="text-[11px] uppercase tracking-wider text-base-content/50">Online</div>
-      <div class="mt-1 text-xl font-bold tabular-mono text-success">{{ counts.online }}</div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-success">{{ counts.online }}</div>
     </div>
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
       <div class="text-[11px] uppercase tracking-wider text-base-content/50">Stale</div>
-      <div class="mt-1 text-xl font-bold tabular-mono text-warning">{{ counts.stale }}</div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-warning">{{ counts.stale }}</div>
     </div>
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
       <div class="text-[11px] uppercase tracking-wider text-base-content/50">Offline</div>
-      <div class="mt-1 text-xl font-bold tabular-mono text-error">{{ counts.offline }}</div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-error">{{ counts.offline }}</div>
     </div>
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
       <div class="text-[11px] uppercase tracking-wider text-base-content/50">Pending</div>
-      <div class="mt-1 text-xl font-bold tabular-mono text-info">{{ counts.pending }}</div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-info">{{ counts.pending }}</div>
     </div>
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
       <div class="text-[11px] uppercase tracking-wider text-base-content/50">Revoked</div>
-      <div class="mt-1 text-xl font-bold tabular-mono text-base-content/60">{{ counts.revoked }}</div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-base-content/60">{{ counts.revoked }}</div>
     </div>
   </div>
 
@@ -59,7 +59,7 @@
             </td>
             <td>
               <div class="font-mono text-xs font-semibold">{{ n.name }}</div>
-              <div class="tabular-mono text-[10px] text-base-content/45">{{ n.id }}</div>
+              <div class="font-mono tabular-nums text-[10px] text-base-content/45">{{ n.id }}</div>
             </td>
             <td>
               <div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -67,8 +67,8 @@
                 <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">fairway {{ n.plugin_version or '?' }}</span>
               </div>
             </td>
-            <td class="tabular-mono text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
-            <td class="tabular-mono text-xs">
+            <td class="font-mono tabular-nums text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
+            <td class="font-mono tabular-nums text-xs">
               <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
               <span class="text-base-content/35">/</span>
               <span>{{ n.total_requests|fmt_num }}</span>

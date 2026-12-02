@@ -1,6 +1,6 @@
 FROM docker.io/library/node:22-alpine AS css-builder
 WORKDIR /build
-COPY package.json package-lock.json* tailwind.config.js ./
+COPY package.json package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY fairway/static/input.css ./fairway/static/input.css
 COPY fairway/templates ./fairway/templates

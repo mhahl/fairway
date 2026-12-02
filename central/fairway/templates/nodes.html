@@ -34,12 +34,12 @@
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label class="text-xs font-medium text-base-content/75">Node Name</label>
-          <input type="text" x-model="nodeName" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <label for="enroll-node-name" class="text-xs font-medium text-base-content/75">Node Name</label>
+          <input id="enroll-node-name" type="text" x-model="nodeName" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
         <div>
-          <label class="text-xs font-medium text-base-content/75">Image Variant</label>
-          <select x-model="variant" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <label for="enroll-variant" class="text-xs font-medium text-base-content/75">Image Variant</label>
+          <select id="enroll-variant" x-model="variant" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
             <option value="base">Base (fairway-caddy:latest)</option>
             <option value="cloudflare">Cloudflare DNS (latest-cloudflare)</option>
             <option value="desec">deSEC DNS (latest-desec)</option>

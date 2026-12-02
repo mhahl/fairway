@@ -5,7 +5,8 @@
     "build:css": "tailwindcss -i ./fairway/static/input.css -o ./fairway/static/app.css --minify"
   },
   "devDependencies": {
-    "daisyui": "^4.12.23",
-    "tailwindcss": "^3.4.17"
+    "@tailwindcss/cli": "^4.3.5",
+    "daisyui": "^5.8.3",
+    "tailwindcss": "^4.3.5"
   }
 }
