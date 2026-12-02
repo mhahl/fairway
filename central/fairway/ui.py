@@ -1,5 +1,6 @@
 """CrowdSec-style Web Console UI blueprint and HTMX partial routes."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import ipaddress
 import json
@@ -70,6 +71,25 @@ ui_bp = Blueprint("ui", __name__)
 
 RANGE_SECONDS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 _REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
+
+
+def _parse_int(
+    raw: Any,
+    default: int,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    """Safely parse an integer from query/form/setting input with optional clamping."""
+    try:
+        val = int(raw) if raw not in (None, "") else default
+    except (TypeError, ValueError):
+        val = default
+    if min_val is not None and val < min_val:
+        val = min_val
+    if max_val is not None and val > max_val:
+        val = max_val
+    return val
 
 
 def _normalize_host(raw: str) -> str:
@@ -547,7 +567,7 @@ def _query_decisions():
     source_filter = request.args.get("source", "all")
     feed_filter = request.args.get("feed", "").strip()
     q = request.args.get("q", "").strip()
-    page_num = max(1, int(request.args.get("p", "1") or "1"))
+    page_num = _parse_int(request.args.get("p"), 1, min_val=1)
     per_page = 50
     offset = (page_num - 1) * per_page
 
@@ -715,7 +735,7 @@ def create_decision():
     geoip = ctx.get("geoip")
 
     raw_target = request.form.get("target", "").strip()
-    duration_sec = int(request.form.get("duration_sec", "86400") or "86400")
+    duration_sec = _parse_int(request.form.get("duration_sec"), 86400, min_val=0)
     reason = request.form.get("reason", "").strip() or "Manual operator ban"
 
     try:
@@ -724,6 +744,14 @@ def create_decision():
         return _render_with_toast(
             "partials/decisions_table.html",
             "Invalid IP or CIDR target",
+            "error",
+            **_query_decisions(),
+        ), 400
+
+    if (net.version == 4 and net.prefixlen < 8) or (net.version == 6 and net.prefixlen < 24):
+        return _render_with_toast(
+            "partials/decisions_table.html",
+            f"Prefix /{net.prefixlen} is too broad (minimum /8 for IPv4, /24 for IPv6)",
             "error",
             **_query_decisions(),
         ), 400
@@ -937,60 +965,137 @@ def partial_logs_table():
 # ---------------------------------------------------------------------------
 
 
+def _enrich_node_row(
+    row,
+    *,
+    overlay: dict[str, dict[str, Any]],
+    fleet_etag: str,
+    now: int,
+    alerts_24h_map: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    item = dict(row)
+    item["total_blocked"] = int(item.get("total_blocked") or 0)
+    item["total_requests"] = int(item.get("total_requests") or 0)
+    item["total_dropped"] = int(item.get("total_dropped") or 0)
+    item["synced_etag"] = str(item.get("synced_etag") or "")
+    ov = overlay.get(item["id"])
+    if ov:
+        item["last_seen"] = max(int(item["last_seen"]), int(ov["last_seen"]))
+        item["total_blocked"] += int(ov["blocked"])
+        item["total_requests"] += int(ov["requests"])
+        item["total_dropped"] += int(ov.get("dropped") or 0)
+        if ov.get("synced_etag"):
+            item["synced_etag"] = str(ov["synced_etag"])
+
+    item["block_rate"] = (
+        round((item["total_blocked"] / item["total_requests"]) * 100.0, 1)
+        if item["total_requests"] > 0
+        else 0.0
+    )
+    item["alerts_24h"] = (alerts_24h_map or {}).get(item["name"], 0)
+
+    if not item["synced_etag"]:
+        item["sync_state"] = "initial"
+    elif fleet_etag and item["synced_etag"] == fleet_etag:
+        item["sync_state"] = "synced"
+    else:
+        item["sync_state"] = "lagging"
+
+    if item["status"] == "pending":
+        item["health"] = "pending"
+    elif item["status"] == "revoked":
+        item["health"] = "revoked"
+    else:
+        age = now - int(item["last_seen"]) if item["last_seen"] > 0 else 999999
+        if age < 60:
+            item["health"] = "online"
+        elif age < 120:
+            item["health"] = "stale"
+        else:
+            item["health"] = "offline"
+    return item
+
+
 def _query_nodes():
     ctx = _ctx()
     s_conn = ctx["db"].get_fairway_conn()
     overlay = ctx["heartbeats"].get_overlay()
-    fleet_etag = ctx["cache"].get_etag(rebuild=False)
+    fleet_etag = ctx["cache"].get_etag()
     now = int(time.time())
+    since_24h = now - 86400
+
+    health_filter = (
+        request.args.get("health") or request.form.get("health") or ""
+    ).strip().lower()
+    if health_filter not in ("online", "stale", "offline", "pending", "revoked"):
+        health_filter = ""
+    q = (request.args.get("q") or request.form.get("q") or "").strip()
+    q_low = q.lower()
+
+    alerts_24h_map = {
+        r["node_name"]: int(r["cnt"])
+        for r in s_conn.execute(
+            """
+            SELECT node_name, COUNT(*) AS cnt
+            FROM alerts
+            WHERE created_at >= ? AND node_name != ''
+            GROUP BY node_name
+            """,
+            (since_24h,),
+        ).fetchall()
+    }
 
     rows = s_conn.execute("SELECT * FROM nodes ORDER BY created_at DESC").fetchall()
-    nodes = []
+    all_nodes: list[dict[str, Any]] = []
     counts = {"online": 0, "stale": 0, "offline": 0, "pending": 0, "revoked": 0}
+    active_total = 0
+    synced_active = 0
+
     for r in rows:
-        item = dict(r)
-        item["total_dropped"] = int(item.get("total_dropped") or 0)
-        item["synced_etag"] = str(item.get("synced_etag") or "")
-        ov = overlay.get(item["id"])
-        if ov:
-            item["last_seen"] = max(int(item["last_seen"]), int(ov["last_seen"]))
-            item["total_blocked"] = int(item["total_blocked"]) + int(ov["blocked"])
-            item["total_requests"] = int(item["total_requests"]) + int(ov["requests"])
-            item["total_dropped"] += int(ov.get("dropped") or 0)
-            if ov.get("synced_etag"):
-                item["synced_etag"] = str(ov["synced_etag"])
+        item = _enrich_node_row(
+            r,
+            overlay=overlay,
+            fleet_etag=fleet_etag,
+            now=now,
+            alerts_24h_map=alerts_24h_map,
+        )
+        counts[item["health"]] += 1
+        if item["status"] == "active":
+            active_total += 1
+            if item["sync_state"] == "synced":
+                synced_active += 1
+        all_nodes.append(item)
 
-        if not item["synced_etag"]:
-            item["sync_state"] = "initial"
-        elif fleet_etag and item["synced_etag"] == fleet_etag:
-            item["sync_state"] = "synced"
-        else:
-            item["sync_state"] = "lagging"
-
-        if item["status"] == "pending":
-            item["health"] = "pending"
-            counts["pending"] += 1
-        elif item["status"] == "revoked":
-            item["health"] = "revoked"
-            counts["revoked"] += 1
-        else:
-            age = now - int(item["last_seen"]) if item["last_seen"] > 0 else 999999
-            if age < 60:
-                item["health"] = "online"
-                counts["online"] += 1
-            elif age < 120:
-                item["health"] = "stale"
-                counts["stale"] += 1
-            else:
-                item["health"] = "offline"
-                counts["offline"] += 1
+    nodes = []
+    for item in all_nodes:
+        if health_filter and item["health"] != health_filter:
+            continue
+        if q_low:
+            hay = " ".join(
+                [
+                    item["name"],
+                    item["id"],
+                    item.get("caddy_version") or "",
+                    item.get("plugin_version") or "",
+                    item.get("synced_etag") or "",
+                ]
+            ).lower()
+            if q_low not in hay:
+                continue
         nodes.append(item)
 
     enroll_token = ctx["db"].get_setting("enroll_token", "")
+    auto_approve = ctx["db"].get_setting("auto_approve_nodes", "true").lower() == "true"
     return {
         "nodes": nodes,
+        "total_nodes": len(all_nodes),
         "counts": counts,
+        "active_total": active_total,
+        "synced_active": synced_active,
+        "health_filter": health_filter,
+        "q": q,
         "enroll_token": enroll_token,
+        "auto_approve": auto_approve,
         "fleet_etag": fleet_etag,
     }
 
@@ -1009,6 +1114,77 @@ def partial_nodes_table():
     return render_template("partials/nodes_table.html", **data)
 
 
+@ui_bp.get("/partials/nodes/<node_id>")
+def partial_node_drawer(node_id: str):
+    ctx = _ctx()
+    s_conn = ctx["db"].get_fairway_conn()
+    l_conn = ctx["db"].get_logs_conn()
+    row = s_conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
+    if row is None:
+        return "<div class='p-6 text-sm text-base-content/60'>Node not found.</div>", 404
+
+    now = int(time.time())
+    since_24h = now - 86400
+    overlay = ctx["heartbeats"].get_overlay()
+    fleet_etag = ctx["cache"].get_etag()
+    node = _enrich_node_row(row, overlay=overlay, fleet_etag=fleet_etag, now=now)
+
+    stats_24h = l_conn.execute(
+        """
+        SELECT COUNT(*) AS reqs,
+               SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
+        FROM access_logs
+        WHERE ts >= ? AND (node_id = ? OR node_name = ?)
+        """,
+        (since_24h, node["id"], node["name"]),
+    ).fetchone()
+    reqs_24h = int(stats_24h["reqs"] or 0)
+    blocked_24h = int(stats_24h["blocked"] or 0)
+    block_rate_24h = round((blocked_24h / reqs_24h) * 100.0, 1) if reqs_24h > 0 else 0.0
+
+    top_hosts = [
+        dict(r)
+        for r in l_conn.execute(
+            """
+            SELECT host,
+                   COUNT(*) AS reqs,
+                   SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
+            FROM access_logs
+            WHERE ts >= ? AND (node_id = ? OR node_name = ?) AND host != ''
+            GROUP BY host
+            ORDER BY reqs DESC
+            LIMIT 5
+            """,
+            (since_24h, node["id"], node["name"]),
+        ).fetchall()
+    ]
+
+    recent_alerts = [
+        dict(r)
+        for r in s_conn.execute(
+            """
+            SELECT id, ip, country, scenario, host, created_at
+            FROM alerts
+            WHERE node_name = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 5
+            """,
+            (node["name"],),
+        ).fetchall()
+    ]
+
+    return render_template(
+        "partials/node_drawer.html",
+        node=node,
+        fleet_etag=fleet_etag,
+        reqs_24h=reqs_24h,
+        blocked_24h=blocked_24h,
+        block_rate_24h=block_rate_24h,
+        top_hosts=top_hosts,
+        recent_alerts=recent_alerts,
+    )
+
+
 @ui_bp.post("/nodes/<node_id>/status")
 def update_node_status(node_id: str):
     ctx = _ctx()
@@ -1018,7 +1194,10 @@ def update_node_status(node_id: str):
             "partials/nodes_table.html", "Invalid node status", "error", **_query_nodes()
         ), 400
     with ctx["db"].fairway_tx() as conn:
-        conn.execute("UPDATE nodes SET status = ? WHERE id = ?", (new_status, node_id))
+        conn.execute(
+            "UPDATE nodes SET status = ?, offline_notified = 0 WHERE id = ?",
+            (new_status, node_id),
+        )
     return _render_with_toast(
         "partials/nodes_table.html",
         f"Node marked {new_status}",
@@ -1027,11 +1206,85 @@ def update_node_status(node_id: str):
     )
 
 
+@ui_bp.post("/nodes/approve-all")
+def approve_all_pending_nodes():
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as conn:
+        cur = conn.execute(
+            "UPDATE nodes SET status = 'active', offline_notified = 0 WHERE status = 'pending'"
+        )
+        approved = cur.rowcount
+    msg = (
+        f"Approved {approved} pending node{'s' if approved != 1 else ''}"
+        if approved > 0
+        else "No pending nodes to approve"
+    )
+    return _render_with_toast(
+        "partials/nodes_table.html",
+        msg,
+        "success" if approved > 0 else "info",
+        **_query_nodes(),
+    )
+
+
+@ui_bp.post("/nodes/<node_id>/reset-counters")
+def reset_node_counters(node_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as conn:
+        conn.execute(
+            "UPDATE nodes SET total_blocked = 0, total_requests = 0, total_dropped = 0 WHERE id = ?",
+            (node_id,),
+        )
+    ctx["heartbeats"].reset_counters(node_id)
+    return _render_with_toast(
+        "partials/nodes_table.html",
+        "Node telemetry counters reset",
+        "success",
+        **_query_nodes(),
+    )
+
+
+@ui_bp.post("/nodes/<node_id>/rotate-key")
+def rotate_node_key(node_id: str):
+    ctx = _ctx()
+    invalidated_hash = "rot_" + secrets.token_hex(32)
+    with ctx["db"].fairway_tx() as conn:
+        cur = conn.execute(
+            "UPDATE nodes SET api_key_hash = ? WHERE id = ?",
+            (invalidated_hash, node_id),
+        )
+        updated = cur.rowcount
+    if updated == 0:
+        return _render_with_toast(
+            "partials/nodes_table.html", "Node not found", "error", **_query_nodes()
+        ), 404
+    return _render_with_toast(
+        "partials/nodes_table.html",
+        "API key invalidated — node will re-enroll on next sync",
+        "success",
+        **_query_nodes(),
+    )
+
+
+@ui_bp.post("/nodes/enrollment")
+def update_nodes_enrollment():
+    ctx = _ctx()
+    db = ctx["db"]
+    action = request.form.get("action", "toggle_auto").strip()
+    if action == "rotate_token":
+        db.set_setting("enroll_token", "enr_" + secrets.token_hex(24))
+    else:
+        cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
+        db.set_setting("auto_approve_nodes", "false" if cur else "true")
+    return redirect(url_for("ui.nodes"))
+
+
 @ui_bp.delete("/nodes/<node_id>")
 def delete_node(node_id: str):
     ctx = _ctx()
     with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
+    ctx["heartbeats"].discard(node_id)
     return _render_with_toast(
         "partials/nodes_table.html", "Node deleted", "success", **_query_nodes()
     )
@@ -1135,7 +1388,7 @@ def _query_blocklists(*, tab_override: str | None = None):
         "SELECT COUNT(*) FROM allowlists WHERE kind = 'trusted_proxy' AND note = ?",
         (CF_AUTO_NOTE,),
     ).fetchone()[0]
-    cf_last = int(db.get_setting("cloudflare_last_synced", "0") or "0")
+    cf_last = _parse_int(db.get_setting("cloudflare_last_synced", "0"), 0, min_val=0)
     cf_auto = db.get_setting("cloudflare_auto_sync", "false").lower() == "true"
 
     yaml_doc = export_blocklists_yaml(db) if tab == "yaml" else ""
@@ -1204,10 +1457,11 @@ def partial_edit_blocklist_modal(feed_id: str):
     if mode not in ("form", "yaml"):
         mode = "form"
     geoip_loaded = bool(ctx.get("geoip") is not None and ctx["geoip"].is_loaded())
+    masked_feed = {**feed, "auth_header": ""}
     return render_template(
         "partials/blocklist_modal.html",
         feed=feed,
-        feed_yaml=dump_blocklist_yaml(row),
+        feed_yaml=dump_blocklist_yaml(masked_feed),
         initial_mode=mode,
         geoip_loaded=geoip_loaded,
     )
@@ -1305,6 +1559,13 @@ def edit_blocklist(feed_id: str):
             "error",
             **_query_blocklists(tab_override="visual"),
         ), 400
+
+    if data["kind"] == "http":
+        clear_auth = request.form.get("clear_auth_header", "") in ("1", "true", "on")
+        if clear_auth:
+            data["auth_header"] = ""
+        elif not data["auth_header"]:
+            data["auth_header"] = existing["auth_header"] or ""
 
     source_changed = (
         data["url"] != existing["url"]
@@ -1404,10 +1665,21 @@ def create_blocklist_yaml():
 def edit_blocklist_yaml(feed_id: str):
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
+    existing = ctx["db"].get_fairway_conn().execute(
+        "SELECT auth_header FROM blocklists WHERE id = ?", (feed_id,)
+    ).fetchone()
+    existing_auth = (existing["auth_header"] or "") if existing else ""
+    has_auth_key = bool(re.search(r"^\s*auth_header\s*:", yaml_text, re.MULTILINE))
     try:
         items = upsert_blocklist_from_yaml(
             ctx["db"], yaml_text, expected_id=feed_id, cache=ctx["cache"]
         )
+        if existing_auth and not has_auth_key:
+            with ctx["db"].fairway_tx() as conn:
+                conn.execute(
+                    "UPDATE blocklists SET auth_header = ? WHERE id = ? AND kind = 'http' AND auth_header = ''",
+                    (existing_auth, feed_id),
+                )
         return _render_with_toast(
             "partials/blocklists_grid.html",
             f"Updated '{items[0][1]}' via YAML",
@@ -1478,18 +1750,26 @@ def sync_all_blocklists():
     ).fetchall()
     ok_count = 0
     fail_count = 0
-    for r in rows:
-        ok, _ = refresh_blocklist(
-            ctx["db"],
-            ctx["cache"],
-            r["id"],
-            notifier=ctx.get("notifier"),
-            geoip=ctx.get("geoip"),
-        )
-        if ok:
-            ok_count += 1
-        else:
-            fail_count += 1
+    if rows:
+        db = ctx["db"]
+        cache = ctx["cache"]
+        notifier = ctx.get("notifier")
+        geoip = ctx.get("geoip")
+
+        def _refresh_one(fid: str) -> bool:
+            ok, _ = refresh_blocklist(
+                db,
+                cache,
+                fid,
+                notifier=notifier,
+                geoip=geoip,
+            )
+            return ok
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(_refresh_one, [r["id"] for r in rows]))
+        ok_count = sum(1 for ok in results if ok)
+        fail_count = len(results) - ok_count
 
     if not rows:
         msg, level = "No enabled feeds to sync", "info"
@@ -1527,10 +1807,15 @@ def preview_blocklist_impact_route():
     url = request.form.get("url", "").strip()
     fmt = (request.form.get("format", "lines") or "lines").strip().lower()
     auth_header = request.form.get("auth_header", "").strip()
-    try:
-        min_score = max(0, int(request.form.get("min_score", "0") or "0"))
-    except ValueError:
-        min_score = 0
+    clear_auth = request.form.get("clear_auth_header", "") in ("1", "true", "on")
+    feed_id = request.form.get("feed_id", "").strip()
+    if kind == "http" and not auth_header and not clear_auth and feed_id:
+        row = ctx["db"].get_fairway_conn().execute(
+            "SELECT auth_header FROM blocklists WHERE id = ?", (feed_id,)
+        ).fetchone()
+        if row and row["auth_header"]:
+            auth_header = row["auth_header"]
+    min_score = _parse_int(request.form.get("min_score"), 0, min_val=0)
 
     result = preview_feed_impact(
         ctx["db"],
@@ -1629,7 +1914,7 @@ def export_blocklists_yaml_route():
 def validate_blocklists_yaml_editor():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
-    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
     try:
         diff = validate_yaml_diff(
             ctx["db"], yaml_text, replace=replace, sections={"blocklists"}
@@ -1650,7 +1935,7 @@ def validate_blocklists_yaml_editor():
 def apply_blocklists_yaml_editor():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
-    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
     try:
         diff = validate_yaml_diff(
             ctx["db"], yaml_text, replace=replace, sections={"blocklists"}
@@ -1866,7 +2151,7 @@ dry_run: true
 """
 
 
-def _query_rules(*, tab_override: str | None = None):
+def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = False):
     ctx = _ctx()
     s_conn = ctx["db"].get_fairway_conn()
     l_conn = ctx["db"].get_logs_conn()
@@ -1881,9 +2166,17 @@ def _query_rules(*, tab_override: str | None = None):
     if from_tab not in ("url_rules", "scenarios"):
         from_tab = "url_rules"
 
-    q = (request.args.get("q") or "").strip()
-    category_filter = (request.args.get("category") or "").strip()
-    status_filter = (request.args.get("status") or "all").strip()
+    q = (request.args.get("q") or (request.form.get("q") if read_form_filters else "") or "").strip()
+    category_filter = (
+        request.args.get("category")
+        or (request.form.get("category") if read_form_filters else "")
+        or ""
+    ).strip()
+    status_filter = (
+        request.args.get("status")
+        or (request.form.get("status") if read_form_filters else "")
+        or "all"
+    ).strip()
     since_24h = int(time.time()) - 86400
 
     rule_hits_map = {
@@ -2265,7 +2558,7 @@ def clone_url_rule(rule_id: str):
         "partials/rules_content.html",
         f"Cloned '{row['name']}' in Dry-Run mode",
         "success",
-        **_query_rules(tab_override="url_rules"),
+        **_query_rules(tab_override="url_rules", read_form_filters=True),
     )
 
 
@@ -2294,7 +2587,7 @@ def update_url_rule(rule_id: str):
         "partials/rules_content.html",
         "URL rule updated",
         "success",
-        **_query_rules(tab_override="url_rules"),
+        **_query_rules(tab_override="url_rules", read_form_filters=True),
     )
 
 
@@ -2308,7 +2601,7 @@ def delete_url_rule(rule_id: str):
         "partials/rules_content.html",
         "URL rule deleted",
         "success",
-        **_query_rules(tab_override="url_rules"),
+        **_query_rules(tab_override="url_rules", read_form_filters=True),
     )
 
 
@@ -2497,7 +2790,7 @@ def edit_scenario(scenario_id: str):
         "partials/rules_content.html",
         f"Saved scenario '{parsed['name']}'",
         "success",
-        **_query_rules(tab_override="scenarios"),
+        **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
 
 
@@ -2512,7 +2805,7 @@ def clone_scenario(scenario_id: str):
             "partials/rules_content.html",
             "Scenario not found",
             "error",
-            **_query_rules(tab_override="scenarios"),
+            **_query_rules(tab_override="scenarios", read_form_filters=True),
         ), 404
 
     copy_name = f"{row['name']} (Copy)"
@@ -2547,7 +2840,7 @@ def clone_scenario(scenario_id: str):
         "partials/rules_content.html",
         f"Cloned '{row['name']}' in Dry-Run mode",
         "success",
-        **_query_rules(tab_override="scenarios"),
+        **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
 
 
@@ -2577,9 +2870,9 @@ def update_scenario(scenario_id: str):
                 (scenario_id,),
             )
         else:
-            threshold = max(1, int(request.form.get("threshold", "10") or "10"))
-            window_sec = max(10, int(request.form.get("window_sec", "60") or "60"))
-            ban_dur = max(60, int(request.form.get("ban_duration_sec", "3600") or "3600"))
+            threshold = _parse_int(request.form.get("threshold"), 10, min_val=1)
+            window_sec = _parse_int(request.form.get("window_sec"), 60, min_val=10)
+            ban_dur = _parse_int(request.form.get("ban_duration_sec"), 3600, min_val=60)
             conn.execute(
                 """
                 UPDATE scenarios
@@ -2593,7 +2886,7 @@ def update_scenario(scenario_id: str):
         "partials/rules_content.html",
         "Scenario updated",
         "success",
-        **_query_rules(tab_override="scenarios"),
+        **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
 
 
@@ -2607,7 +2900,7 @@ def delete_scenario(scenario_id: str):
         "partials/rules_content.html",
         "Scenario deleted",
         "success",
-        **_query_rules(tab_override="scenarios"),
+        **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
 
 
@@ -2660,7 +2953,7 @@ def toggle_escalation_setting():
         "partials/rules_content.html",
         f"Updated {key.replace('_', ' ')}",
         "success",
-        **_query_rules(tab_override="scenarios"),
+        **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
 
 
@@ -2808,7 +3101,7 @@ def validate_rules_yaml_editor():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
     scope = request.form.get("scope", "rules")
-    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
     sections = {"url_rules", "scenarios"} if scope == "rules" else None
     try:
         diff = validate_yaml_diff(
@@ -2831,7 +3124,7 @@ def apply_rules_yaml_editor():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
     scope = request.form.get("scope", "rules")
-    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
     sections = {"url_rules", "scenarios"} if scope == "rules" else None
     try:
         diff = validate_yaml_diff(
@@ -3008,7 +3301,7 @@ def update_retention():
     ctx = _ctx()
     db = ctx["db"]
     action = request.form.get("action", "save")
-    days = max(1, min(30, int(request.form.get("log_retention_days", "7") or "7")))
+    days = _parse_int(request.form.get("log_retention_days"), 7, min_val=1, max_val=30)
     db.set_setting("log_retention_days", str(days))
     if action == "prune":
         cutoff = int(time.time()) - days * 86400
@@ -3046,7 +3339,7 @@ def update_notifications():
         "notify_on_node_offline": "true" if request.form.get("notify_on_node_offline") else "false",
         "notify_on_feed_error": "true" if request.form.get("notify_on_feed_error") else "false",
         "smtp_host": request.form.get("smtp_host", "").strip(),
-        "smtp_port": request.form.get("smtp_port", "587").strip() or "587",
+        "smtp_port": str(_parse_int(request.form.get("smtp_port"), 587, min_val=1, max_val=65535)),
         "smtp_username": request.form.get("smtp_username", "").strip(),
         "smtp_from_addr": request.form.get("smtp_from_addr", "").strip(),
         "smtp_to_addrs": request.form.get("smtp_to_addrs", "").strip(),
@@ -3078,11 +3371,26 @@ def download_db_backup():
     tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
     tmp.close()
     src = db.get_fairway_conn()
-    import sqlite3
+    dst = None
+    try:
+        dst = sqlite3.connect(tmp.name)
+        src.backup(dst)
+        dst.execute("DELETE FROM settings WHERE key = 'flask_secret_key'")
+        dst.commit()
+    except Exception:
+        if dst is not None:
+            try:
+                dst.close()
+            except Exception:
+                pass
+        try:
+            os.remove(tmp.name)
+        except OSError:
+            pass
+        raise
+    else:
+        dst.close()
 
-    dst = sqlite3.connect(tmp.name)
-    src.backup(dst)
-    dst.close()
     resp = send_file(
         tmp.name,
         as_attachment=True,

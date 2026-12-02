@@ -13,6 +13,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var staticAssetExts = map[string]struct{}{
@@ -50,7 +51,33 @@ func isStaticAssetPath(p string) bool {
 const (
 	eventQueueCapacity = 8192
 	eventBatchMax      = 250
+
+	maxEventHostLen  = 255
+	maxEventPathLen  = 2048
+	maxEventQueryLen = 2048
+	maxEventUALen    = 512
 )
+
+func truncateString(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	cut := maxBytes
+	minCut := maxBytes - (utf8.UTFMax - 1)
+	if minCut < 0 {
+		minCut = 0
+	}
+	for cut > minCut && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if !utf8.RuneStart(s[cut]) {
+		return s[:maxBytes]
+	}
+	return s[:cut]
+}
 
 // AccessEvent matches the POST /api/v1/events schema.
 type AccessEvent struct {
@@ -118,6 +145,10 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 }
 
 func (a *App) enqueueEvent(ev AccessEvent) {
+	ev.Host = truncateString(ev.Host, maxEventHostLen)
+	ev.Path = truncateString(ev.Path, maxEventPathLen)
+	ev.Query = truncateString(ev.Query, maxEventQueryLen)
+	ev.UA = truncateString(ev.UA, maxEventUALen)
 	select {
 	case a.eventsCh <- ev:
 	default:
@@ -134,50 +165,53 @@ func (a *App) runFlusher(ctx context.Context) {
 	defer ticker.Stop()
 
 	batch := make([]AccessEvent, 0, eventBatchMax)
-	flush := func() {
+	flush := func(flushCtx context.Context) {
 		if len(batch) == 0 {
 			return
 		}
-		if err := a.postEvents(ctx, batch); err != nil {
+		if err := a.postEvents(flushCtx, batch); err != nil {
 			if a.logger != nil {
 				a.logger.Debug(fmt.Sprintf("fairway events flush failed (dropped=%d): %v", a.droppedEvents.Load(), err))
 			}
 		}
+		clear(batch)
 		batch = batch[:0]
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
-			// Drain remaining queued events quickly on shutdown with short timeout
+			// Drain all remaining queued events in batches on shutdown with a short timeout.
 			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			for len(batch) < eventBatchMax {
+			defer cancel()
+			drained := 0
+			for drained < eventQueueCapacity {
 				select {
 				case ev := <-a.eventsCh:
+					drained++
 					batch = append(batch, ev)
-				default:
-					if len(batch) > 0 {
-						_ = a.postEvents(drainCtx, batch)
+					if len(batch) >= eventBatchMax {
+						flush(drainCtx)
 					}
-					cancel()
+				default:
+					flush(drainCtx)
 					return
 				}
 			}
-			_ = a.postEvents(drainCtx, batch)
-			cancel()
+			flush(drainCtx)
 			return
 		case ev := <-a.eventsCh:
 			batch = append(batch, ev)
 			if len(batch) >= eventBatchMax {
-				flush()
+				flush(ctx)
 			}
 		case <-ticker.C:
-			flush()
+			flush(ctx)
 		}
 	}
 }
 
-func (a *App) postEvents(ctx context.Context, batch []AccessEvent) error {
+func (a *App) postEvents(ctx context.Context, batch []AccessEvent) (err error) {
 	if a.nodeBlocked.Load() {
 		return nil
 	}
@@ -185,14 +219,19 @@ func (a *App) postEvents(ctx context.Context, batch []AccessEvent) error {
 	if creds == nil || creds.APIKey == "" {
 		return nil
 	}
+	defer func() {
+		if err != nil {
+			a.droppedEvents.Add(int64(len(batch)))
+		}
+	}()
 
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(gz).Encode(map[string]any{"events": batch}); err != nil {
+	if err = json.NewEncoder(gz).Encode(map[string]any{"events": batch}); err != nil {
 		_ = gz.Close()
 		return err
 	}
-	if err := gz.Close(); err != nil {
+	if err = gz.Close(); err != nil {
 		return err
 	}
 
@@ -215,7 +254,7 @@ func (a *App) postEvents(ctx context.Context, batch []AccessEvent) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		a.clearCredentials()
+		a.clearCredentialsIfMatching(creds.APIKey)
 		return fmt.Errorf("events unauthorized (401)")
 	}
 	if resp.StatusCode == http.StatusForbidden {

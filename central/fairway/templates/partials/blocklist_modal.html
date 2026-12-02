@@ -35,9 +35,12 @@
       x-show="mode === 'form'"
       hx-post="{{ url_for('ui.edit_blocklist', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist') }}"
       hx-target="#blocklists-grid-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
+      {% if is_edit %}
+      <input type="hidden" name="feed_id" value="{{ feed.id }}">
+      {% endif %}
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label for="bl-modal-name" class="font-medium text-base-content/75">Feed Name</label>
@@ -92,10 +95,16 @@
             id="bl-modal-auth"
             type="text"
             name="auth_header"
-            value="{{ feed.auth_header if is_edit else '' }}"
-            placeholder="Key: your-api-key or Authorization: Bearer ..."
+            value=""
+            placeholder="{{ 'Leave blank to keep existing header' if (is_edit and feed.auth_header) else 'Key: your-api-key or Authorization: Bearer ...' }}"
             class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs"
           >
+          {% if is_edit and feed.auth_header %}
+          <label class="label cursor-pointer justify-start gap-2 py-0 mt-1">
+            <input type="checkbox" name="clear_auth_header" value="1" class="checkbox checkbox-xs checkbox-warning">
+            <span class="text-[11px] text-base-content/70">Clear saved auth header</span>
+          </label>
+          {% endif %}
         </div>
       </div>
 
@@ -150,7 +159,7 @@
       x-cloak
       hx-post="{{ url_for('ui.edit_blocklist_yaml', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist_yaml') }}"
       hx-target="#blocklists-grid-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">

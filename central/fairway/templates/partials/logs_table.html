@@ -29,7 +29,7 @@
           </td>
           <td class="max-w-[360px]">
             <div class="flex items-center gap-1.5 min-w-0">
-              <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/20 shrink-0">{{ row.method }}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/20 shrink-0">{{ row.method }}</span>
               <span class="font-mono tabular-nums text-xs truncate" title="{{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}">
                 {{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}
               </span>
@@ -53,7 +53,7 @@
           </td>
           <td class="whitespace-nowrap">
             {% if row.ref_id %}
-            <button type="button" onclick="copyText('{{ row.ref_id }}', this)" class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
+            <button type="button" data-copy="{{ row.ref_id }}" onclick="copyText(this.dataset.copy, this)" class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
             {% else %}
             <span class="text-base-content/30">-</span>
             {% endif %}

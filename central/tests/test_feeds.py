@@ -247,6 +247,14 @@ def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
             self.status_code = status_code
             self._body = body
             self.headers = headers or {}
+            self.closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.closed = True
+            return False
 
         def raise_for_status(self):
             if self.status_code >= 400:
@@ -255,16 +263,26 @@ def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
         def iter_content(self, chunk_size=65536):
             yield self._body
 
-    def fake_get(url, stream=True, timeout=30, headers=None):
+    responses = []
+
+    def fake_get(url, stream=True, timeout=30, headers=None, allow_redirects=False):
+        assert allow_redirects is False
         calls.append(dict(headers or {}))
         if len(calls) == 1:
-            return FakeResp(
+            r = FakeResp(
                 200,
                 b'["198.51.100.42"]',
                 {"ETag": '"v1-etag"', "Last-Modified": "Wed, 01 Jan 2026 00:00:00 GMT"},
             )
-        return FakeResp(304, b"", {"ETag": '"v1-etag"'})
+        else:
+            r = FakeResp(304, b"", {"ETag": '"v1-etag"'})
+        responses.append(r)
+        return r
 
+    monkeypatch.setattr(
+        "fairway.feeds.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
     monkeypatch.setattr("fairway.feeds.requests.get", fake_get)
 
     ok1, msg1 = refresh_blocklist(db, cache, "auth_feed")
@@ -275,6 +293,7 @@ def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
     assert ok2 and "304" in msg2
     assert calls[1]["If-None-Match"] == '"v1-etag"'
     assert calls[1]["If-Modified-Since"] == "Wed, 01 Jan 2026 00:00:00 GMT"
+    assert all(r.closed for r in responses)
 
     cnt = db.get_fairway_conn().execute(
         "SELECT COUNT(*) FROM blocklist_entries WHERE blocklist_id = 'auth_feed'"
@@ -356,3 +375,223 @@ def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch
     assert prev["would_block_ips"] == 1
     assert prev["would_block_requests"] == 2
     assert prev["allowlisted_exempt_ips"] == 1
+
+
+def test_feed_ssrf_url_validation_and_private_env_override(fairway_ctx, monkeypatch):
+    from fairway.feeds import preview_feed_impact, validate_feed_url
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    monkeypatch.delenv("FAIRWAY_ALLOW_PRIVATE_FEEDS", raising=False)
+
+    blocked_urls = [
+        "file:///etc/passwd",
+        "ftp://1.1.1.1/feed.txt",
+        "http://127.0.0.1:5001/settings",
+        "http://[::1]:5001/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/feed.txt",
+        "http://172.16.0.1/feed.txt",
+        "http://192.168.1.10/feed.txt",
+        "http://224.0.0.1/feed.txt",
+        "http://0.0.0.0/feed.txt",
+    ]
+    for bad in blocked_urls:
+        with pytest.raises(ValueError):
+            validate_feed_url(bad)
+
+    # Hostname resolving to loopback / private IP is rejected
+    monkeypatch.setattr(
+        "fairway.feeds.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("127.0.0.1", port))],
+    )
+    with pytest.raises(ValueError, match="disallowed"):
+        validate_feed_url("https://internal.example.test/list.txt")
+
+    # preview_feed_impact rejects SSRF URL before making any HTTP call
+    called = False
+
+    def fail_get(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("requests.get must not be called for SSRF URL")
+
+    monkeypatch.setattr("fairway.feeds.requests.get", fail_get)
+    res = preview_feed_impact(db, cache, kind="http", url="http://127.0.0.1:5001/settings")
+    assert res["ok"] is False
+    assert not called
+
+    # Hostname resolving to public IP passes
+    monkeypatch.setattr(
+        "fairway.feeds.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
+    assert validate_feed_url("https://feeds.example.test/list.txt") == "https://feeds.example.test/list.txt"
+    assert validate_feed_url("https://1.1.1.1/list.txt") == "https://1.1.1.1/list.txt"
+
+    # Opt-in env override allows private/loopback feed URLs
+    monkeypatch.setenv("FAIRWAY_ALLOW_PRIVATE_FEEDS", "true")
+    assert validate_feed_url("http://127.0.0.1:8080/local-feed.txt") == "http://127.0.0.1:8080/local-feed.txt"
+
+
+def test_feed_redirects_validated_capped_and_strip_auth_cross_host(monkeypatch):
+    from fairway.feeds import _fetch_feed_raw
+
+    monkeypatch.delenv("FAIRWAY_ALLOW_PRIVATE_FEEDS", raising=False)
+    monkeypatch.setattr(
+        "fairway.feeds.socket.getaddrinfo",
+        lambda host, port, type=0: [
+            (2, 1, 6, "", ("93.184.216.34" if host != "evil-local.test" else "127.0.0.1", port))
+        ],
+    )
+
+    class FakeResp:
+        def __init__(self, status_code, body=b"", headers=None):
+            self.status_code = status_code
+            self._body = body
+            self.headers = headers or {}
+            self.closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.closed = True
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=65536):
+            yield self._body
+
+    # 1. Cross-host redirect strips auth_header before sending to host B
+    seen_calls = []
+
+    def fake_get_cross_host(url, stream=True, timeout=30, headers=None, allow_redirects=False):
+        seen_calls.append((url, dict(headers or {})))
+        if "host-a.test" in url:
+            return FakeResp(302, b"", {"Location": "https://host-b.test/final.txt"})
+        return FakeResp(200, b"198.51.100.1\n", {})
+
+    monkeypatch.setattr("fairway.feeds.requests.get", fake_get_cross_host)
+    not_mod, text, _, _ = _fetch_feed_raw(
+        "https://host-a.test/start.txt", auth_header="Key: top-secret"
+    )
+    assert not not_mod and "198.51.100.1" in text
+    assert seen_calls[0][1].get("Key") == "top-secret"
+    assert "Key" not in seen_calls[1][1]
+
+    # 2. Redirect to loopback / private host is rejected
+    def fake_get_ssrf_redirect(url, stream=True, timeout=30, headers=None, allow_redirects=False):
+        return FakeResp(302, b"", {"Location": "http://127.0.0.1:5001/secret"})
+
+    monkeypatch.setattr("fairway.feeds.requests.get", fake_get_ssrf_redirect)
+    with pytest.raises(ValueError, match="disallowed"):
+        _fetch_feed_raw("https://host-a.test/start.txt")
+
+    # 3. Redirect loop > 5 hops is rejected
+    def fake_get_loop(url, stream=True, timeout=30, headers=None, allow_redirects=False):
+        return FakeResp(302, b"", {"Location": "https://host-a.test/loop"})
+
+    monkeypatch.setattr("fairway.feeds.requests.get", fake_get_loop)
+    with pytest.raises(ValueError, match="Too many redirects"):
+        _fetch_feed_raw("https://host-a.test/start.txt")
+
+
+def test_parse_auth_header_blocks_sensitive_proxy_headers():
+    from fairway.feeds import parse_auth_header
+
+    for bad in (
+        "X-Forwarded-Email: admin@example.com",
+        "x-forwarded-for: 127.0.0.1",
+        "X-Auth-Request-User: admin",
+        "X-Real-IP: 127.0.0.1",
+        "Host: internal.local",
+        "Cookie: session=abc",
+    ):
+        with pytest.raises(ValueError, match="Disallowed"):
+            parse_auth_header(bad)
+
+    assert parse_auth_header("Key: my-token") == {"Key": "my-token"}
+    assert parse_auth_header("Authorization: Bearer abc123") == {"Authorization": "Bearer abc123"}
+
+
+def test_cached_blocklist_cidr_index_nested_overlap_and_hits_cache(fairway_ctx):
+    from fairway.feeds import compute_feed_hits_24h, lookup_ip_in_blocklists
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    with db.fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO blocklists(id, name, kind, url, format, enabled, refresh_minutes, min_score)
+            VALUES
+              ('bl_wide', 'Wide Net', 'http', 'https://example.test/wide.txt', 'lines', 1, 60, 0),
+              ('bl_mid', 'Mid Net', 'http', 'https://example.test/mid.txt', 'lines', 1, 60, 0),
+              ('bl_exact', 'Exact Host', 'http', 'https://example.test/exact.txt', 'lines', 1, 60, 0),
+              ('bl_v6', 'IPv6 Net', 'http', 'https://example.test/v6.txt', 'lines', 1, 60, 0)
+            """
+        )
+        conn.executemany(
+            "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES (?, ?, ?)",
+            [
+                ("bl_wide", "203.0.0.0/16", "cidr"),
+                ("bl_mid", "203.0.113.0/24", "cidr"),
+                ("bl_exact", "203.0.113.77/32", "ip"),
+                ("bl_v6", "2001:db8::/32", "cidr"),
+            ],
+        )
+    cache.mark_blocklists_dirty()
+
+    idx1 = cache.get_blocklist_cidr_index()
+    idx2 = cache.get_blocklist_cidr_index()
+    assert idx1 is idx2  # cached for same blocklists_gen
+
+    # Nested & exact overlap lookup returns all 3 matching feeds
+    res = lookup_ip_in_blocklists(db, cache, "203.0.113.77")
+    assert {m["feed_id"] for m in res["matches"]} == {"bl_wide", "bl_mid", "bl_exact"}
+
+    # Non-exact IP in /24 matches only wide + mid
+    res_mid = lookup_ip_in_blocklists(db, cache, "203.0.113.200")
+    assert {m["feed_id"] for m in res_mid["matches"]} == {"bl_wide", "bl_mid"}
+
+    # IPv6 CIDR lookup
+    res_v6 = lookup_ip_in_blocklists(db, cache, "2001:db8::42")
+    assert {m["feed_id"] for m in res_v6["matches"]} == {"bl_v6"}
+
+    # 24h feed hits attribution + 30s TTL cache + invalidation on mark_blocklists_dirty()
+    now = int(time.time())
+    with db.logs_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
+            VALUES (?, 'n1', 'edge', '203.0.113.77', 'US', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
+            """,
+            (now - 10,),
+        )
+    hits1 = compute_feed_hits_24h(db, cache=cache)
+    assert hits1["bl_wide"] == 1
+    assert hits1["bl_mid"] == 1
+    assert hits1["bl_exact"] == 1
+
+    # Add another log entry inside same 30s bucket -> served from 30s cache until dirty
+    with db.logs_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
+            VALUES (?, 'n1', 'edge', '203.0.113.77', 'US', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
+            """,
+            (now - 5,),
+        )
+    hits_cached = compute_feed_hits_24h(db, cache=cache)
+    assert hits_cached["bl_exact"] == 1
+
+    # Invalidate blocklists_gen -> rebuilds index & refreshes hits cache
+    cache.mark_blocklists_dirty()
+    idx3 = cache.get_blocklist_cidr_index()
+    assert idx3 is not idx1
+    hits_fresh = compute_feed_hits_24h(db, cache=cache)
+    assert hits_fresh["bl_exact"] == 2

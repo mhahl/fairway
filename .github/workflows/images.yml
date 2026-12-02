@@ -10,7 +10,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-python:
@@ -35,11 +38,15 @@ jobs:
           cache-dependency-path: caddy/go.sum
       - run: |
           cd caddy
+          go vet ./...
           go test -race -v ./...
 
   build-central:
     needs: [test-python]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -67,11 +74,14 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=central
-          cache-to: type=gha,mode=max,scope=central
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=central' || '' }}
 
   build-caddy:
     needs: [test-caddy-go]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -81,10 +91,10 @@ jobs:
             extra_plugins: ""
           - variant: cloudflare
             tag_suffix: "-cloudflare"
-            extra_plugins: "github.com/caddy-dns/cloudflare"
+            extra_plugins: "github.com/caddy-dns/cloudflare@v0.2.1"
           - variant: desec
             tag_suffix: "-desec"
-            extra_plugins: "github.com/caddy-dns/desec"
+            extra_plugins: "github.com/caddy-dns/desec@v1.0.1"
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -116,4 +126,4 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=caddy-${{ matrix.variant }}
-          cache-to: type=gha,mode=max,scope=caddy-${{ matrix.variant }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=caddy-{0}', matrix.variant) || '' }}

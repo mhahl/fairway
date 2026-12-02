@@ -1,7 +1,7 @@
 FROM docker.io/library/node:22-alpine AS css-builder
 WORKDIR /build
-COPY package.json package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY fairway/static/input.css ./fairway/static/input.css
 COPY fairway/templates ./fairway/templates
 COPY fairway/ui.py ./fairway/ui.py
@@ -24,8 +24,19 @@ COPY fairway ./fairway
 COPY --from=css-builder /build/fairway/static/app.css ./fairway/static/app.css
 COPY seed ./seed
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh && mkdir -p /data
+
+RUN groupadd --system fairway \
+    && useradd --system --gid fairway --home-dir /app --shell /usr/sbin/nologin fairway \
+    && chmod +x /app/entrypoint.sh \
+    && mkdir -p /data \
+    && chown -R fairway:fairway /app /data
+
+USER fairway
 
 EXPOSE 5000
 VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=3).read()"]
+
 ENTRYPOINT ["/app/entrypoint.sh"]

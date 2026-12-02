@@ -1,0 +1,6 @@
+.git
+*_test.go
+caddy
+*.log
+*.tmp
+.DS_Store

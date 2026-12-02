@@ -65,7 +65,7 @@ func LoadConfigFromEnv() Config {
 
 	blockStatus := 403
 	if raw := strings.TrimSpace(os.Getenv("FAIRWAY_BLOCK_STATUS")); raw != "" {
-		if code, err := strconv.Atoi(raw); err == nil && code >= 100 && code <= 599 {
+		if code, err := strconv.Atoi(raw); err == nil && code >= 400 && code <= 599 {
 			blockStatus = code
 		}
 	}
@@ -102,19 +102,18 @@ func ValidateCentralURL(rawURL string, allowInsecureHTTP bool) error {
 		return fmt.Errorf("invalid FAIRWAY_URL: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
-	if scheme == "https" {
-		return nil
-	}
-	if scheme != "http" {
+	if scheme != "https" && scheme != "http" {
 		return fmt.Errorf("unsupported FAIRWAY_URL scheme %q (expected https or http)", u.Scheme)
 	}
-	if allowInsecureHTTP {
-		return nil
-	}
-
 	host := u.Hostname()
 	if host == "" {
 		return fmt.Errorf("FAIRWAY_URL missing hostname")
+	}
+	if scheme == "https" {
+		return nil
+	}
+	if allowInsecureHTTP {
+		return nil
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()

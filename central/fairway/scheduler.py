@@ -1,10 +1,13 @@
 """Single background daemon scheduler for maintenance + pooled async network I/O."""
 
 from concurrent.futures import ThreadPoolExecutor
+import logging
 import threading
 import time
 
 from .feeds import refresh_blocklist, sync_cloudflare_ips
+
+logger = logging.getLogger(__name__)
 
 TICK_INTERVAL_SEC = 15
 HEARTBEAT_FLUSH_SEC = 30
@@ -13,6 +16,14 @@ CLOUDFLARE_SYNC_INTERVAL_SEC = 86400
 NODE_OFFLINE_SEC = 120
 PRUNE_CHUNK_SIZE = 5000
 OFFENSE_RETENTION_SEC = 7 * 86400
+
+
+def _safe_int_setting(db, key: str, default: int) -> int:
+    raw = db.get_setting(key, str(default))
+    try:
+        return int(str(raw or default).strip())
+    except ValueError:
+        return default
 
 
 class Scheduler:
@@ -79,7 +90,7 @@ class Scheduler:
                     geoip=self._geoip,
                 )
             except Exception:
-                pass
+                logger.exception("Background blocklist refresh failed for %s", feed_id)
             finally:
                 with self._net_lock:
                     self._in_flight_feeds.discard(feed_id)
@@ -102,7 +113,7 @@ class Scheduler:
             try:
                 sync_cloudflare_ips(self._db, self._cache)
             except Exception:
-                pass
+                logger.exception("Background Cloudflare IP sync failed")
             finally:
                 with self._net_lock:
                     self._cf_in_flight = False
@@ -127,7 +138,7 @@ class Scheduler:
             try:
                 self._geoip.refresh()
             except Exception:
-                pass
+                logger.exception("Background GeoIP refresh failed")
             finally:
                 with self._net_lock:
                     self._geoip_in_flight = False
@@ -149,7 +160,7 @@ class Scheduler:
             try:
                 self.tick()
             except Exception:
-                pass
+                logger.exception("Scheduler tick failed")
             self._stop_event.wait(TICK_INTERVAL_SEC)
 
     def tick(self, now_wall: int | None = None, now_mono: float | None = None) -> None:
@@ -212,7 +223,7 @@ class Scheduler:
 
         # 5. Daily Cloudflare trusted proxy auto-sync (non-blocking)
         if self._db.get_setting("cloudflare_auto_sync", "false").lower() == "true":
-            last_cf = int(self._db.get_setting("cloudflare_last_synced", "0") or "0")
+            last_cf = _safe_int_setting(self._db, "cloudflare_last_synced", 0)
             if (now - last_cf) >= CLOUDFLARE_SYNC_INTERVAL_SEC:
                 self._submit_cloudflare_sync()
 
@@ -236,7 +247,7 @@ class Scheduler:
 
     def prune_old_logs(self, now: int | None = None) -> int:
         now = int(time.time()) if now is None else now
-        days = int(self._db.get_setting("log_retention_days", "7") or "7")
+        days = _safe_int_setting(self._db, "log_retention_days", 7)
         days = max(1, min(30, days))
         cutoff = now - (days * 86400)
         total_deleted = 0
@@ -262,7 +273,7 @@ class Scheduler:
 
     def prune_old_alerts_and_history(self, now: int | None = None) -> tuple[int, int]:
         now = int(time.time()) if now is None else now
-        alert_days = int(self._db.get_setting("alert_retention_days", "30") or "30")
+        alert_days = _safe_int_setting(self._db, "alert_retention_days", 30)
         alert_days = max(1, min(365, alert_days))
         alert_cutoff = now - (alert_days * 86400)
         offense_cutoff = now - OFFENSE_RETENTION_SEC

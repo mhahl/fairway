@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/gaissmai/bart"
@@ -29,11 +30,12 @@ type URLRulePayload struct {
 
 // SyncPayload mirrors the JSON payload returned by GET /api/v1/sync.
 type SyncPayload struct {
-	ETag           string           `json:"etag"`
-	TrustedProxies []string         `json:"trusted_proxies"`
-	Allowlist      []string         `json:"allowlist"`
-	Decisions      DecisionsPayload `json:"decisions"`
-	URLRules       []URLRulePayload `json:"url_rules"`
+	ETag              string           `json:"etag"`
+	TrustedProxies    []string         `json:"trusted_proxies"`
+	CloudflareProxies []string         `json:"cloudflare_proxies"`
+	Allowlist         []string         `json:"allowlist"`
+	Decisions         DecisionsPayload `json:"decisions"`
+	URLRules          []URLRulePayload `json:"url_rules"`
 }
 
 type DecisionsPayload struct {
@@ -105,6 +107,7 @@ type CompiledURLRule struct {
 type MatcherState struct {
 	ETag            string
 	trustedProxies  *bart.Lite
+	cfProxies       *bart.Lite
 	allowlist       *bart.Lite
 	bannedIPs       map[netip.Addr]struct{}
 	bannedCIDRs     *bart.Lite
@@ -113,6 +116,22 @@ type MatcherState struct {
 	hasQueryRule    bool
 	hasCombinedRule bool
 	hasUARule       bool
+}
+
+func rulePrecedence(r CompiledURLRule) int {
+	if r.DryRun {
+		return 3
+	}
+	switch r.Action {
+	case "instant_ban":
+		return 0
+	case "block_and_count":
+		return 1
+	case "log_only":
+		return 2
+	default:
+		return 4
+	}
 }
 
 // BuildMatcherState compiles a SyncPayload into an immutable MatcherState.
@@ -126,6 +145,13 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 	for _, s := range p.TrustedProxies {
 		if pfx, err := parsePrefixClean(s); err == nil {
 			tp.Insert(pfx)
+		}
+	}
+
+	cf := &bart.Lite{}
+	for _, s := range p.CloudflareProxies {
+		if pfx, err := parsePrefixClean(s); err == nil {
+			cf.Insert(pfx)
 		}
 	}
 
@@ -153,16 +179,6 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 	var hasPathRule, hasQueryRule, hasCombinedRule, hasUARule bool
 	rules := make([]CompiledURLRule, 0, len(p.URLRules))
 	for _, r := range p.URLRules {
-		switch r.Target {
-		case "path":
-			hasPathRule = true
-		case "query":
-			hasQueryRule = true
-		case "path_and_query":
-			hasCombinedRule = true
-		case "user_agent":
-			hasUARule = true
-		}
 		var methods map[string]struct{}
 		if len(r.Methods) > 0 {
 			methods = make(map[string]struct{}, len(r.Methods))
@@ -183,18 +199,27 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 			Target:       r.Target,
 			HeaderName:   headerName,
 			MatchType:    r.MatchType,
-			Patterns:     append([]string(nil), r.Patterns...),
-			LowerPats:    make([]string, len(r.Patterns)),
 			Methods:      methods,
 			IncludeHosts: compileHostMatcher(r.IncludeHosts),
 			ExcludeHosts: compileHostMatcher(r.ExcludeHosts),
 			Action:       r.Action,
 			DryRun:       r.DryRun,
 		}
-		for i, pat := range r.Patterns {
-			compiled.LowerPats[i] = strings.ToLower(pat)
+		for _, pat := range r.Patterns {
+			if pat == "" && (r.MatchType == "prefix" || r.MatchType == "contains_ci" || r.MatchType == "regex") {
+				if logger != nil {
+					logger.Warn(
+						"skipping empty pattern in url_rule",
+						zap.String("rule_id", r.ID),
+						zap.String("match_type", r.MatchType),
+					)
+				}
+				continue
+			}
 			if r.MatchType == "regex" {
 				if re, err := regexp.Compile(pat); err == nil {
+					compiled.Patterns = append(compiled.Patterns, pat)
+					compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
 					compiled.Regexes = append(compiled.Regexes, re)
 				} else if logger != nil {
 					logger.Warn(
@@ -204,14 +229,39 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 						zap.Error(err),
 					)
 				}
+				continue
 			}
+			compiled.Patterns = append(compiled.Patterns, pat)
+			compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
+		}
+		if len(compiled.Patterns) == 0 || (r.MatchType == "regex" && len(compiled.Regexes) == 0) {
+			continue
+		}
+		switch r.Target {
+		case "path":
+			hasPathRule = true
+		case "query":
+			hasQueryRule = true
+		case "path_and_query":
+			hasCombinedRule = true
+		case "user_agent":
+			hasUARule = true
 		}
 		rules = append(rules, compiled)
 	}
 
+	sort.SliceStable(rules, func(i, j int) bool {
+		pi, pj := rulePrecedence(rules[i]), rulePrecedence(rules[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return rules[i].ID < rules[j].ID
+	})
+
 	return &MatcherState{
 		ETag:            p.ETag,
 		trustedProxies:  tp,
+		cfProxies:       cf,
 		allowlist:       al,
 		bannedIPs:       bannedIPs,
 		bannedCIDRs:     bannedCIDRs,
@@ -226,14 +276,9 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 func parsePrefixClean(raw string) (netip.Prefix, error) {
 	s := strings.TrimSpace(raw)
 	if pfx, err := netip.ParsePrefix(s); err == nil {
-		addr := pfx.Addr().Unmap()
-		if addr != pfx.Addr() {
-			// Mapped IPv4-in-IPv6 prefix: adjust bits to native IPv4
-			bits := pfx.Bits() - 96
-			if bits < 0 {
-				bits = 0
-			}
-			return netip.PrefixFrom(addr, bits).Masked(), nil
+		if pfx.Addr().Is4In6() && pfx.Bits() >= 96 {
+			// Mapped IPv4-in-IPv6 prefix (/96..128): adjust bits to native IPv4 (/0..32)
+			return netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96).Masked(), nil
 		}
 		return pfx.Masked(), nil
 	}
@@ -248,21 +293,28 @@ func (m *MatcherState) IsTrustedProxy(ip netip.Addr) bool {
 	if m == nil || !ip.IsValid() || m.trustedProxies == nil {
 		return false
 	}
-	return m.trustedProxies.Contains(ip.Unmap())
+	return m.trustedProxies.Contains(ip.Unmap().WithZone(""))
+}
+
+func (m *MatcherState) IsCloudflareProxy(ip netip.Addr) bool {
+	if m == nil || !ip.IsValid() || m.cfProxies == nil {
+		return false
+	}
+	return m.cfProxies.Contains(ip.Unmap().WithZone(""))
 }
 
 func (m *MatcherState) IsAllowlisted(ip netip.Addr) bool {
 	if m == nil || !ip.IsValid() || m.allowlist == nil {
 		return false
 	}
-	return m.allowlist.Contains(ip.Unmap())
+	return m.allowlist.Contains(ip.Unmap().WithZone(""))
 }
 
 func (m *MatcherState) IsBanned(ip netip.Addr) bool {
 	if m == nil || !ip.IsValid() {
 		return false
 	}
-	u := ip.Unmap()
+	u := ip.Unmap().WithZone("")
 	if _, ok := m.bannedIPs[u]; ok {
 		return true
 	}
@@ -502,7 +554,12 @@ func cleanURLPath(p string) string {
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
-	return path.Clean(p)
+	hadTrailingSlash := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")
+	cleaned := path.Clean(p)
+	if hadTrailingSlash && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
 }
 
 // decodePercentPass performs a single lenient percent-decoding pass without failing on invalid % sequences.
@@ -567,7 +624,9 @@ func normalizeHost(raw string) string {
 		return ""
 	}
 	if host, _, err := net.SplitHostPort(h); err == nil {
-		return host
+		h = host
+	} else {
+		h = strings.Trim(h, "[]")
 	}
-	return strings.Trim(h, "[]")
+	return strings.TrimRight(h, ".")
 }

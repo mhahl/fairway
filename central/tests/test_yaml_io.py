@@ -191,3 +191,24 @@ blocklists:
     assert fid == first["id"] and fname == first["name"]
     items_after = list_blocklist_catalog(cat_path, db=db)
     assert next(i for i in items_after if i["id"] == fid)["installed"] is True
+
+
+def test_yaml_rejects_blocked_proxy_auth_headers(fairway_ctx):
+    db = fairway_ctx["db"]
+    for bad_hdr in (
+        "X-Forwarded-Email: admin@example.com",
+        "X-Auth-Request-User: root",
+        "Host: 127.0.0.1:5001",
+        "Cookie: _oauth2_proxy=secret",
+    ):
+        bad_yaml = f"""
+version: 1
+blocklists:
+  - id: bad_auth_hdr
+    name: Bad Auth Header
+    kind: http
+    url: https://feeds.example.test/list.txt
+    auth_header: "{bad_hdr}"
+"""
+        with pytest.raises(ValueError, match="Disallowed"):
+            import_yaml(db, bad_yaml)

@@ -1,5 +1,6 @@
 """Thread-safe pre-gzipped /api/v1/sync RAM snapshot, CIDR collapser, and ETag cache."""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 import gzip
 import hashlib
@@ -10,6 +11,106 @@ import time
 from typing import Union
 
 IPNet = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+CF_AUTO_NOTE = "Cloudflare Edge (auto-synced)"
+
+
+class BlocklistCIDRIndex:
+    """Sorted integer-range CIDR & exact-IP index over blocklist entries with O(P log N) bisect lookup."""
+
+    def __init__(
+        self,
+        *,
+        exact_v4: dict[int, list[tuple[str, str, str]]],
+        exact_v6: dict[int, list[tuple[str, str, str]]],
+        v4_buckets: list[tuple[list[int], list[int], list[list[tuple[str, str, str]]]]],
+        v6_buckets: list[tuple[list[int], list[int], list[list[tuple[str, str, str]]]]],
+    ) -> None:
+        self._exact_v4 = exact_v4
+        self._exact_v6 = exact_v6
+        self._v4_buckets = v4_buckets
+        self._v6_buckets = v6_buckets
+
+    @classmethod
+    def from_rows(cls, rows) -> "BlocklistCIDRIndex":
+        exact_v4: dict[int, list[tuple[str, str, str]]] = {}
+        exact_v6: dict[int, list[tuple[str, str, str]]] = {}
+        v4_by_pfx: dict[int, dict[int, tuple[int, list[tuple[str, str, str]]]]] = {}
+        v6_by_pfx: dict[int, dict[int, tuple[int, list[tuple[str, str, str]]]]] = {}
+
+        for row in rows:
+            feed_id = row["blocklist_id"]
+            target = row["target"]
+            scope = row["scope"]
+            try:
+                net = ipaddress.ip_network(target, strict=False)
+            except ValueError:
+                continue
+            item = (feed_id, target, scope)
+            start = int(net.network_address)
+            if net.version == 4:
+                if net.prefixlen == 32:
+                    exact_v4.setdefault(start, []).append(item)
+                else:
+                    end = int(net.broadcast_address)
+                    by_start = v4_by_pfx.setdefault(net.prefixlen, {})
+                    bucket = by_start.get(start)
+                    if bucket is None:
+                        by_start[start] = (end, [item])
+                    else:
+                        bucket[1].append(item)
+            else:
+                if net.prefixlen == 128:
+                    exact_v6.setdefault(start, []).append(item)
+                else:
+                    end = int(net.broadcast_address)
+                    by_start = v6_by_pfx.setdefault(net.prefixlen, {})
+                    bucket = by_start.get(start)
+                    if bucket is None:
+                        by_start[start] = (end, [item])
+                    else:
+                        bucket[1].append(item)
+
+        def _compile(by_pfx):
+            compiled = []
+            for pfx in sorted(by_pfx.keys(), reverse=True):
+                items_sorted = sorted(by_pfx[pfx].items(), key=lambda kv: kv[0])
+                starts = [k for k, _ in items_sorted]
+                ends = [v[0] for _, v in items_sorted]
+                payloads = [v[1] for _, v in items_sorted]
+                compiled.append((starts, ends, payloads))
+            return compiled
+
+        return cls(
+            exact_v4=exact_v4,
+            exact_v6=exact_v6,
+            v4_buckets=_compile(v4_by_pfx),
+            v6_buckets=_compile(v6_by_pfx),
+        )
+
+    def lookup(
+        self, addr: ipaddress.IPv4Address | ipaddress.IPv6Address
+    ) -> list[tuple[str, str, str]]:
+        """Return all (blocklist_id, target, scope) entries containing addr."""
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        ip_int = int(addr)
+        matches: list[tuple[str, str, str]] = []
+        if addr.version == 4:
+            exact = self._exact_v4.get(ip_int)
+            if exact:
+                matches.extend(exact)
+            buckets = self._v4_buckets
+        else:
+            exact = self._exact_v6.get(ip_int)
+            if exact:
+                matches.extend(exact)
+            buckets = self._v6_buckets
+
+        for starts, ends, payloads in buckets:
+            idx = bisect_right(starts, ip_int) - 1
+            if idx >= 0 and ip_int <= ends[idx]:
+                matches.extend(payloads[idx])
+        return matches
 
 
 @dataclass(frozen=True)
@@ -73,9 +174,14 @@ class SyncCache:
         self._allow_v6: list[ipaddress.IPv6Network] = []
         self._allowlist_strs: list[str] = []
         self._trusted_proxies: list[str] = []
+        self._cloudflare_proxies: list[str] = []
 
         self._bl_v4: list[ipaddress.IPv4Network] = []
         self._bl_v6: list[ipaddress.IPv6Network] = []
+        self._bl_cidr_index: BlocklistCIDRIndex | None = None
+        self._bl_cidr_index_gen: int = -1
+        self._feed_hits_cache_key: tuple[int, int] | None = None
+        self._feed_hits_cache_val: dict[str, int] = {}
 
         self._url_rules_by_id: dict[str, dict] = {}
         self._sync_url_rules: list[dict] = []
@@ -131,10 +237,11 @@ class SyncCache:
 
         conn = self._db.get_fairway_conn()
         allow_rows = conn.execute(
-            "SELECT cidr, kind FROM allowlists ORDER BY id"
+            "SELECT cidr, kind, note FROM allowlists ORDER BY id"
         ).fetchall()
 
         trusted_proxies: list[str] = []
+        cloudflare_proxies: list[str] = []
         allowlist_strs: list[str] = []
         allow_v4: list[ipaddress.IPv4Network] = []
         allow_v6: list[ipaddress.IPv6Network] = []
@@ -148,6 +255,8 @@ class SyncCache:
             allowlist_strs.append(norm)
             if row["kind"] == "trusted_proxy":
                 trusted_proxies.append(norm)
+                if (row["note"] or "") == CF_AUTO_NOTE:
+                    cloudflare_proxies.append(norm)
             if net.version == 4:
                 allow_v4.append(net)
             else:
@@ -161,6 +270,7 @@ class SyncCache:
             self._allow_v6 = allow_v6
             self._allowlist_strs = sorted(set(allowlist_strs))
             self._trusted_proxies = sorted(set(trusted_proxies))
+            self._cloudflare_proxies = sorted(set(cloudflare_proxies))
             if self._allowlist_gen == gen:
                 self._allowlist_dirty = False
 
@@ -294,6 +404,7 @@ class SyncCache:
                 allow_v6 = list(self._allow_v6)
                 allowlist_strs = list(self._allowlist_strs)
                 trusted_proxies = list(self._trusted_proxies)
+                cloudflare_proxies = list(self._cloudflare_proxies)
                 sync_url_rules = list(self._sync_url_rules)
                 cand_v4 = list(self._bl_v4)
                 cand_v6 = list(self._bl_v6)
@@ -342,6 +453,7 @@ class SyncCache:
 
             body_core = {
                 "trusted_proxies": trusted_proxies,
+                "cloudflare_proxies": cloudflare_proxies,
                 "allowlist": allowlist_strs,
                 "decisions": {
                     "ips": ips,
@@ -353,21 +465,29 @@ class SyncCache:
             digest = hashlib.sha256(core_bytes).hexdigest()[:8]
 
             with self._state_lock:
-                if digest != self._last_digest or self._snapshot is None:
-                    self._version += 1
+                need_new_snapshot = (digest != self._last_digest) or (self._snapshot is None)
+                next_version = self._version + 1
+
+            new_snapshot: SyncSnapshot | None = None
+            if need_new_snapshot:
+                etag = f"v{next_version}-{digest}"
+                full_payload = {"etag": etag, **body_core}
+                json_bytes = json.dumps(full_payload, separators=(",", ":")).encode("utf-8")
+                gzip_bytes = gzip.compress(json_bytes, compresslevel=6)
+                new_snapshot = SyncSnapshot(
+                    etag=etag,
+                    json_bytes=json_bytes,
+                    gzip_bytes=gzip_bytes,
+                    decision_ip_count=len(ips),
+                    decision_cidr_count=len(cidrs),
+                    url_rule_count=len(sync_url_rules),
+                )
+
+            with self._state_lock:
+                if new_snapshot is not None:
+                    self._version = next_version
                     self._last_digest = digest
-                    etag = f"v{self._version}-{digest}"
-                    full_payload = {"etag": etag, **body_core}
-                    json_bytes = json.dumps(full_payload, separators=(",", ":")).encode("utf-8")
-                    gzip_bytes = gzip.compress(json_bytes, compresslevel=6)
-                    self._snapshot = SyncSnapshot(
-                        etag=etag,
-                        json_bytes=json_bytes,
-                        gzip_bytes=gzip_bytes,
-                        decision_ip_count=len(ips),
-                        decision_cidr_count=len(cidrs),
-                        url_rule_count=len(sync_url_rules),
-                    )
+                    self._snapshot = new_snapshot
                 if self._snapshot_gen == target_gen:
                     self._snapshot_dirty = False
                     return self._snapshot
@@ -394,13 +514,52 @@ class SyncCache:
         self._ensure_allowlists_fresh()
         with self._state_lock:
             nets = self._allow_v4 if addr.version == 4 else self._allow_v6
-            return any(addr in net for net in nets)
+        return any(addr in net for net in nets)
 
     def subnet_overlaps_allowlist(self, subnet: IPNet) -> bool:
         self._ensure_allowlists_fresh()
         with self._state_lock:
             nets = self._allow_v4 if subnet.version == 4 else self._allow_v6
-            return any(subnet.overlaps(net) for net in nets)
+        return any(subnet.overlaps(net) for net in nets)
+
+    def get_blocklist_gen(self) -> int:
+        with self._state_lock:
+            return self._blocklists_gen
+
+    def get_blocklist_cidr_index(self) -> BlocklistCIDRIndex:
+        """Return a cached O(P log N) bisect CIDR index over blocklist_entries, keyed by blocklists_gen."""
+        with self._state_lock:
+            if (
+                self._bl_cidr_index is not None
+                and self._bl_cidr_index_gen == self._blocklists_gen
+            ):
+                return self._bl_cidr_index
+            gen = self._blocklists_gen
+
+        rows = (
+            self._db.get_fairway_conn()
+            .execute("SELECT blocklist_id, target, scope FROM blocklist_entries")
+            .fetchall()
+        )
+        index = BlocklistCIDRIndex.from_rows(rows)
+        with self._state_lock:
+            if self._blocklists_gen == gen:
+                self._bl_cidr_index = index
+                self._bl_cidr_index_gen = gen
+        return index
+
+    def get_cached_feed_hits(self, bucket: int) -> dict[str, int] | None:
+        with self._state_lock:
+            key = (self._blocklists_gen, bucket)
+            if self._feed_hits_cache_key == key:
+                return dict(self._feed_hits_cache_val)
+            return None
+
+    def set_cached_feed_hits(self, gen: int, bucket: int, hits: dict[str, int]) -> None:
+        with self._state_lock:
+            if self._blocklists_gen == gen:
+                self._feed_hits_cache_key = (gen, bucket)
+                self._feed_hits_cache_val = dict(hits)
 
     def get_url_rule(self, rule_id: str) -> dict | None:
         self._ensure_rules_fresh()

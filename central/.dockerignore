@@ -1,0 +1,14 @@
+.git
+node_modules
+tests
+__pycache__
+.pytest_cache
+.venv
+.coverage
+htmlcov
+*.db*
+*.pyc
+*.pyo
+*.log
+*.tmp
+.DS_Store

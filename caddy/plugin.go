@@ -2,6 +2,8 @@ package fairway
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -62,7 +64,12 @@ func (a *App) Provision(ctx caddy.Context) error {
 	a.cfg = LoadConfigFromEnv()
 	a.dataDir = caddy.AppDataDir()
 	_, a.caddyVersion = caddy.Version()
-	a.httpClient = &http.Client{Timeout: 15 * time.Second}
+	a.httpClient = &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	a.localBans = newLocalBanCache(localInstantBanTTL)
 	a.eventsCh = make(chan AccessEvent, eventQueueCapacity)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
@@ -113,6 +120,11 @@ func (a *App) Stop() error {
 	return nil
 }
 
+// Cleanup stops background goroutines when Caddy unloads the app during config reloads.
+func (a *App) Cleanup() error {
+	return a.Stop()
+}
+
 func (a *App) getCredentials() *Credentials {
 	a.credsMu.RLock()
 	defer a.credsMu.RUnlock()
@@ -134,10 +146,12 @@ func (a *App) setCredentials(c *Credentials) {
 	a.creds = &cp
 }
 
-func (a *App) clearCredentials() {
+func (a *App) clearCredentialsIfMatching(usedAPIKey string) {
 	a.credsMu.Lock()
 	defer a.credsMu.Unlock()
-	a.creds = nil
+	if a.creds != nil && a.creds.APIKey == usedAPIKey {
+		a.creds = nil
+	}
 }
 
 // Middleware is the per-site Caddy HTTP handler delegating to the shared Fairway App.
@@ -167,11 +181,51 @@ func (m *Middleware) Provision(ctx caddy.Context) error {
 	}
 	app, ok := appRaw.(*App)
 	if !ok {
-		return nil
+		return fmt.Errorf("fairway app has unexpected type %T", appRaw)
 	}
 	m.app = app
 	m.app.ensureStarted()
 	return nil
+}
+
+const acmeChallengePrefix = "/.well-known/acme-challenge/"
+
+func isValidACMEChallengePath(p string) bool {
+	if !strings.HasPrefix(p, acmeChallengePrefix) {
+		return false
+	}
+	if strings.ContainsAny(p, "%\\") || strings.Contains(p, "..") {
+		return false
+	}
+	token := p[len(acmeChallengePrefix):]
+	if token == "" {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isACMEHTTP01Challenge(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if !isValidACMEChallengePath(r.URL.Path) {
+		return false
+	}
+	if r.URL.RawPath != "" && !isValidACMEChallengePath(r.URL.RawPath) {
+		return false
+	}
+	return true
 }
 
 // ServeHTTP enforces allowlists, IP/CIDR bans, and URL/header rules zero-copy and lock-free.
@@ -180,8 +234,8 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 		return next.ServeHTTP(w, r)
 	}
 
-	// Invariant 4: Always exempt ACME HTTP-01 challenges.
-	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
+	// Invariant 4: Always exempt valid ACME HTTP-01 challenges.
+	if isACMEHTTP01Challenge(r) {
 		return next.ServeHTTP(w, r)
 	}
 
@@ -203,6 +257,10 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	nowUnix := time.Now().Unix()
 	host := normalizeHost(r.Host)
 	ua := r.UserAgent()
+	evHost := truncateString(host, maxEventHostLen)
+	evPath := truncateString(r.URL.Path, maxEventPathLen)
+	evQuery := truncateString(r.URL.RawQuery, maxEventQueryLen)
+	evUA := truncateString(ua, maxEventUALen)
 
 	if !allowlisted && (state != nil || a.localBans != nil) {
 		isBanned := (state != nil && clientIP.IsValid() && state.IsBanned(clientIP)) ||
@@ -215,13 +273,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				a.enqueueEvent(AccessEvent{
 					Ts:        nowUnix,
 					IP:        clientIPStr,
-					Host:      host,
+					Host:      evHost,
 					Method:    r.Method,
-					Path:      r.URL.Path,
-					Query:     r.URL.RawQuery,
+					Path:      evPath,
+					Query:     evQuery,
 					Status:    a.cfg.BlockStatus,
 					LatencyMs: 0,
-					UA:        ua,
+					UA:        evUA,
 					RuleID:    "",
 					Action:    "blocked",
 					RefID:     refID,
@@ -243,13 +301,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 					a.enqueueEvent(AccessEvent{
 						Ts:        nowUnix,
 						IP:        clientIPStr,
-						Host:      host,
+						Host:      evHost,
 						Method:    r.Method,
-						Path:      r.URL.Path,
-						Query:     r.URL.RawQuery,
+						Path:      evPath,
+						Query:     evQuery,
 						Status:    a.cfg.BlockStatus,
 						LatencyMs: 0,
-						UA:        ua,
+						UA:        evUA,
 						RuleID:    rule.ID,
 						Action:    "blocked",
 						RefID:     refID,
@@ -267,22 +325,35 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	err := next.ServeHTTP(rec, r)
 	latencyMs := time.Since(start).Milliseconds()
 
+	status := rec.status
+	if err != nil && !rec.wroteHeader {
+		var herr caddyhttp.HandlerError
+		var herrPtr *caddyhttp.HandlerError
+		if errors.As(err, &herr) && herr.StatusCode > 0 {
+			status = herr.StatusCode
+		} else if errors.As(err, &herrPtr) && herrPtr != nil && herrPtr.StatusCode > 0 {
+			status = herrPtr.StatusCode
+		} else {
+			status = http.StatusInternalServerError
+		}
+	}
+
 	shouldLog := a.cfg.LogStaticAssets ||
 		action != "allow" ||
 		matchedRuleID != "" ||
-		rec.status >= 400 ||
+		status >= 400 ||
 		!isStaticAssetPath(r.URL.Path)
 	if shouldLog {
 		a.enqueueEvent(AccessEvent{
 			Ts:        nowUnix,
 			IP:        clientIPStr,
-			Host:      host,
+			Host:      evHost,
 			Method:    r.Method,
-			Path:      r.URL.Path,
-			Query:     r.URL.RawQuery,
-			Status:    rec.status,
+			Path:      evPath,
+			Query:     evQuery,
+			Status:    status,
 			LatencyMs: latencyMs,
-			UA:        ua,
+			UA:        evUA,
 			RuleID:    matchedRuleID,
 			Action:    action,
 			RefID:     "",
@@ -333,6 +404,7 @@ var (
 	_ caddy.Module                = (*App)(nil)
 	_ caddy.Provisioner           = (*App)(nil)
 	_ caddy.App                   = (*App)(nil)
+	_ caddy.CleanerUpper          = (*App)(nil)
 	_ caddy.Module                = (*Middleware)(nil)
 	_ caddy.Provisioner           = (*Middleware)(nil)
 	_ caddyhttp.MiddlewareHandler = (*Middleware)(nil)

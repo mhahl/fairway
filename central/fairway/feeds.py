@@ -5,16 +5,23 @@ import io
 import ipaddress
 import json
 import re
+import socket
 import time
 from typing import Any, Iterable
+import urllib.parse
 
+from flask import current_app, has_app_context
 import requests
+
+from .cache import BlocklistCIDRIndex, CF_AUTO_NOTE
+from .config import allow_private_feeds_enabled
 
 MAX_FEED_BYTES = 25 * 1024 * 1024  # 25 MB
 FEED_TIMEOUT_SEC = 30
+MAX_FEED_REDIRECTS = 5
+FEED_HITS_CACHE_TTL_SEC = 30
 CF_V4_URL = "https://www.cloudflare.com/ips-v4/"
 CF_V6_URL = "https://www.cloudflare.com/ips-v6/"
-CF_AUTO_NOTE = "Cloudflare Edge (auto-synced)"
 
 VALID_FEED_KINDS = {"http", "geo_country", "geo_asn"}
 VALID_FEED_FORMATS = {"lines", "csv", "json"}
@@ -22,6 +29,18 @@ VALID_FEED_FORMATS = {"lines", "csv", "json"}
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
 _ASN_TOKEN_RE = re.compile(r"^(?:AS)?[0-9]{1,10}$")
+
+_BLOCKED_AUTH_HEADER_EXACT = {
+    "host",
+    "cookie",
+    "x-real-ip",
+    "forwarded",
+    "proxy-authorization",
+}
+_BLOCKED_AUTH_HEADER_PREFIXES = (
+    "x-forwarded-",
+    "x-auth-request-",
+)
 
 _CSV_IP_HEADERS = {"ip", "cidr", "network", "prefix", "ipaddress", "ip_address", "address", "target"}
 _CSV_SCORE_HEADERS = {"score", "confidence", "abuseconfidencescore", "abuse_confidence_score", "risk", "hits"}
@@ -47,9 +66,96 @@ def parse_auth_header(raw: str) -> dict[str, str]:
     val = val.strip()
     if not name or not _HEADER_NAME_RE.match(name):
         raise ValueError(f"Invalid auth_header name: {name!r}")
+    lower_name = name.lower()
+    if lower_name in _BLOCKED_AUTH_HEADER_EXACT or lower_name.startswith(
+        _BLOCKED_AUTH_HEADER_PREFIXES
+    ):
+        raise ValueError(f"Disallowed auth_header name: {name!r}")
     if not val:
         raise ValueError("auth_header value cannot be empty")
     return {name: val}
+
+
+def _is_disallowed_feed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (
+        not addr.is_global
+        or addr.is_loopback
+        or addr.is_private
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
+def _url_origin(url: str) -> tuple[str, str, int]:
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return (scheme, host, port)
+
+
+def validate_feed_url(url: str, *, allow_private: bool | None = None) -> str:
+    """Validate feed URL scheme, host, and resolved IP addresses against SSRF targets."""
+    s = (url or "").strip()
+    parsed = urllib.parse.urlparse(s)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("Feed URL must start with http:// or https://")
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Feed URL must include a valid hostname")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Feed URL has an invalid port") from exc
+    if port is None:
+        port = 443 if scheme == "https" else 80
+
+    private_ok = allow_private_feeds_enabled() if allow_private is None else bool(allow_private)
+
+    # Check literal IP address first (no DNS needed)
+    try:
+        literal_ip = ipaddress.ip_address(hostname.split("%", 1)[0])
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if not private_ok and _is_disallowed_feed_ip(literal_ip):
+            raise ValueError(
+                f"Feed URL target {hostname!r} is a disallowed non-public IP address ({literal_ip})"
+            )
+        return s
+
+    try:
+        addrinfo = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve feed host {hostname!r}: {exc}") from exc
+
+    if not addrinfo:
+        raise ValueError(f"Could not resolve feed host {hostname!r}")
+
+    if not private_ok:
+        for _, _, _, _, sockaddr in addrinfo:
+            raw_ip = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                addr = ipaddress.ip_address(raw_ip)
+            except ValueError:
+                continue
+            if _is_disallowed_feed_ip(addr):
+                raise ValueError(
+                    f"Feed URL host {hostname!r} resolves to disallowed non-public IP ({addr})"
+                )
+
+    return s
 
 
 def _normalize_network_token(tok: str) -> tuple[str, str] | None:
@@ -333,26 +439,80 @@ def validate_feed_delta(
         )
 
 
+def _fetch_stream_validated(
+    url: str,
+    *,
+    headers: dict[str, str],
+    auth_header_names: set[str] | None = None,
+    allow_304: bool = False,
+    etag: str = "",
+    last_modified: str = "",
+) -> tuple[bool, bytes, str, str]:
+    """Fetch a feed over HTTP(S) with per-hop SSRF validation, bounded redirects, and socket cleanup."""
+    current_url = url.strip()
+    initial_origin = _url_origin(current_url)
+    req_headers = dict(headers)
+    auth_names = set(auth_header_names or ())
+
+    for hop in range(MAX_FEED_REDIRECTS + 1):
+        validate_feed_url(current_url)
+        with requests.get(
+            current_url,
+            stream=True,
+            timeout=FEED_TIMEOUT_SEC,
+            headers=req_headers,
+            allow_redirects=False,
+        ) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = (resp.headers.get("Location") or "").strip()
+                if not location:
+                    raise ValueError(
+                        f"Redirect response ({resp.status_code}) missing Location header"
+                    )
+                if hop >= MAX_FEED_REDIRECTS:
+                    raise ValueError(f"Too many redirects (max {MAX_FEED_REDIRECTS})")
+                next_url = urllib.parse.urljoin(current_url, location)
+                if auth_names and _url_origin(next_url) != initial_origin:
+                    for name in auth_names:
+                        req_headers.pop(name, None)
+                current_url = next_url
+                continue
+
+            if allow_304 and resp.status_code == 304:
+                return (
+                    True,
+                    b"",
+                    resp.headers.get("ETag", etag) or etag,
+                    resp.headers.get("Last-Modified", last_modified) or last_modified,
+                )
+
+            resp.raise_for_status()
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_FEED_BYTES:
+                    raise CircuitBreakerError(
+                        f"Feed exceeded maximum size ({MAX_FEED_BYTES} bytes)"
+                    )
+                chunks.append(chunk)
+
+            new_etag = resp.headers.get("ETag", "") or ""
+            new_lm = resp.headers.get("Last-Modified", "") or ""
+            return (False, b"".join(chunks), new_etag, new_lm)
+
+    raise ValueError(f"Too many redirects (max {MAX_FEED_REDIRECTS})")
+
+
 def _stream_feed_lines(url: str) -> list[str]:
-    resp = requests.get(
+    _, raw, _, _ = _fetch_stream_validated(
         url,
-        stream=True,
-        timeout=FEED_TIMEOUT_SEC,
         headers={"User-Agent": "fairway-central/0.1"},
     )
-    resp.raise_for_status()
-
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in resp.iter_content(chunk_size=65536):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > MAX_FEED_BYTES:
-            raise CircuitBreakerError(f"Feed exceeded maximum size ({MAX_FEED_BYTES} bytes)")
-        chunks.append(chunk)
-
-    text = b"".join(chunks).decode("utf-8", errors="replace")
+    text = raw.decode("utf-8", errors="replace")
     return text.splitlines()
 
 
@@ -376,43 +536,28 @@ def _fetch_feed_raw(
         return (False, "\n".join(lines), "", "")
 
     headers = {"User-Agent": "fairway-central/0.1"}
+    auth_names: set[str] = set()
     if auth_header:
-        headers.update(parse_auth_header(auth_header))
+        parsed_auth = parse_auth_header(auth_header)
+        headers.update(parsed_auth)
+        auth_names.update(parsed_auth.keys())
     if not force:
         if etag:
             headers["If-None-Match"] = etag
         if last_modified:
             headers["If-Modified-Since"] = last_modified
 
-    resp = requests.get(
+    not_modified, raw, new_etag, new_lm = _fetch_stream_validated(
         url,
-        stream=True,
-        timeout=FEED_TIMEOUT_SEC,
         headers=headers,
+        auth_header_names=auth_names,
+        allow_304=True,
+        etag=etag,
+        last_modified=last_modified,
     )
-    if resp.status_code == 304:
-        return (
-            True,
-            "",
-            resp.headers.get("ETag", etag) or etag,
-            resp.headers.get("Last-Modified", last_modified) or last_modified,
-        )
-    resp.raise_for_status()
-
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in resp.iter_content(chunk_size=65536):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > MAX_FEED_BYTES:
-            raise CircuitBreakerError(f"Feed exceeded maximum size ({MAX_FEED_BYTES} bytes)")
-        chunks.append(chunk)
-
-    text = b"".join(chunks).decode("utf-8", errors="replace")
-    new_etag = resp.headers.get("ETag", "") or ""
-    new_lm = resp.headers.get("Last-Modified", "") or ""
-    return (False, text, new_etag, new_lm)
+    if not_modified:
+        return (True, "", new_etag, new_lm)
+    return (False, raw.decode("utf-8", errors="replace"), new_etag, new_lm)
 
 
 def refresh_blocklist(
@@ -503,49 +648,22 @@ def refresh_blocklist(
     return True, f"Synced {len(entries):,} entries"
 
 
-def _build_entry_matcher(
-    entries: list[tuple[str, str]],
-) -> tuple[dict[str, str], list[tuple[int, int, str]], list[tuple[int, int, str]]]:
-    """Build fast exact-IP dict + integer-range v4/v6 CIDR lists for impact checks."""
-    exact_map: dict[str, str] = {}
-    v4_ranges: list[tuple[int, int, str]] = []
-    v6_ranges: list[tuple[int, int, str]] = []
-    for target, scope in entries:
-        try:
-            net = ipaddress.ip_network(target, strict=False)
-        except ValueError:
-            continue
-        if scope == "ip":
-            exact_map[str(net.network_address)] = target
-        elif net.version == 4:
-            v4_ranges.append((int(net.network_address), int(net.broadcast_address), target))
-        else:
-            v6_ranges.append((int(net.network_address), int(net.broadcast_address), target))
-    return exact_map, v4_ranges, v6_ranges
+def _build_entry_matcher(entries: list[tuple[str, str]]) -> BlocklistCIDRIndex:
+    """Build O(P log N) bisect CIDR index for impact preview checks."""
+    rows = [
+        {"blocklist_id": "", "target": target, "scope": scope}
+        for target, scope in entries
+    ]
+    return BlocklistCIDRIndex.from_rows(rows)
 
 
-def _match_ip_in_matcher(
-    ip_str: str,
-    exact_map: dict[str, str],
-    v4_ranges: list[tuple[int, int, str]],
-    v6_ranges: list[tuple[int, int, str]],
-) -> str | None:
-    if ip_str in exact_map:
-        return exact_map[ip_str]
+def _match_ip_in_matcher(ip_str: str, matcher: BlocklistCIDRIndex) -> str | None:
     try:
         addr = ipaddress.ip_address(ip_str)
     except ValueError:
         return None
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-        if str(addr) in exact_map:
-            return exact_map[str(addr)]
-    ip_int = int(addr)
-    ranges = v4_ranges if addr.version == 4 else v6_ranges
-    for start, end, cidr in ranges:
-        if start <= ip_int <= end:
-            return cidr
-    return None
+    hits = matcher.lookup(addr)
+    return hits[0][1] if hits else None
 
 
 def preview_feed_impact(
@@ -571,14 +689,17 @@ def preview_feed_impact(
         if kind_clean in ("geo_country", "geo_asn"):
             entries = compile_geo_entries(kind_clean, url, geoip)
         else:
-            if not url.strip().startswith(("http://", "https://")):
+            url_clean = url.strip()
+            if not url_clean.startswith(("http://", "https://")):
                 return {"ok": False, "error": "URL must start with http:// or https://"}
-            _, text, _, _ = _fetch_feed_raw(url.strip(), auth_header=auth_header, force=True)
+            if _stream_feed_lines is _DEFAULT_STREAM_FEED_LINES:
+                validate_feed_url(url_clean)
+            _, text, _, _ = _fetch_feed_raw(url_clean, auth_header=auth_header, force=True)
             entries = parse_feed_content(text, fmt=fmt_clean, min_score=min_score)
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:500]}
 
-    exact_map, v4_ranges, v6_ranges = _build_entry_matcher(entries)
+    matcher = _build_entry_matcher(entries)
     since = int(time.time()) - 86400
     recent_rows = db.get_logs_conn().execute(
         """
@@ -599,7 +720,7 @@ def preview_feed_impact(
 
     for r in recent_rows:
         ip_str = r["ip"]
-        cidr = _match_ip_in_matcher(ip_str, exact_map, v4_ranges, v6_ranges)
+        cidr = _match_ip_in_matcher(ip_str, matcher)
         if cidr is None:
             continue
         is_allowed = bool(cache is not None and cache.is_allowlisted(ip_str))
@@ -631,6 +752,17 @@ def preview_feed_impact(
     }
 
 
+def _get_cidr_index(db, cache) -> BlocklistCIDRIndex:
+    if cache is not None and hasattr(cache, "get_blocklist_cidr_index"):
+        return cache.get_blocklist_cidr_index()
+    rows = (
+        db.get_fairway_conn()
+        .execute("SELECT blocklist_id, target, scope FROM blocklist_entries")
+        .fetchall()
+    )
+    return BlocklistCIDRIndex.from_rows(rows)
+
+
 def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
     """Perform true CIDR containment lookup of an IP across all blocklists, allowlists, and decisions."""
     raw = (ip_str or "").strip()
@@ -638,70 +770,38 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
     norm_ip = str(addr)
-    host_cidr = f"{norm_ip}/32" if addr.version == 4 else f"{norm_ip}/128"
     ip_int = int(addr)
 
     conn = db.get_fairway_conn()
+    feed_meta = {
+        r["id"]: (r["name"], bool(r["enabled"]))
+        for r in conn.execute("SELECT id, name, enabled FROM blocklists").fetchall()
+    }
+
+    cidr_index = _get_cidr_index(db, cache)
     matches: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
-
-    # 1. Exact host matches (fast indexed lookup on target)
-    exact_rows = conn.execute(
-        """
-        SELECT e.blocklist_id, e.target, e.scope, b.name AS feed_name, b.enabled
-        FROM blocklist_entries e
-        JOIN blocklists b ON b.id = e.blocklist_id
-        WHERE e.target IN (?, ?)
-        ORDER BY b.enabled DESC, b.name ASC
-        """,
-        (norm_ip, host_cidr),
-    ).fetchall()
-    for r in exact_rows:
-        key = (r["blocklist_id"], r["target"])
-        if key not in seen_pairs:
-            seen_pairs.add(key)
-            matches.append(
-                {
-                    "feed_id": r["blocklist_id"],
-                    "feed_name": r["feed_name"],
-                    "enabled": bool(r["enabled"]),
-                    "target": r["target"],
-                    "scope": r["scope"],
-                }
-            )
-
-    # 2. CIDR containment matches across all CIDR rows
-    cidr_rows = conn.execute(
-        """
-        SELECT e.blocklist_id, e.target, e.scope, b.name AS feed_name, b.enabled
-        FROM blocklist_entries e
-        JOIN blocklists b ON b.id = e.blocklist_id
-        WHERE e.scope = 'cidr'
-        ORDER BY b.enabled DESC, b.name ASC
-        """
-    ).fetchall()
-    for r in cidr_rows:
-        try:
-            net = ipaddress.ip_network(r["target"], strict=False)
-        except ValueError:
+    for feed_id, target, scope in cidr_index.lookup(addr):
+        meta = feed_meta.get(feed_id)
+        if meta is None:
             continue
-        if net.version != addr.version:
+        key = (feed_id, target)
+        if key in seen_pairs:
             continue
-        if int(net.network_address) <= ip_int <= int(net.broadcast_address):
-            key = (r["blocklist_id"], r["target"])
-            if key not in seen_pairs:
-                seen_pairs.add(key)
-                matches.append(
-                    {
-                        "feed_id": r["blocklist_id"],
-                        "feed_name": r["feed_name"],
-                        "enabled": bool(r["enabled"]),
-                        "target": r["target"],
-                        "scope": r["scope"],
-                    }
-                )
+        seen_pairs.add(key)
+        feed_name, enabled = meta
+        matches.append(
+            {
+                "feed_id": feed_id,
+                "feed_name": feed_name,
+                "enabled": enabled,
+                "target": target,
+                "scope": scope,
+            }
+        )
+    matches.sort(key=lambda m: (not m["enabled"], m["feed_name"], m["target"]))
 
-    # 3. Check allowlists
+    # Check allowlists
     allowlist_matches: list[dict[str, Any]] = []
     for r in conn.execute("SELECT cidr, kind, note FROM allowlists").fetchall():
         try:
@@ -713,7 +813,7 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
                 {"cidr": r["cidr"], "kind": r["kind"], "note": r["note"]}
             )
 
-    # 4. Check active decisions
+    # Check active decisions
     now = int(time.time())
     decision_matches: list[dict[str, Any]] = []
     for r in conn.execute(
@@ -755,9 +855,34 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
     }
 
 
-def compute_feed_hits_24h(db) -> dict[str, int]:
+def compute_feed_hits_24h(db, cache=None) -> dict[str, int]:
     """Attribute 24h blocked requests (without a URL rule_id) back to matching enabled blocklist feeds."""
-    since = int(time.time()) - 86400
+    if cache is None and has_app_context():
+        ext = current_app.extensions.get("fairway")
+        if ext and ext.get("db") is db:
+            cache = ext.get("cache")
+
+    now = int(time.time())
+    bucket = now // FEED_HITS_CACHE_TTL_SEC
+    bl_gen = 0
+    if cache is not None and hasattr(cache, "get_cached_feed_hits"):
+        cached = cache.get_cached_feed_hits(bucket)
+        if cached is not None:
+            return cached
+        bl_gen = cache.get_blocklist_gen()
+
+    enabled_ids = {
+        r["id"]
+        for r in db.get_fairway_conn()
+        .execute("SELECT id FROM blocklists WHERE enabled = 1")
+        .fetchall()
+    }
+    if not enabled_ids:
+        if cache is not None and hasattr(cache, "set_cached_feed_hits"):
+            cache.set_cached_feed_hits(bl_gen, bucket, {})
+        return {}
+
+    since = now - 86400
     blocked_rows = db.get_logs_conn().execute(
         """
         SELECT ip, COUNT(*) AS hits
@@ -769,59 +894,29 @@ def compute_feed_hits_24h(db) -> dict[str, int]:
         (since,),
     ).fetchall()
     if not blocked_rows:
+        if cache is not None and hasattr(cache, "set_cached_feed_hits"):
+            cache.set_cached_feed_hits(bl_gen, bucket, {})
         return {}
 
-    entry_rows = db.get_fairway_conn().execute(
-        """
-        SELECT e.blocklist_id, e.target, e.scope
-        FROM blocklist_entries e
-        JOIN blocklists b ON b.id = e.blocklist_id
-        WHERE b.enabled = 1
-        """
-    ).fetchall()
-    if not entry_rows:
-        return {}
-
-    exact_map: dict[str, list[str]] = {}
-    v4_ranges: list[tuple[int, int, str]] = []
-    v6_ranges: list[tuple[int, int, str]] = []
-    for r in entry_rows:
-        feed_id = r["blocklist_id"]
-        try:
-            net = ipaddress.ip_network(r["target"], strict=False)
-        except ValueError:
-            continue
-        if r["scope"] == "ip":
-            exact_map.setdefault(str(net.network_address), []).append(feed_id)
-        elif net.version == 4:
-            v4_ranges.append((int(net.network_address), int(net.broadcast_address), feed_id))
-        else:
-            v6_ranges.append((int(net.network_address), int(net.broadcast_address), feed_id))
-
+    cidr_index = _get_cidr_index(db, cache)
     hits_by_feed: dict[str, int] = {}
     for br in blocked_rows:
         ip_str = br["ip"]
         cnt = int(br["hits"])
-        matched_feeds: set[str] = set()
-        if ip_str in exact_map:
-            matched_feeds.update(exact_map[ip_str])
         try:
             addr = ipaddress.ip_address(ip_str)
-            if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-                addr = addr.ipv4_mapped
-                if str(addr) in exact_map:
-                    matched_feeds.update(exact_map[str(addr)])
-            ip_int = int(addr)
-            ranges = v4_ranges if addr.version == 4 else v6_ranges
-            for start, end, feed_id in ranges:
-                if start <= ip_int <= end:
-                    matched_feeds.add(feed_id)
         except ValueError:
-            pass
-
+            continue
+        matched_feeds = {
+            feed_id
+            for feed_id, _, _ in cidr_index.lookup(addr)
+            if feed_id in enabled_ids
+        }
         for feed_id in matched_feeds:
             hits_by_feed[feed_id] = hits_by_feed.get(feed_id, 0) + cnt
 
+    if cache is not None and hasattr(cache, "set_cached_feed_hits"):
+        cache.set_cached_feed_hits(bl_gen, bucket, hits_by_feed)
     return hits_by_feed
 
 

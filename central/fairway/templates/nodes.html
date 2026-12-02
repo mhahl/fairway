@@ -2,32 +2,123 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block content %}
-<div class="space-y-4" x-data="{ enrollModal: false, nodeName: 'edge-eu-01', variant: 'base' }">
+<div
+  class="space-y-4"
+  data-enroll-token="{{ enroll_token }}"
+  data-public-url="{{ public_url }}"
+  data-health-filter="{{ health_filter }}"
+  x-data="fairwayNodesPage($el)"
+>
+  <!-- Top Action & Status Bar -->
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
+    <div class="flex flex-wrap items-center gap-2">
       <p class="text-xs text-base-content/55">Manage Caddy edge instances enrolled in your Fairway perimeter.</p>
+      <span class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-base-100 border border-base-content/10 text-base-content/70" title="Current compiled edge policy ETag">
+        Fleet ETag: {{ fleet_etag or 'pending' }}
+      </span>
+      <form method="post" action="{{ url_for('ui.update_nodes_enrollment') }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="toggle_auto">
+        <button
+          type="submit"
+          title="Click to toggle automatic node approval"
+          class="px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer {{ 'bg-success/15 text-success border-success/25' if auto_approve else 'bg-warning/15 text-warning border-warning/25' }}"
+        >
+          {{ 'Auto-Approve: ON' if auto_approve else 'Manual Approval' }}
+        </button>
+      </form>
     </div>
-    <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
-      {{ icon('plus', 'w-4 h-4') }} Enroll New Caddy Node
-    </button>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        @click="toggleLive()"
+        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+        :title="livePoll ? 'Auto-refreshing every 10s (click to pause)' : 'Auto-refresh paused (click to resume)'"
+      >
+        <span class="w-2 h-2 rounded-full" :class="livePoll ? 'bg-success animate-pulse' : 'bg-base-content/30'"></span>
+        <span x-text="livePoll ? 'Live 10s' : 'Paused'"></span>
+      </button>
+
+      <button
+        type="button"
+        hx-get="{{ url_for('ui.partial_nodes_table') }}"
+        hx-include="#nodes-filter-form"
+        hx-target="#nodes-table-wrap"
+        hx-disabled-elt="this"
+        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+      >
+        <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+        {{ icon('refresh', 'w-3.5 h-3.5') }} Refresh
+      </button>
+
+      <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
+        {{ icon('plus', 'w-4 h-4') }} Enroll New Caddy Node
+      </button>
+    </div>
   </div>
+
+  <!-- Filter Bar (preserved across 10s live polls via hx-include) -->
+  <form
+    id="nodes-filter-form"
+    hx-get="{{ url_for('ui.partial_nodes_table') }}"
+    hx-target="#nodes-table-wrap"
+    hx-trigger="submit, keyup changed delay:250ms from:input[name='q']"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"
+  >
+    <input type="hidden" name="health" :value="healthFilter">
+    <div class="relative flex-1 min-w-[220px]">
+      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
+      <input
+        type="text"
+        name="q"
+        value="{{ q }}"
+        aria-label="Filter security engines by name, ID, version, or ETag"
+        placeholder="Filter by node name, ID, Caddy/plugin version, or ETag..."
+        class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
+      >
+    </div>
+    <div class="flex items-center gap-2 text-xs">
+      <template x-if="healthFilter">
+        <button
+          type="button"
+          @click="setHealth(healthFilter)"
+          class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+        >
+          Status: <span class="font-mono uppercase" x-text="healthFilter"></span> {{ icon('x', 'w-3 h-3') }}
+        </button>
+      </template>
+      <a href="{{ url_for('ui.settings') }}" class="text-xs text-primary hover:underline">Token &amp; Settings &rarr;</a>
+    </div>
+  </form>
 
   <div
     id="nodes-table-wrap"
     hx-get="{{ url_for('ui.partial_nodes_table') }}"
-    hx-trigger="every 10s"
+    hx-include="#nodes-filter-form"
+    hx-trigger="every 10s[window.__fairwayNodesLive !== false]"
     hx-swap="innerHTML"
   >
     {% include 'partials/nodes_table.html' %}
   </div>
 
   <!-- Enroll New Caddy Node Wizard Modal -->
-  <div x-show="enrollModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+  <div
+    x-show="enrollModal"
+    x-cloak
+    @keydown.escape.window="enrollModal = false"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+  >
     <div @click.outside="enrollModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-base-content/10 pb-3">
+      <div class="flex items-start justify-between gap-3 border-b border-base-content/10 pb-3">
         <div>
-          <h3 class="text-base font-semibold">Enroll New Caddy Security Engine</h3>
-          <p class="text-xs text-base-content/55">Drop-in deployment with zero extra volumes</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-base font-semibold">Enroll New Caddy Security Engine</h3>
+            <span class="px-2 py-0.5 rounded-full text-[11px] border {{ 'bg-success/15 text-success border-success/25' if auto_approve else 'bg-warning/15 text-warning border-warning/25' }}">
+              {{ 'Auto-Approve ON' if auto_approve else 'Manual Approval Required' }}
+            </span>
+          </div>
+          <p class="text-xs text-base-content/55 mt-0.5">Drop-in deployment with automatic credential storage in <code class="font-mono">/data/fairway/credentials.json</code>.</p>
         </div>
         <button type="button" @click="enrollModal = false" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
@@ -35,7 +126,16 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label for="enroll-node-name" class="text-xs font-medium text-base-content/75">Node Name</label>
-          <input id="enroll-node-name" type="text" x-model="nodeName" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <input
+            id="enroll-node-name"
+            type="text"
+            x-model="nodeName"
+            placeholder="edge-eu-01"
+            class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono"
+          >
+          <p x-show="!validNodeName()" x-cloak class="mt-1 text-[11px] text-error">
+            Must be 1–64 characters: letters, digits, <code class="font-mono">.</code>, <code class="font-mono">_</code>, or <code class="font-mono">-</code> (no spaces).
+          </p>
         </div>
         <div>
           <label for="enroll-variant" class="text-xs font-medium text-base-content/75">Image Variant</label>
@@ -47,23 +147,51 @@
         </div>
       </div>
 
-      <div class="space-y-4 text-xs">
-        <!-- Step 1 -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold">1. Docker Compose / Environment Variables</span>
-            <button type="button" @click="copyText($refs.step1.innerText, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+      <!-- Optional Edge Tuning -->
+      <div class="rounded-lg bg-base-200/50 border border-base-content/10 px-3 py-2 space-y-2 text-xs">
+        <div class="flex items-center justify-between">
+          <button type="button" @click="showTuning = !showTuning" class="font-medium text-primary hover:underline">
+            <span x-text="showTuning ? 'Hide optional edge tuning' : '+ Optional edge tuning (sync/flush intervals, static logging)'"></span>
+          </button>
+          <label class="label cursor-pointer gap-2 py-0">
+            <input type="checkbox" x-model="showToken" class="checkbox checkbox-xs checkbox-primary">
+            <span class="text-[11px] text-base-content/70">Reveal token</span>
+          </label>
+        </div>
+
+        <div x-show="showTuning" x-cloak class="grid grid-cols-3 gap-3 pt-2 border-t border-base-content/10">
+          <div>
+            <label for="enroll-sync-int" class="text-[11px] text-base-content/65">Sync Interval</label>
+            <input id="enroll-sync-int" type="text" x-model="syncInterval" placeholder="15s" class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
           </div>
-          <pre x-ref="step1" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code x-text="`services:
-  caddy:
-    image: ghcr.io/mhahl/fairway-caddy:${variant === 'base' ? 'latest' : 'latest-' + variant}
-    environment:
-      FAIRWAY_URL: {{ public_url }}
-      FAIRWAY_ENROLL_TOKEN: {{ enroll_token }}
-      FAIRWAY_NODE_NAME: ${nodeName || 'edge-01'}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data`"></code></pre>
+          <div>
+            <label for="enroll-flush-int" class="text-[11px] text-base-content/65">Flush Interval</label>
+            <input id="enroll-flush-int" type="text" x-model="flushInterval" placeholder="5s" class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+          </div>
+          <div class="flex items-end">
+            <label class="label cursor-pointer gap-2 py-1">
+              <input type="checkbox" x-model="logStatic" class="checkbox checkbox-xs checkbox-primary">
+              <span class="text-[11px]">Log static assets</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="space-y-4 text-xs">
+        <!-- Step 1 with Deployment Mode Switcher -->
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold">1. Deploy Edge Container / Environment</span>
+            <div class="flex items-center gap-2">
+              <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-[11px]">
+                <button type="button" @click="deployTab = 'compose'" class="px-2 py-0.5 rounded-md font-medium transition-colors" :class="deployTab === 'compose' ? 'bg-primary text-primary-content' : 'text-base-content/65'">Compose</button>
+                <button type="button" @click="deployTab = 'docker'" class="px-2 py-0.5 rounded-md font-medium transition-colors" :class="deployTab === 'docker' ? 'bg-primary text-primary-content' : 'text-base-content/65'">Docker CLI</button>
+                <button type="button" @click="deployTab = 'systemd'" class="px-2 py-0.5 rounded-md font-medium transition-colors" :class="deployTab === 'systemd' ? 'bg-primary text-primary-content' : 'text-base-content/65'">systemd</button>
+              </div>
+              <button type="button" @click="copyText(snippetText(false), $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+            </div>
+          </div>
+          <pre class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code x-text="snippetText(!showToken)"></code></pre>
         </div>
 
         <!-- Step 2 -->
@@ -78,13 +206,120 @@
 }</code></pre>
         </div>
 
-        <!-- Step 3 -->
+        <!-- Step 3 (dynamic based on auto_approve) -->
         <div class="space-y-1">
-          <div class="font-semibold">3. Start &amp; Confirm Online</div>
-          <p class="text-base-content/60">Run <code class="font-mono bg-base-200 px-1.5 py-0.5 rounded">docker compose up -d</code> — the node will automatically enroll, store credentials in <code class="font-mono">/data/fairway/credentials.json</code>, and appear Online above.</p>
+          <div class="font-semibold">3. Start &amp; Confirm Status</div>
+          {% if auto_approve %}
+          <p class="text-base-content/60">Start the edge engine — it will enroll automatically, persist credentials in <code class="font-mono">/data/fairway/credentials.json</code>, and appear <strong class="text-success">Online</strong> above within seconds.</p>
+          {% else %}
+          <p class="text-base-content/60">Start the edge engine — because <strong class="text-warning">Manual Approval</strong> is enabled, it will appear as <strong class="text-info">Pending</strong> above until you click <strong>Approve</strong> (or toggle Auto-Approve on).</p>
+          {% endif %}
         </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-base-content/10 text-xs">
+        <a href="{{ url_for('ui.settings') }}" class="text-primary hover:underline">Rotate enrollment token in Settings &rarr;</a>
+        <button type="button" @click="enrollModal = false" class="btn btn-sm btn-ghost">Close</button>
       </div>
     </div>
   </div>
 </div>
+
+<script>
+function fairwayNodesPage(el) {
+  return {
+    enrollModal: false,
+    nodeName: 'edge-eu-01',
+    variant: 'base',
+    deployTab: 'compose',
+    showToken: false,
+    showTuning: false,
+    syncInterval: '15s',
+    flushInterval: '5s',
+    logStatic: true,
+    livePoll: true,
+    healthFilter: el.dataset.healthFilter || '',
+    enrollToken: el.dataset.enrollToken || '',
+    publicUrl: el.dataset.publicUrl || '',
+    init() {
+      window.__fairwayNodesLive = true;
+    },
+    toggleLive() {
+      this.livePoll = !this.livePoll;
+      window.__fairwayNodesLive = this.livePoll;
+    },
+    setHealth(h) {
+      this.healthFilter = (this.healthFilter === h) ? '' : h;
+      this.$nextTick(() => {
+        var form = document.getElementById('nodes-filter-form');
+        if (form && window.htmx) {
+          window.htmx.trigger(form, 'submit');
+        }
+      });
+    },
+    validNodeName() {
+      return /^[a-zA-Z0-9._-]{1,64}$/.test((this.nodeName || '').trim());
+    },
+    imageTag() {
+      return 'ghcr.io/mhahl/fairway-caddy:' + (this.variant === 'base' ? 'latest' : 'latest-' + this.variant);
+    },
+    extraEnvLines(prefix, sep) {
+      var lines = [];
+      if (this.syncInterval && this.syncInterval !== '15s') {
+        lines.push(prefix + 'FAIRWAY_SYNC_INTERVAL' + sep + this.syncInterval);
+      }
+      if (this.flushInterval && this.flushInterval !== '5s') {
+        lines.push(prefix + 'FAIRWAY_FLUSH_INTERVAL' + sep + this.flushInterval);
+      }
+      if (!this.logStatic) {
+        lines.push(prefix + 'FAIRWAY_LOG_STATIC_ASSETS' + sep + 'false');
+      }
+      return lines;
+    },
+    snippetText(masked) {
+      var tok = masked ? '••••••••••••••••••••••••' : this.enrollToken;
+      var name = (this.nodeName || 'edge-01').trim() || 'edge-01';
+      if (this.deployTab === 'compose') {
+        var extra = this.extraEnvLines('      ', ': ');
+        var extraBlock = extra.length ? '\n' + extra.join('\n') : '';
+        return (
+          'services:\n' +
+          '  caddy:\n' +
+          '    image: ' + this.imageTag() + '\n' +
+          '    environment:\n' +
+          '      FAIRWAY_URL: ' + this.publicUrl + '\n' +
+          '      FAIRWAY_ENROLL_TOKEN: ' + tok + '\n' +
+          '      FAIRWAY_NODE_NAME: ' + name + extraBlock + '\n' +
+          '    volumes:\n' +
+          '      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n' +
+          '      - caddy_data:/data'
+        );
+      }
+      if (this.deployTab === 'docker') {
+        var extraD = this.extraEnvLines('  -e ', '=');
+        var extraDBlock = extraD.length ? ' \\\n' + extraD.join(' \\\n') : '';
+        return (
+          'docker run -d --name fairway-caddy \\\n' +
+          '  -p 80:80 -p 443:443 \\\n' +
+          '  -e FAIRWAY_URL=' + this.publicUrl + ' \\\n' +
+          '  -e FAIRWAY_ENROLL_TOKEN=' + tok + ' \\\n' +
+          '  -e FAIRWAY_NODE_NAME=' + name + extraDBlock + ' \\\n' +
+          '  -v ./Caddyfile:/etc/caddy/Caddyfile:ro \\\n' +
+          '  -v caddy_data:/data \\\n' +
+          '  ' + this.imageTag()
+        );
+      }
+      var extraS = this.extraEnvLines('Environment=', '=');
+      var extraSBlock = extraS.length ? '\n' + extraS.join('\n') : '';
+      return (
+        '# /etc/systemd/system/caddy.service.d/fairway.conf\n' +
+        '[Service]\n' +
+        'Environment=FAIRWAY_URL=' + this.publicUrl + '\n' +
+        'Environment=FAIRWAY_ENROLL_TOKEN=' + tok + '\n' +
+        'Environment=FAIRWAY_NODE_NAME=' + name + extraSBlock
+      );
+    }
+  };
+}
+</script>
 {% endblock %}

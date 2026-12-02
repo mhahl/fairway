@@ -1,28 +1,69 @@
 {% from 'partials/_icons.html' import icon %}
 <div class="space-y-4">
-  <!-- Summary Strip -->
+  <!-- Interactive Summary Filter Strip -->
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
-      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Online</div>
-      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-success">{{ counts.online }}</div>
-    </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
-      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Stale</div>
-      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-warning">{{ counts.stale }}</div>
-    </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
-      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Offline</div>
-      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-error">{{ counts.offline }}</div>
-    </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
-      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Pending</div>
-      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-info">{{ counts.pending }}</div>
-    </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-3">
-      <div class="text-[11px] uppercase tracking-wider text-base-content/50">Revoked</div>
-      <div class="mt-1 text-xl font-bold font-mono tabular-nums text-base-content/60">{{ counts.revoked }}</div>
-    </div>
+    {% for key, label, color_cls in [
+      ('online', 'Online', 'text-success'),
+      ('stale', 'Stale', 'text-warning'),
+      ('offline', 'Offline', 'text-error'),
+      ('pending', 'Pending', 'text-info'),
+      ('revoked', 'Revoked', 'text-base-content/60'),
+    ] %}
+    <button
+      type="button"
+      @click="setHealth('{{ key }}')"
+      class="text-left bg-base-100 rounded-xl p-3 border transition-colors cursor-pointer {{ 'border-primary/30 bg-primary/15' if health_filter == key else 'border-base-content/10 hover:border-primary/40' }}"
+      title="Filter by {{ label }} nodes (click again to clear)"
+    >
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] uppercase tracking-wider text-base-content/50">{{ label }}</span>
+        {% if health_filter == key %}
+        <span class="text-[10px] font-mono text-primary">filtered</span>
+        {% endif %}
+      </div>
+      <div class="mt-1 text-xl font-bold font-mono tabular-nums {{ color_cls }}">{{ counts[key] }}</div>
+    </button>
+    {% endfor %}
   </div>
+
+  <!-- Pending Approval Callout Banner -->
+  {% if counts.pending > 0 %}
+  <div class="bg-base-100 border border-info/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5 text-xs">
+      <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0"></span>
+      <span>
+        <strong class="font-semibold">{{ counts.pending }} security engine{{ 's' if counts.pending != 1 else '' }}</strong> awaiting manual approval before receiving edge policies.
+      </span>
+    </div>
+    <button
+      type="button"
+      hx-post="{{ url_for('ui.approve_all_pending_nodes') }}"
+      hx-include="#nodes-filter-form"
+      hx-target="#nodes-table-wrap"
+      hx-disabled-elt="this"
+      class="btn btn-xs btn-primary gap-1"
+    >
+      <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+      Approve All Pending ({{ counts.pending }})
+    </button>
+  </div>
+  {% endif %}
+
+  <!-- Fleet Policy Convergence Strip (when active nodes exist) -->
+  {% if active_total > 0 %}
+  <div class="flex flex-wrap items-center justify-between gap-2 px-2 text-xs text-base-content/60">
+    <div class="flex items-center gap-2">
+      {% if synced_active == active_total %}
+      <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
+      <span>Policy convergence: <strong class="text-success font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active engine{{ 's' if active_total != 1 else '' }} synced to <code class="font-mono">{{ fleet_etag }}</code></span>
+      {% else %}
+      <span class="w-2 h-2 rounded-full bg-warning shrink-0"></span>
+      <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono">{{ fleet_etag }}</code></span>
+      {% endif %}
+    </div>
+    <span class="font-mono tabular-nums text-[11px] text-base-content/45">Showing {{ nodes|length }} of {{ total_nodes }}</span>
+  </div>
+  {% endif %}
 
   <!-- Nodes Table -->
   <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
@@ -37,6 +78,7 @@
             <th>Policy Sync</th>
             <th>Last Heartbeat</th>
             <th>Blocked / Requests</th>
+            <th>24h Alerts</th>
             <th class="text-right">Actions</th>
           </tr>
         </thead>
@@ -59,8 +101,16 @@
               {% endif %}
             </td>
             <td>
-              <div class="font-mono text-xs font-semibold">{{ n.name }}</div>
-              <div class="font-mono tabular-nums text-[10px] text-base-content/45">{{ n.id }}</div>
+              <button
+                type="button"
+                hx-get="{{ url_for('ui.partial_node_drawer', node_id=n.id) }}"
+                hx-target="#fairway-slide-drawer"
+                class="text-left group cursor-pointer"
+                title="Inspect {{ n.name }} telemetry and controls"
+              >
+                <div class="font-mono text-xs font-semibold hover:text-primary transition-colors">{{ n.name }}</div>
+                <div class="font-mono tabular-nums text-[10px] text-base-content/45">{{ n.id }}</div>
+              </button>
             </td>
             <td>
               <div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -89,45 +139,93 @@
                 <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
                 <span class="text-base-content/35">/</span>
                 <span>{{ n.total_requests|fmt_num }}</span>
+                {% if n.total_requests > 0 %}
+                <span class="text-[10px] text-base-content/45 ml-1">({{ n.block_rate }}%)</span>
+                {% endif %}
               </div>
               {% if n.total_dropped > 0 %}
               <div class="mt-0.5">
-                <span class="text-[10px] px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25" title="Access events dropped because the edge buffer filled">
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25" title="Access events dropped because the edge buffer filled">
                   {{ n.total_dropped|fmt_num }} dropped
                 </span>
               </div>
               {% endif %}
             </td>
-            <td class="text-right space-x-1">
-              {% if n.status != 'active' %}
-              <button
-                type="button"
-                hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
-                hx-vals='{"status":"active"}'
-                hx-target="#nodes-table-wrap"
-                class="btn btn-xs bg-success/15 text-success border border-success/25"
-              >Approve</button>
+            <td>
+              {% if n.alerts_24h > 0 %}
+              <a
+                href="{{ url_for('ui.alerts', node=n.name) }}"
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-error/15 text-error border border-error/25 hover:underline"
+                title="View alerts from {{ n.name }}"
+              >{{ n.alerts_24h|fmt_num }} alerts</a>
               {% else %}
-              <button
-                type="button"
-                hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
-                hx-vals='{"status":"revoked"}'
-                hx-target="#nodes-table-wrap"
-                class="btn btn-xs btn-ghost border border-base-content/15 text-warning"
-              >Revoke</button>
+              <span class="text-xs font-mono tabular-nums text-base-content/40">0</span>
               {% endif %}
-              <button
-                type="button"
-                hx-delete="{{ url_for('ui.delete_node', node_id=n.id) }}"
-                hx-target="#nodes-table-wrap"
-                hx-confirm="Delete node '{{ n.name }}'?"
-                class="btn btn-xs btn-ghost text-base-content/55 hover:text-error"
-              >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+            </td>
+            <td class="text-right">
+              <div class="inline-flex items-center gap-1">
+                <a
+                  href="{{ url_for('ui.logs', node=n.name) }}"
+                  class="btn btn-xs btn-ghost border border-base-content/10"
+                  title="View access logs from {{ n.name }}"
+                >Logs</a>
+                <button
+                  type="button"
+                  hx-get="{{ url_for('ui.partial_node_drawer', node_id=n.id) }}"
+                  hx-target="#fairway-slide-drawer"
+                  class="btn btn-xs btn-ghost border border-base-content/10"
+                  title="Inspect {{ n.name }}"
+                >Inspect</button>
+                {% if n.status == 'pending' %}
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                  hx-include="#nodes-filter-form"
+                  hx-vals='{"status":"active"}'
+                  hx-target="#nodes-table-wrap"
+                  class="btn btn-xs bg-success/15 text-success border border-success/25"
+                >Approve</button>
+                {% elif n.status == 'revoked' %}
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                  hx-include="#nodes-filter-form"
+                  hx-vals='{"status":"active"}'
+                  hx-target="#nodes-table-wrap"
+                  class="btn btn-xs bg-success/15 text-success border border-success/25"
+                >Re-activate</button>
+                {% else %}
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                  hx-include="#nodes-filter-form"
+                  hx-vals='{"status":"revoked"}'
+                  hx-target="#nodes-table-wrap"
+                  hx-confirm="Revoke node '{{ n.name }}'? It will immediately receive 403 on policy sync and event uploads until re-activated."
+                  class="btn btn-xs btn-ghost border border-base-content/15 text-warning"
+                >Revoke</button>
+                {% endif %}
+                <button
+                  type="button"
+                  hx-delete="{{ url_for('ui.delete_node', node_id=n.id) }}"
+                  hx-include="#nodes-filter-form"
+                  hx-target="#nodes-table-wrap"
+                  hx-confirm="Delete node '{{ n.name }}' permanently?"
+                  aria-label="Delete {{ n.name }}"
+                  class="btn btn-xs btn-ghost btn-square text-base-content/55 hover:text-error"
+                >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+              </div>
             </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+    </div>
+    {% elif total_nodes > 0 %}
+    <div class="py-16 px-6 text-center space-y-3">
+      <h3 class="text-sm font-semibold">No security engines match your filter</h3>
+      <p class="text-xs text-base-content/55">Try clearing your search or status filter.</p>
+      <a href="{{ url_for('ui.nodes') }}" class="btn btn-sm btn-ghost border border-base-content/15">Reset Filters</a>
     </div>
     {% else %}
     <div class="py-16 px-6 text-center space-y-3">

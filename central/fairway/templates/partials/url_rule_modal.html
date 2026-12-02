@@ -32,7 +32,7 @@
       x-show="mode === 'form'"
       hx-post="{{ url_for('ui.edit_url_rule', rule_id=rule.id) }}"
       hx-target="#rules-content-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -118,7 +118,7 @@
             <label for="edit-rule-ban-dur" class="font-medium text-base-content/75">Ban Duration (sec)</label>
             <div class="flex gap-1">
               {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d')] %}
-              <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.2 rounded text-[10px] font-mono border border-base-content/15 hover:border-primary/40" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
+              <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15 hover:border-primary/40" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
               {% endfor %}
             </div>
           </div>
@@ -143,7 +143,7 @@
       x-cloak
       hx-post="{{ url_for('ui.edit_url_rule_yaml', rule_id=rule.id) }}"
       hx-target="#rules-content-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">

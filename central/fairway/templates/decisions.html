@@ -6,10 +6,10 @@
   <!-- Header Controls -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
-      <a href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'active' else '' }}">
+      <a href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'active' else '' }}">
         Active Bans <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ active_total|fmt_num }})</span>
       </a>
-      <a href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'blocklists' else '' }}">
+      <a href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'blocklists' else '' }}">
         Blocklist Entries <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ bl_total|fmt_num }})</span>
       </a>
     </div>
@@ -65,7 +65,7 @@
       <form
         hx-post="{{ url_for('ui.create_decision') }}"
         hx-target="#decisions-table-wrap"
-        @htmx:after-request="if($event.detail.successful) banModal = false"
+        @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) banModal = false"
         class="space-y-4"
       >
         <div>

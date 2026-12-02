@@ -11,6 +11,11 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def allow_private_feeds_enabled() -> bool:
+    """Return True when FAIRWAY_ALLOW_PRIVATE_FEEDS allows non-public feed targets."""
+    return _env_bool("FAIRWAY_ALLOW_PRIVATE_FEEDS", False)
+
+
 @dataclass(frozen=True)
 class Config:
     data_dir: str
@@ -26,6 +31,7 @@ class Config:
     dev_no_auth: bool
     enroll_token: str
     disable_background: bool
+    allow_private_feeds: bool = False
 
     @classmethod
     def from_env(cls, overrides: dict | None = None) -> "Config":
@@ -71,6 +77,11 @@ class Config:
             disable_background=bool(
                 overrides.get(
                     "disable_background", _env_bool("FAIRWAY_DISABLE_BACKGROUND", False)
+                )
+            ),
+            allow_private_feeds=bool(
+                overrides.get(
+                    "allow_private_feeds", _env_bool("FAIRWAY_ALLOW_PRIVATE_FEEDS", False)
                 )
             ),
         )

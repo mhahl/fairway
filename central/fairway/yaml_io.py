@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -9,6 +10,8 @@ import time
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 from .feeds import (
     VALID_FEED_FORMATS,
@@ -767,7 +770,8 @@ def list_blocklist_catalog(catalog_path: str, db=None) -> list[dict[str, Any]]:
         with open(catalog_path, "r", encoding="utf-8") as fh:
             parsed = yaml.safe_load(fh.read())
         data = _validate_data(parsed)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed to load blocklist catalog %s: %s", catalog_path, exc)
         return []
 
     existing_ids: set[str] = set()
@@ -863,7 +867,8 @@ def list_preset_packs(presets_dir: str, db=None) -> list[dict[str, Any]]:
             with open(full_path, "r", encoding="utf-8") as fh:
                 parsed = yaml.safe_load(fh.read())
             data = _validate_data(parsed)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Skipping invalid preset pack %s: %s", full_path, exc)
             continue
 
         meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}

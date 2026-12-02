@@ -44,10 +44,10 @@ def _normalize_host_str(raw: str) -> str:
         return ""
     if h.startswith("["):
         end = h.find("]")
-        return h[1:end] if end != -1 else h.strip("[]")
-    if h.count(":") == 1:
-        return h.split(":", 1)[0]
-    return h
+        h = h[1:end] if end != -1 else h.strip("[]")
+    elif h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h.rstrip(".")
 
 
 def host_matches_patterns(host: str, patterns: list[str]) -> bool:
@@ -101,12 +101,13 @@ class BehavioralEngine:
         scenarios = self._cache.get_scenarios()
 
         with self._lock:
+            server_now = int(time.time())
             for ev in events:
                 ip = str(ev.get("ip", "")).strip()
                 if not ip or self._cache.is_allowlisted(ip):
                     continue
 
-                ts = int(ev.get("ts") or time.time())
+                ts = int(ev.get("ts") or server_now)
                 host = str(ev.get("host", ""))
                 path = str(ev.get("path", "/"))
                 query = str(ev.get("query", ""))
@@ -131,7 +132,7 @@ class BehavioralEngine:
                                 ua=ua,
                                 sample_urls=[sample_url],
                                 ref_ids=[ref_id] if ref_id else [],
-                                now=ts,
+                                now=server_now,
                                 events_count=1,
                             )
                         else:
@@ -147,7 +148,7 @@ class BehavioralEngine:
                                     ua=ua,
                                     sample_urls=[sample_url],
                                     ref_ids=[ref_id] if ref_id else [],
-                                    now=ts,
+                                    now=server_now,
                                     events_count=1,
                                 )
                             elif rule["action"] == "block_and_count":
@@ -173,7 +174,7 @@ class BehavioralEngine:
                                         ua=ua,
                                         sample_urls=urls,
                                         ref_ids=refs,
-                                        now=ts,
+                                        now=server_now,
                                         events_count=cnt,
                                     )
 
@@ -244,7 +245,7 @@ class BehavioralEngine:
                                 ua=ua,
                                 sample_urls=urls,
                                 ref_ids=refs,
-                                now=ts,
+                                now=server_now,
                                 events_count=total_hits,
                             )
                         else:
@@ -259,7 +260,7 @@ class BehavioralEngine:
                                 ua=ua,
                                 sample_urls=urls,
                                 ref_ids=refs,
-                                now=ts,
+                                now=server_now,
                                 events_count=total_hits,
                             )
 
@@ -580,17 +581,26 @@ class BehavioralEngine:
 
     def prune_windows(self, now: int | None = None) -> None:
         now = int(time.time()) if now is None else now
+        scenarios_by_id = {
+            sc["id"]: max(1, int(sc["window_sec"]))
+            for sc in self._cache.get_scenarios()
+        }
         with self._lock:
             for key in list(self._url_rule_windows.keys()):
+                _, rule_id = key
+                rule = self._cache.get_url_rule(rule_id)
+                window_sec = max(1, int(rule["count_window_sec"])) if rule is not None else 3600
                 dq = self._url_rule_windows[key]
-                while dq and (now - dq[0][0]) > 3600:
+                while dq and (now - dq[0][0]) > window_sec:
                     dq.popleft()
                 if not dq:
                     self._url_rule_windows.pop(key, None)
 
             for key in list(self._scenario_windows.keys()):
+                _, scenario_id = key
+                window_sec = scenarios_by_id.get(scenario_id, 3600)
                 dq = self._scenario_windows[key]
-                while dq and (now - dq[0][0]) > 3600:
+                while dq and (now - dq[0][0]) > window_sec:
                     dq.popleft()
                 if not dq:
                     self._scenario_windows.pop(key, None)

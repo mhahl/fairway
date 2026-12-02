@@ -7,6 +7,7 @@ import hmac
 import io
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import threading
@@ -15,7 +16,10 @@ from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
+logger = logging.getLogger(__name__)
+
 NODE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
+REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
 MAX_EVENTS_BYTES = 2 * 1024 * 1024  # 2 MB compressed
 MAX_EVENTS_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MB uncompressed cap (gzip bomb guard)
 MAX_EVENTS_PER_BATCH = 1000
@@ -27,7 +31,41 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 
 class _PayloadTooLargeError(ValueError):
-    """Raised when a decompressed request body exceeds safety limits."""
+    """Raised when a request or decompressed body exceeds safety limits."""
+
+
+def _read_body_bounded(stream, max_bytes: int = MAX_EVENTS_BYTES) -> bytes:
+    """Read request stream with a hard byte cap even for chunked transfer encoding."""
+    out = bytearray()
+    while True:
+        remaining = max_bytes + 1 - len(out)
+        chunk = stream.read(min(65536, remaining))
+        if not chunk:
+            break
+        out.extend(chunk)
+        if len(out) > max_bytes:
+            raise _PayloadTooLargeError("request body exceeds limit")
+    return bytes(out)
+
+
+def _safe_int(
+    val: Any,
+    default: int,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        out = int(val)
+    except (TypeError, ValueError):
+        return default
+    if min_val is not None and out < min_val:
+        return min_val
+    if max_val is not None and out > max_val:
+        return max_val
+    return out
 
 
 def _decompress_gzip_bounded(raw: bytes, max_bytes: int = MAX_EVENTS_UNCOMPRESSED_BYTES) -> bytes:
@@ -176,6 +214,18 @@ class HeartbeatTracker:
         with self._lock:
             return {nid: dict(vals) for nid, vals in self._pending.items()}
 
+    def discard(self, node_id: str) -> None:
+        with self._lock:
+            self._pending.pop(node_id, None)
+
+    def reset_counters(self, node_id: str) -> None:
+        with self._lock:
+            entry = self._pending.get(node_id)
+            if entry is not None:
+                entry["blocked"] = 0
+                entry["requests"] = 0
+                entry["dropped"] = 0
+
     def flush_to_db(self, db) -> int:
         with self._lock:
             if not self._pending:
@@ -183,29 +233,44 @@ class HeartbeatTracker:
             batch = self._pending
             self._pending = {}
 
-        with db.fairway_tx() as conn:
-            for node_id, vals in batch.items():
-                conn.execute(
-                    """
-                    UPDATE nodes
-                    SET last_seen = MAX(last_seen, ?),
-                        total_blocked = total_blocked + ?,
-                        total_requests = total_requests + ?,
-                        total_dropped = total_dropped + ?,
-                        synced_etag = CASE WHEN ? != '' THEN ? ELSE synced_etag END,
-                        offline_notified = 0
-                    WHERE id = ?
-                    """,
-                    (
-                        vals["last_seen"],
-                        vals["blocked"],
-                        vals["requests"],
-                        vals["dropped"],
-                        vals["synced_etag"],
-                        vals["synced_etag"],
-                        node_id,
-                    ),
-                )
+        try:
+            with db.fairway_tx() as conn:
+                for node_id, vals in batch.items():
+                    conn.execute(
+                        """
+                        UPDATE nodes
+                        SET last_seen = MAX(last_seen, ?),
+                            total_blocked = total_blocked + ?,
+                            total_requests = total_requests + ?,
+                            total_dropped = total_dropped + ?,
+                            synced_etag = CASE WHEN ? != '' THEN ? ELSE synced_etag END,
+                            offline_notified = 0
+                        WHERE id = ?
+                        """,
+                        (
+                            vals["last_seen"],
+                            vals["blocked"],
+                            vals["requests"],
+                            vals["dropped"],
+                            vals["synced_etag"],
+                            vals["synced_etag"],
+                            node_id,
+                        ),
+                    )
+        except Exception:
+            with self._lock:
+                for node_id, vals in batch.items():
+                    cur = self._pending.get(node_id)
+                    if cur is None:
+                        self._pending[node_id] = vals
+                    else:
+                        cur["last_seen"] = max(cur["last_seen"], vals["last_seen"])
+                        cur["blocked"] += vals["blocked"]
+                        cur["requests"] += vals["requests"]
+                        cur["dropped"] += vals["dropped"]
+                        if not cur["synced_etag"] and vals["synced_etag"]:
+                            cur["synced_etag"] = vals["synced_etag"]
+            raise
         return len(batch)
 
 
@@ -285,32 +350,34 @@ def enroll_node():
     api_key_hash = _hash_key(api_key)
     now = int(time.time())
 
+    revoked_existing = False
     with db.fairway_tx() as conn:
         existing = conn.execute(
             "SELECT id, status FROM nodes WHERE name = ?", (node_name,)
         ).fetchone()
         if existing is not None:
-            node_id = existing["id"]
             if existing["status"] == "revoked":
-                new_status = "active" if auto_approve else "pending"
-            elif existing["status"] == "pending" and auto_approve:
-                new_status = "active"
+                revoked_existing = True
             else:
-                new_status = existing["status"]
-            conn.execute(
-                """
-                UPDATE nodes
-                SET api_key_hash = ?,
-                    status = ?,
-                    caddy_version = ?,
-                    plugin_version = ?,
-                    last_seen = ?,
-                    offline_notified = 0
-                WHERE id = ?
-                """,
-                (api_key_hash, new_status, caddy_version, plugin_version, now, node_id),
-            )
-            status = new_status
+                node_id = existing["id"]
+                if existing["status"] == "pending" and auto_approve:
+                    new_status = "active"
+                else:
+                    new_status = existing["status"]
+                conn.execute(
+                    """
+                    UPDATE nodes
+                    SET api_key_hash = ?,
+                        status = ?,
+                        caddy_version = ?,
+                        plugin_version = ?,
+                        last_seen = ?,
+                        offline_notified = 0
+                    WHERE id = ?
+                    """,
+                    (api_key_hash, new_status, caddy_version, plugin_version, now, node_id),
+                )
+                status = new_status
         else:
             node_id = "nd_" + secrets.token_hex(12)
             status = "active" if auto_approve else "pending"
@@ -324,6 +391,9 @@ def enroll_node():
                 """,
                 (node_id, node_name, api_key_hash, status, caddy_version, plugin_version, now, now),
             )
+
+    if revoked_existing:
+        return jsonify({"status": "revoked"}), 403
 
     return jsonify({"node_id": node_id, "api_key": api_key, "status": status}), 200
 
@@ -380,8 +450,9 @@ def ingest_events():
     if request.content_length is not None and request.content_length > MAX_EVENTS_BYTES:
         return jsonify({"error": "payload_too_large"}), 413
 
-    raw_body = request.get_data(cache=False)
-    if len(raw_body) > MAX_EVENTS_BYTES:
+    try:
+        raw_body = _read_body_bounded(request.stream, MAX_EVENTS_BYTES)
+    except _PayloadTooLargeError:
         return jsonify({"error": "payload_too_large"}), 413
 
     if request.headers.get("Content-Encoding", "").lower() == "gzip":
@@ -415,20 +486,34 @@ def ingest_events():
     for ev in events:
         if not isinstance(ev, dict):
             continue
-        ip = str(ev.get("ip", "")).strip()[:64]
-        if not ip:
+        raw_ip = str(ev.get("ip") or "").strip()[:64]
+        if not raw_ip:
             continue
-        ts = int(ev.get("ts") or now)
-        host = str(ev.get("host", ""))[:255]
-        method = str(ev.get("method", "GET"))[:16]
-        path = str(ev.get("path", "/"))[:2048]
-        query = str(ev.get("query", ""))[:2048]
-        status = int(ev.get("status") or 200)
-        latency_ms = int(ev.get("latency_ms") or 0)
-        ua = str(ev.get("ua", ""))[:512]
-        rule_id = str(ev.get("rule_id", ""))[:128]
-        action = str(ev.get("action", "allow"))[:32]
-        ref_id = str(ev.get("ref_id", ""))[:32]
+        try:
+            ip = str(ipaddress.ip_address(raw_ip))
+        except ValueError:
+            continue
+
+        raw_ts = ev.get("ts")
+        ts = _safe_int(raw_ts, now) if raw_ts not in (None, "", 0) else now
+        if ts <= 0:
+            ts = now
+        host = str(ev.get("host") or "")[:255]
+        method = str(ev.get("method") or "GET")[:16]
+        path = str(ev.get("path") or "/")[:2048]
+        query = str(ev.get("query") or "")[:2048]
+        raw_status = ev.get("status")
+        status = (
+            _safe_int(raw_status, 200, min_val=0, max_val=999)
+            if raw_status not in (None, "", 0)
+            else 200
+        )
+        latency_ms = _safe_int(ev.get("latency_ms"), 0, min_val=0)
+        ua = str(ev.get("ua") or "")[:512]
+        rule_id = str(ev.get("rule_id") or "")[:128]
+        action = str(ev.get("action") or "allow")[:32]
+        raw_ref_id = str(ev.get("ref_id") or "").strip()[:32]
+        ref_id = raw_ref_id if REF_ID_RE.match(raw_ref_id) else ""
 
         country = ""
         asn_org = ""

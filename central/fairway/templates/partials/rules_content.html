@@ -21,23 +21,23 @@
             <td>
               <div class="font-medium text-xs">{{ r.name }}</div>
               <div class="flex flex-wrap items-center gap-1.5 mt-1">
-                <span class="px-1.5 py-0.2 rounded text-[10px] bg-info/15 text-info border border-info/25">{{ r.category }}</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] bg-info/15 text-info border border-info/25">{{ r.category }}</span>
                 <span class="font-mono tabular-nums text-[10px] text-base-content/45">{{ r.id }}</span>
               </div>
             </td>
             <td class="max-w-[360px]">
               <div class="flex flex-wrap items-center gap-1.5 text-[11px] mb-1">
-                <span class="px-1.5 py-0.2 rounded bg-base-200 border border-base-content/10 font-mono">
+                <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 font-mono">
                   {{ r.target }}{% if r.target == 'header' and r.header_name %}:{{ r.header_name }}{% endif %}
                 </span>
-                <span class="px-1.5 py-0.2 rounded bg-primary/15 text-primary border border-primary/25 font-mono">{{ r.match_type }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25 font-mono">{{ r.match_type }}</span>
                 {% for m in r.methods %}
-                <span class="px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25 font-mono text-[10px]">{{ m }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25 font-mono text-[10px]">{{ m }}</span>
                 {% endfor %}
               </div>
               <div class="flex flex-wrap gap-1">
                 {% for p in r.patterns[:4] %}
-                <code class="px-1.5 py-0.2 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[180px]">{{ p }}</code>
+                <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[180px]">{{ p }}</code>
                 {% endfor %}
                 {% if r.patterns|length > 4 %}
                 <span class="text-[11px] text-base-content/50">+{{ r.patterns|length - 4 }} more</span>
@@ -47,7 +47,7 @@
               <div class="mt-1 flex flex-wrap gap-1 items-center">
                 <span class="text-[10px] text-success">only:</span>
                 {% for h in r.include_hosts %}
-                <span class="px-1.5 py-0.2 rounded bg-success/15 text-success border border-success/25 font-mono text-[10px]">{{ h }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-success/15 text-success border border-success/25 font-mono text-[10px]">{{ h }}</span>
                 {% endfor %}
               </div>
               {% endif %}
@@ -55,7 +55,7 @@
               <div class="mt-1 flex flex-wrap gap-1 items-center">
                 <span class="text-[10px] text-base-content/50">exclude:</span>
                 {% for h in r.exclude_hosts %}
-                <span class="px-1.5 py-0.2 rounded bg-base-200 font-mono text-[10px]">{{ h }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-base-200 font-mono text-[10px]">{{ h }}</span>
                 {% endfor %}
               </div>
               {% endif %}
@@ -63,6 +63,7 @@
             <td>
               <select
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+                hx-include="#rules-filter-form"
                 hx-target="#rules-content-wrap"
                 name="action"
                 aria-label="Action for {{ r.name }}"
@@ -94,6 +95,7 @@
                 type="checkbox"
                 aria-label="Dry-run mode for {{ r.name }}"
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+                hx-include="#rules-filter-form"
                 hx-vals='{"toggle":"dry_run"}'
                 hx-target="#rules-content-wrap"
                 class="toggle toggle-xs toggle-warning"
@@ -105,6 +107,7 @@
                 type="checkbox"
                 aria-label="Enable {{ r.name }}"
                 hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+                hx-include="#rules-filter-form"
                 hx-vals='{"toggle":"enabled"}'
                 hx-target="#rules-content-wrap"
                 class="toggle toggle-xs toggle-primary"
@@ -123,6 +126,7 @@
                 <button
                   type="button"
                   hx-post="{{ url_for('ui.clone_url_rule', rule_id=r.id) }}"
+                  hx-include="#rules-filter-form"
                   hx-target="#rules-content-wrap"
                   class="btn btn-ghost btn-xs text-base-content/60 hover:text-primary"
                   title="Clone rule (Dry-Run)"
@@ -130,6 +134,7 @@
                 <button
                   type="button"
                   hx-delete="{{ url_for('ui.delete_url_rule', rule_id=r.id) }}"
+                  hx-include="#rules-filter-form"
                   hx-target="#rules-content-wrap"
                   hx-confirm="Delete URL rule '{{ r.name }}'?"
                   class="btn btn-ghost btn-xs text-base-content/50 hover:text-error"
@@ -161,6 +166,7 @@
         <input
           type="checkbox"
           hx-post="{{ url_for('ui.toggle_escalation_setting') }}"
+          hx-include="#rules-filter-form"
           hx-vals='{"key":"progressive_bans"}'
           hx-target="#rules-content-wrap"
           class="toggle toggle-sm toggle-primary"
@@ -176,6 +182,7 @@
         <input
           type="checkbox"
           hx-post="{{ url_for('ui.toggle_escalation_setting') }}"
+          hx-include="#rules-filter-form"
           hx-vals='{"key":"subnet_escalation_enabled"}'
           hx-target="#rules-content-wrap"
           class="toggle toggle-sm toggle-warning"
@@ -199,7 +206,7 @@
               <h3 class="text-sm font-semibold truncate">{{ sc.name }}</h3>
               <a
                 href="{{ url_for('ui.alerts', q=sc.id) }}"
-                class="font-mono tabular-nums text-[10px] px-1.5 py-0.2 rounded-full border {{ 'bg-warning/15 text-warning border-warning/25' if sc.alerts_24h > 0 else 'bg-base-200 text-base-content/50 border-base-content/10' }}"
+                class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full border {{ 'bg-warning/15 text-warning border-warning/25' if sc.alerts_24h > 0 else 'bg-base-200 text-base-content/50 border-base-content/10' }}"
                 title="Alerts triggered in last 24h"
               >{{ sc.alerts_24h|fmt_num }} / 24h</a>
             </div>
@@ -214,6 +221,7 @@
               <input
                 type="checkbox"
                 hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+                hx-include="#rules-filter-form"
                 hx-vals='{"toggle":"dry_run"}'
                 hx-target="#rules-content-wrap"
                 class="toggle toggle-xs toggle-warning"
@@ -224,6 +232,7 @@
               type="checkbox"
               aria-label="Enable {{ sc.name }}"
               hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+              hx-include="#rules-filter-form"
               hx-vals='{"toggle":"enabled"}'
               hx-target="#rules-content-wrap"
               class="toggle toggle-sm toggle-primary"
@@ -248,6 +257,7 @@
 
         <form
           hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
           hx-target="#rules-content-wrap"
           class="grid grid-cols-3 gap-2.5 items-end text-xs"
         >
@@ -269,6 +279,7 @@
                 <input
                   type="checkbox"
                   hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+                  hx-include="#rules-filter-form"
                   hx-vals='{"toggle":"ignore_static_assets"}'
                   hx-target="#rules-content-wrap"
                   class="checkbox checkbox-xs checkbox-primary"
@@ -280,6 +291,7 @@
                 <input
                   type="checkbox"
                   hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+                  hx-include="#rules-filter-form"
                   hx-vals='{"toggle":"distinct_paths"}'
                   hx-target="#rules-content-wrap"
                   class="checkbox checkbox-xs checkbox-primary"
@@ -299,6 +311,7 @@
               <button
                 type="button"
                 hx-post="{{ url_for('ui.clone_scenario', scenario_id=sc.id) }}"
+                hx-include="#rules-filter-form"
                 hx-target="#rules-content-wrap"
                 class="btn btn-xs btn-ghost text-base-content/65 hover:text-primary"
                 title="Clone scenario (Dry-Run)"
@@ -306,6 +319,7 @@
               <button
                 type="button"
                 hx-delete="{{ url_for('ui.delete_scenario', scenario_id=sc.id) }}"
+                hx-include="#rules-filter-form"
                 hx-target="#rules-content-wrap"
                 hx-confirm="Delete scenario '{{ sc.name }}'?"
                 class="btn btn-xs btn-ghost text-base-content/50 hover:text-error"

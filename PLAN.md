@@ -1,6 +1,11 @@
 # Fairway — Implementation Plan & Design Specification
 
-> **Purpose:** Authoritative technical design and phased implementation plan for building **Fairway** — an open-source, Caddy-native collaborative WAF & intrusion prevention system. Follow all constraints, contracts, schemas, and verification steps in this document strictly.
+> [!NOTE]
+> **Archival Document:** This specification captured the initial design and phased build plan for Fairway and is retained for historical context. Several details below (such as Tailwind v3 config, early schema drafts, and initial Caddy/plugin versions) have since evolved in the codebase.
+>
+> For current, authoritative documentation, see [README.md](README.md), [docs/architecture.md](docs/architecture.md), [docs/deployment-oidc.md](docs/deployment-oidc.md), [docs/operations.md](docs/operations.md), and [SECURITY.md](SECURITY.md).
+
+> **Purpose:** Initial technical design and phased implementation plan for building **Fairway** — an open-source, Caddy-native collaborative WAF & intrusion prevention system.
 
 ---
 

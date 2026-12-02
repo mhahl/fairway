@@ -22,11 +22,11 @@
         <div class="space-y-1 flex-1 min-w-[220px]">
           <div class="flex items-center gap-2">
             <span class="font-semibold text-sm">{{ p.name }}</span>
-            <span class="px-1.5 py-0.2 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">{{ p.category }}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">{{ p.category }}</span>
             {% if p.installed %}
-            <span class="px-1.5 py-0.2 rounded text-[10px] bg-success/15 text-success border border-success/25">Installed</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] bg-success/15 text-success border border-success/25">Installed</span>
             {% elif p.partial %}
-            <span class="px-1.5 py-0.2 rounded text-[10px] bg-warning/15 text-warning border border-warning/25">Partial</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] bg-warning/15 text-warning border border-warning/25">Partial</span>
             {% endif %}
           </div>
           <p class="text-xs text-base-content/65">{{ p.description }}</p>
@@ -43,7 +43,7 @@
           type="button"
           hx-post="{{ url_for('ui.install_preset', pack_id=p.id) }}"
           hx-target="#rules-content-wrap"
-          @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+          @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
           class="btn btn-xs {{ 'btn-ghost border border-base-content/15' if p.installed else 'btn-primary' }}"
         >{{ 'Re-apply' if p.installed else 'Install Pack' }}</button>
       </div>

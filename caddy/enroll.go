@@ -84,7 +84,11 @@ func saveCredentialsAtomic(dataDir string, creds *Credentials) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func enrollOnce(ctx context.Context, client *http.Client, cfg Config, caddyVersion string) (*Credentials, string, error) {

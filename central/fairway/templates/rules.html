@@ -21,10 +21,10 @@
   <!-- Header Actions -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
-      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'url_rules' else '' }}">
+      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'url_rules' else '' }}">
         URL &amp; Header Rules <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_url_rules }})</span>
       </a>
-      <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab tab-sm {{ 'bg-primary text-primary-content rounded-md' if tab == 'scenarios' else '' }}">
+      <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'scenarios' else '' }}">
         Behavioral Scenarios <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_scenarios }})</span>
       </a>
     </div>
@@ -198,7 +198,7 @@
         x-show="addRuleMode === 'form'"
         hx-post="{{ url_for('ui.create_url_rule') }}"
         hx-target="#rules-content-wrap"
-        @htmx:after-request="if($event.detail.successful) addRuleModal = false"
+        @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) addRuleModal = false"
         class="space-y-3 text-xs"
       >
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -278,7 +278,7 @@
               <label for="rule-ban-duration" class="font-medium text-base-content/75">Ban Duration (sec)</label>
               <div class="flex gap-1">
                 {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d')] %}
-                <button type="button" @click="newBanDur = '{{ sec }}'" class="px-1.5 py-0.2 rounded text-[10px] font-mono border border-base-content/15" :class="newBanDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
+                <button type="button" @click="newBanDur = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15" :class="newBanDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
                 {% endfor %}
               </div>
             </div>
@@ -301,7 +301,7 @@
         x-cloak
         hx-post="{{ url_for('ui.create_url_rule_yaml') }}"
         hx-target="#rules-content-wrap"
-        @htmx:after-request="if($event.detail.successful) addRuleModal = false"
+        @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) addRuleModal = false"
         class="space-y-3 text-xs"
       >
         <div class="flex items-center justify-between">

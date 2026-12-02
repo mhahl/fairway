@@ -28,7 +28,6 @@
   x-data="fairwayShell()"
   @keydown.window="handleShortcut($event)"
   @showtoast.window="addToast($event.detail)"
-  @show-toast.window="addToast($event.detail)"
 >
   <div class="drawer lg:drawer-open min-h-screen">
     <input id="fairway-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
@@ -209,9 +208,9 @@
             <div x-show="!collapsed" class="min-w-0 flex-1">
               <div class="text-xs font-medium truncate" title="{{ admin_user }}">{{ admin_user }}</div>
               <div class="flex items-center gap-1.5 mt-0.5">
-                <span class="text-[10px] px-1.5 py-0.2 rounded bg-primary/15 text-primary border border-primary/25 font-medium">Admin</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25 font-medium">Admin</span>
                 {% if dev_no_auth %}
-                <span class="text-[10px] px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25">Dev</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">Dev</span>
                 {% endif %}
               </div>
             </div>
@@ -270,6 +269,14 @@
       var meta = document.querySelector('meta[name="csrf-token"]');
       if (meta) {
         evt.detail.headers['X-CSRF-Token'] = meta.getAttribute('content');
+      }
+    });
+
+    // Allow HTMX 2.x to swap 400/422 validation error partials inline
+    document.body.addEventListener('htmx:beforeSwap', function (evt) {
+      if (evt.detail.xhr && (evt.detail.xhr.status === 400 || evt.detail.xhr.status === 422)) {
+        evt.detail.shouldSwap = true;
+        evt.detail.isError = false;
       }
     });
 

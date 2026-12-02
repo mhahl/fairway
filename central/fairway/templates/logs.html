@@ -2,12 +2,21 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block content %}
-<div class="space-y-4" x-data="{ live: {{ 'true' if live else 'false' }} }">
+<div
+  class="space-y-4"
+  x-data="{
+    live: {{ 'true' if live else 'false' }},
+    init() {
+      window.__fairwayLogsLive = this.live;
+      this.$watch('live', v => { window.__fairwayLogsLive = !!v; });
+    }
+  }"
+>
   <form
     id="logs-filter"
     hx-get="{{ url_for('ui.partial_logs_table') }}"
     hx-target="#logs-table-wrap"
-    hx-trigger="change, keyup changed delay:300ms from:input[name='q'], every 5s[live]"
+    hx-trigger="change, keyup changed delay:300ms from:input[name='q'], every 5s[window.__fairwayLogsLive === true]"
     class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center gap-3"
   >
     <div class="relative flex-1 min-w-[220px]">
@@ -50,7 +59,7 @@
 
     <label class="label cursor-pointer gap-2 py-0 px-2 rounded-lg bg-base-200 border border-base-content/10">
       <span class="w-2 h-2 rounded-full" :class="live ? 'bg-success animate-ping' : 'bg-base-content/30'"></span>
-      <input type="checkbox" name="live" value="1" x-model="live" class="toggle toggle-xs toggle-success">
+      <input type="checkbox" name="live" value="1" x-model="live" @change="window.__fairwayLogsLive = $el.checked" class="toggle toggle-xs toggle-success">
       <span class="text-xs font-medium">Live Tail (5s)</span>
     </label>
   </form>

@@ -33,8 +33,9 @@
     <form
       x-show="mode === 'form'"
       hx-post="{{ url_for('ui.edit_scenario', scenario_id=sc.id) if sc else url_for('ui.create_scenario') }}"
+      hx-include="#rules-filter-form"
       hx-target="#rules-content-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -72,7 +73,7 @@
             <label for="sc-modal-ban" class="font-medium text-base-content/75">Ban (sec)</label>
             <div class="flex gap-1">
               {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h')] %}
-              <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.2 rounded text-[10px] font-mono border border-base-content/15" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
+              <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
               {% endfor %}
             </div>
           </div>
@@ -122,8 +123,9 @@
       x-show="mode === 'yaml'"
       x-cloak
       hx-post="{{ url_for('ui.edit_scenario_yaml', scenario_id=sc.id) if sc else url_for('ui.create_scenario_yaml') }}"
+      hx-include="#rules-filter-form"
       hx-target="#rules-content-wrap"
-      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">

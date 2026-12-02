@@ -20,7 +20,7 @@
               <div class="flex items-center gap-2">
                 <span>{{ d.country|country_flag }}</span>
                 <span class="font-mono tabular-nums text-xs font-semibold">{{ d.target }}</span>
-                <span class="text-[10px] uppercase px-1.5 py-0.2 rounded bg-base-200 border border-base-content/10 text-base-content/60">{{ d.scope }}</span>
+                <span class="text-[10px] uppercase px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 text-base-content/60">{{ d.scope }}</span>
               </div>
               {% if d.asn_org %}
               <div class="text-[11px] text-base-content/50 truncate max-w-[260px]">{{ d.asn_org }}</div>
@@ -94,7 +94,7 @@
               <button
                 type="button"
                 hx-post="{{ url_for('ui.add_allowlist', quick=1) }}"
-                hx-vals='{{ {"cidr": e.target, "kind": "allow", "note": "Exempt from " ~ e.blocklist_name}|tojson }}'
+                hx-vals="{{ {'cidr': e.target, 'kind': 'allow', 'note': 'Exempt from ' ~ e.blocklist_name}|tojson|forceescape }}"
                 hx-swap="none"
                 class="btn btn-xs btn-ghost border border-base-content/15 hover:text-success"
               >Allowlist</button>

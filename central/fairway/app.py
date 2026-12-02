@@ -1,7 +1,9 @@
 """Flask application factory for fairway-central."""
 
 import hmac
+import logging
 import secrets
+import time
 
 from flask import Flask, g, jsonify, request, session
 
@@ -10,6 +12,8 @@ from .cache import SyncCache
 from .config import Config
 from .db import DatabaseManager
 from .yaml_io import seed_if_empty
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -31,8 +35,8 @@ def create_app(
         from .geoip import GeoIPIndex
 
         geoip = GeoIPIndex(cfg.data_dir)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        logger.warning("GeoIPIndex unavailable: %s", exc)
 
     try:
         from .notifier import Notifier
@@ -43,26 +47,29 @@ def create_app(
             if start_background is None
             else start_background,
         )
-    except ImportError:
-        pass
+    except ImportError as exc:
+        logger.warning("Notifier unavailable: %s", exc)
 
     try:
         from .engine import BehavioralEngine
 
         engine = BehavioralEngine(db, cache, geoip=geoip, notifier=notifier)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        logger.warning("BehavioralEngine unavailable: %s", exc)
 
     heartbeats = HeartbeatTracker()
     enroll_limiter = EnrollRateLimiter()
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
-    app.secret_key = db.get_setting("flask_secret_key", "fairway-fallback-secret")
+    app.secret_key = db.get_setting("flask_secret_key", "") or secrets.token_hex(32)
+    app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = (
         not cfg.dev_no_auth and cfg.public_url.startswith("https://")
     )
+    if cfg.dev_no_auth:
+        app.config["TEMPLATES_AUTO_RELOAD"] = True
 
     app.extensions["fairway"] = {
         "config": cfg,
@@ -116,6 +123,14 @@ def create_app(
 
         return None
 
+    @app.after_request
+    def _apply_security_headers(resp):
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        return resp
+
     @app.context_processor
     def _inject_shell_context():
         token = session.get("csrf_token", "")
@@ -129,7 +144,7 @@ def create_app(
 
         admin_user = getattr(g, "admin_user", "admin")
         initials = (admin_user[:2] if admin_user else "AD").upper()
-        now = int(__import__("time").time())
+        now = int(time.time())
 
         conn = db.get_fairway_conn()
         alerts_24h = conn.execute(
@@ -177,8 +192,8 @@ def create_app(
         from .ui import ui_bp
 
         app.register_blueprint(ui_bp)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        logger.warning("UI blueprint unavailable: %s", exc)
 
     should_start_bg = (
         (not cfg.disable_background) if start_background is None else start_background
@@ -200,7 +215,7 @@ def create_app(
             )
             scheduler.start()
             app.extensions["fairway"]["scheduler"] = scheduler
-        except ImportError:
-            pass
+        except ImportError as exc:
+            logger.warning("Scheduler unavailable: %s", exc)
 
     return app

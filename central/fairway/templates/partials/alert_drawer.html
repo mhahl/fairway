@@ -14,7 +14,7 @@
         <div class="mt-1 flex items-center gap-2">
           <span class="text-lg">{{ alert.country|country_flag }}</span>
           <h2 class="text-lg font-bold font-mono tabular-nums">{{ alert.ip }}</h2>
-          <button type="button" onclick="copyText('{{ alert.ip }}', this)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+          <button type="button" data-copy="{{ alert.ip }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
         </div>
         <div class="text-xs text-base-content/55 mt-0.5">{{ alert.asn_org or 'ASN Unknown' }}</div>
       </div>
@@ -87,7 +87,7 @@
       {% if alert.ref_ids %}
       <div class="flex flex-wrap gap-2">
         {% for rid in alert.ref_ids %}
-        <button type="button" onclick="copyText('{{ rid }}', this)" class="px-2 py-1 rounded-md bg-base-200 border border-base-content/10 font-mono text-xs hover:border-primary/40">
+        <button type="button" data-copy="{{ rid }}" onclick="copyText(this.dataset.copy, this)" class="px-2 py-1 rounded-md bg-base-200 border border-base-content/10 font-mono text-xs hover:border-primary/40">
           {{ rid }}
         </button>
         {% endfor %}

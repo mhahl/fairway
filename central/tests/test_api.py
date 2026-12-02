@@ -407,3 +407,269 @@ def test_sync_payload_includes_methods_hosts_and_header_name(client, fairway_ctx
     assert matched[0]["methods"] == ["POST"]
     assert matched[0]["include_hosts"] == ["*.app.example.com"]
     assert matched[0]["exclude_hosts"] == ["staging.app.example.com"]
+
+
+def test_events_validation_invalid_ip_ref_id_and_malformed_numbers(client, fairway_ctx):
+    r = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-validate"},
+    )
+    api_key = r.get_json()["api_key"]
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    payload = {
+        "events": [
+            # Invalid IP (XSS attempt) -> dropped
+            {"ip": "1.2.3.4' onmouseover='alert(1)", "path": "/bad", "status": 200},
+            # Empty / non-IP -> dropped
+            {"ip": "not-an-ip", "path": "/bad2", "status": 200},
+            # Valid IPv4 with invalid ref_id and malformed numeric fields -> accepted cleanly
+            {
+                "ip": "198.51.100.88",
+                "ts": "not-a-timestamp",
+                "status": "bad-status",
+                "latency_ms": "fast",
+                "path": "/ok",
+                "ref_id": "fw-bad'quote",
+            },
+            # Valid IPv6 with valid ref_id -> canonicalized and preserved
+            {
+                "ip": "2001:0db8::0001",
+                "ts": int(time.time()),
+                "status": 403,
+                "latency_ms": 12,
+                "path": "/v6",
+                "ref_id": "fw-Ab12cD34",
+            },
+        ]
+    }
+    resp = client.post("/api/v1/events", json=payload, headers=headers)
+    assert resp.status_code == 202
+    assert resp.get_json()["accepted"] == 2
+
+    rows = (
+        fairway_ctx["db"]
+        .get_logs_conn()
+        .execute(
+            "SELECT ip, ts, status, latency_ms, ref_id FROM access_logs WHERE node_name = 'edge-validate' ORDER BY id"
+        )
+        .fetchall()
+    )
+    assert len(rows) == 2
+    assert rows[0]["ip"] == "198.51.100.88"
+    assert rows[0]["ts"] > 0
+    assert rows[0]["status"] == 200
+    assert rows[0]["latency_ms"] == 0
+    assert rows[0]["ref_id"] == ""
+    assert rows[1]["ip"] == "2001:db8::1"
+    assert rows[1]["status"] == 403
+    assert rows[1]["latency_ms"] == 12
+    assert rows[1]["ref_id"] == "fw-Ab12cD34"
+
+
+def test_events_bounded_chunked_body_without_content_length(client, monkeypatch):
+    import io
+    import fairway.api as api_mod
+
+    r = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-chunked"},
+    )
+    api_key = r.get_json()["api_key"]
+    monkeypatch.setattr(api_mod, "MAX_EVENTS_BYTES", 512)
+
+    class CountingStream(io.BytesIO):
+        def __init__(self, data: bytes):
+            super().__init__(data)
+            self.bytes_read = 0
+
+        def read(self, size: int = -1) -> bytes:
+            chunk = super().read(size)
+            self.bytes_read += len(chunk)
+            return chunk
+
+    huge = CountingStream(b"x" * 100000)
+    resp = client.post(
+        "/api/v1/events",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Transfer-Encoding": "chunked",
+        },
+        environ_overrides={
+            "wsgi.input": huge,
+            "wsgi.input_terminated": True,
+            "CONTENT_LENGTH": "",
+        },
+    )
+    assert resp.status_code == 413
+    # Hard cap stops reading right after MAX_EVENTS_BYTES + 1 bytes
+    assert huge.bytes_read <= 513
+
+
+def test_revoked_node_cannot_self_reactivate_via_enroll(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    db.set_setting("auto_approve_nodes", "true")
+
+    r1 = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-rev-test"},
+    )
+    assert r1.status_code == 200
+    node_id = r1.get_json()["node_id"]
+
+    with db.fairway_tx() as conn:
+        conn.execute("UPDATE nodes SET status = 'revoked' WHERE id = ?", (node_id,))
+    old_hash = (
+        db.get_fairway_conn()
+        .execute("SELECT api_key_hash FROM nodes WHERE id = ?", (node_id,))
+        .fetchone()["api_key_hash"]
+    )
+
+    # Attempting to re-enroll a revoked node must return 403 and keep it revoked
+    r2 = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-rev-test"},
+    )
+    assert r2.status_code == 403
+    assert r2.get_json()["status"] == "revoked"
+
+    row = (
+        db.get_fairway_conn()
+        .execute("SELECT status, api_key_hash FROM nodes WHERE id = ?", (node_id,))
+        .fetchone()
+    )
+    assert row["status"] == "revoked"
+    assert row["api_key_hash"] == old_hash
+
+    # Once an admin explicitly re-activates it, key rotation works again
+    with db.fairway_tx() as conn:
+        conn.execute("UPDATE nodes SET status = 'active' WHERE id = ?", (node_id,))
+    r3 = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-rev-test"},
+    )
+    assert r3.status_code == 200
+    assert r3.get_json()["status"] == "active"
+
+
+def test_heartbeat_tracker_restores_deltas_on_db_failure(fairway_ctx):
+    from contextlib import contextmanager
+    import pytest
+    from fairway.api import HeartbeatTracker
+
+    db = fairway_ctx["db"]
+    now = int(time.time())
+    with db.fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO nodes(id, name, api_key_hash, status, last_seen, created_at)
+            VALUES ('nd_hb_fail', 'edge-hb-fail', 'hbhash', 'active', 0, ?)
+            """,
+            (now,),
+        )
+
+    tracker = HeartbeatTracker()
+    tracker.record("nd_hb_fail", 3, 50, now=now, dropped_delta=2, synced_etag="v1-aaaa")
+
+    class FailingDB:
+        @contextmanager
+        def fairway_tx(self):
+            # Simulate a concurrent heartbeat arriving during the failing DB call
+            tracker.record("nd_hb_fail", 1, 10, now=now + 5, dropped_delta=1, synced_etag="v2-bbbb")
+            raise RuntimeError("sqlite busy")
+            yield  # pragma: no cover
+
+    with pytest.raises(RuntimeError, match="sqlite busy"):
+        tracker.flush_to_db(FailingDB())
+
+    # Pending deltas must be restored and merged with concurrent update
+    overlay = tracker.get_overlay()
+    assert overlay["nd_hb_fail"]["blocked"] == 4
+    assert overlay["nd_hb_fail"]["requests"] == 60
+    assert overlay["nd_hb_fail"]["dropped"] == 3
+    assert overlay["nd_hb_fail"]["synced_etag"] == "v2-bbbb"
+
+    # Subsequent real flush commits combined totals cleanly
+    assert tracker.flush_to_db(db) == 1
+    row = (
+        db.get_fairway_conn()
+        .execute(
+            "SELECT total_blocked, total_requests, total_dropped, synced_etag FROM nodes WHERE id = 'nd_hb_fail'"
+        )
+        .fetchone()
+    )
+    assert row["total_blocked"] == 4
+    assert row["total_requests"] == 60
+    assert row["total_dropped"] == 3
+    assert row["synced_etag"] == "v2-bbbb"
+
+
+def test_sync_payload_separates_cloudflare_proxies_from_generic_trusted_proxies(client, fairway_ctx):
+    from fairway.feeds import CF_AUTO_NOTE
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    now = int(time.time())
+
+    with db.fairway_tx() as conn:
+        conn.execute(
+            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.0/24', 'trusted_proxy', 'Internal ALB', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('173.245.48.0/20', 'trusted_proxy', ?, ?)",
+            (CF_AUTO_NOTE, now),
+        )
+    cache.mark_allowlists_dirty()
+
+    r_enr = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-cf-proxies"},
+    )
+    api_key = r_enr.get_json()["api_key"]
+    r_sync = client.get("/api/v1/sync", headers={"Authorization": f"Bearer {api_key}"})
+    assert r_sync.status_code == 200
+    payload = json.loads(gzip.decompress(r_sync.data))
+
+    assert "198.51.100.0/24" in payload["trusted_proxies"]
+    assert "173.245.48.0/20" in payload["trusted_proxies"]
+    assert payload["cloudflare_proxies"] == ["173.245.48.0/20"]
+
+
+def test_app_security_headers_max_content_length_and_secret_fallback(app, client, tmp_path):
+    from fairway.app import create_app
+    from fairway.config import Config
+
+    resp = client.get("/healthz")
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("Referrer-Policy") == "no-referrer"
+    assert resp.headers.get("Content-Security-Policy") == "frame-ancestors 'none'"
+
+    assert app.config["MAX_CONTENT_LENGTH"] == 4 * 1024 * 1024
+    assert app.config["TEMPLATES_AUTO_RELOAD"] is True
+    assert app.secret_key != "fairway-fallback-secret"
+
+    # Even if flask_secret_key is wiped in DB, fallback is random, never hardcoded
+    db = app.extensions["fairway"]["db"]
+    with db.fairway_tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = 'flask_secret_key'")
+    cfg = Config.from_env(
+        {
+            "data_dir": str(tmp_path / "fallback_test"),
+            "dev_no_auth": False,
+            "disable_background": True,
+        }
+    )
+    app2 = create_app(cfg, start_background=False)
+    try:
+        assert app2.secret_key != "fairway-fallback-secret"
+        assert len(app2.secret_key) >= 32
+        assert not app2.config.get("TEMPLATES_AUTO_RELOAD")
+    finally:
+        app2.extensions["fairway"]["db"].close_all()

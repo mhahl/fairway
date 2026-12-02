@@ -3,10 +3,13 @@
 from bisect import bisect_right
 import gzip
 import ipaddress
+import logging
 import os
 import threading
 import time
 import urllib.request
+
+logger = logging.getLogger(__name__)
 
 IPTOASN_URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz"
 REFRESH_AGE_SEC = 7 * 86400
@@ -37,7 +40,8 @@ class GeoIPIndex:
             with gzip.open(self.tsv_gz_path, "rt", encoding="utf-8", errors="replace") as fh:
                 self.load_from_lines(fh)
             return True
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load cached GeoIP database %s: %s", self.tsv_gz_path, exc)
             return False
 
     def needs_refresh(self, now: float | None = None) -> bool:
@@ -67,7 +71,8 @@ class GeoIPIndex:
                         out.write(chunk)
             os.replace(tmp_path, self.tsv_gz_path)
             return self.load_cached()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to refresh GeoIP database from %s: %s", self.url, exc)
             if os.path.exists(tmp_path):
                 try:
                     os.remove(tmp_path)
@@ -137,23 +142,26 @@ class GeoIPIndex:
         want = {c.strip().upper() for c in codes if c.strip()}
         if not want:
             return []
+        with self._lock:
+            v4_starts, v4_ends, v4_vals = self._v4_starts, self._v4_ends, self._v4_vals
+            v6_starts, v6_ends, v6_vals = self._v6_starts, self._v6_ends, self._v6_vals
+
         v4_nets: list[ipaddress.IPv4Network] = []
         v6_nets: list[ipaddress.IPv6Network] = []
-        with self._lock:
-            for start, end, (cc, _) in zip(self._v4_starts, self._v4_ends, self._v4_vals):
-                if cc in want:
-                    for net in ipaddress.summarize_address_range(
-                        ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
-                    ):
-                        if net.prefixlen >= 8:
-                            v4_nets.append(net)
-            for start, end, (cc, _) in zip(self._v6_starts, self._v6_ends, self._v6_vals):
-                if cc in want:
-                    for net in ipaddress.summarize_address_range(
-                        ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
-                    ):
-                        if net.prefixlen >= 24:
-                            v6_nets.append(net)
+        for start, end, (cc, _) in zip(v4_starts, v4_ends, v4_vals):
+            if cc in want:
+                for net in ipaddress.summarize_address_range(
+                    ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
+                ):
+                    if net.prefixlen >= 8:
+                        v4_nets.append(net)
+        for start, end, (cc, _) in zip(v6_starts, v6_ends, v6_vals):
+            if cc in want:
+                for net in ipaddress.summarize_address_range(
+                    ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+                ):
+                    if net.prefixlen >= 24:
+                        v6_nets.append(net)
         return _collapse_geo_nets(v4_nets, v6_nets)
 
     def cidrs_for_asns(self, asns: list[str]) -> list[tuple[str, str]]:
@@ -171,23 +179,26 @@ class GeoIPIndex:
                 continue
         if not want:
             return []
+        with self._lock:
+            v4_starts, v4_ends, v4_asns = self._v4_starts, self._v4_ends, self._v4_asns
+            v6_starts, v6_ends, v6_asns = self._v6_starts, self._v6_ends, self._v6_asns
+
         v4_nets: list[ipaddress.IPv4Network] = []
         v6_nets: list[ipaddress.IPv6Network] = []
-        with self._lock:
-            for start, end, asn_num in zip(self._v4_starts, self._v4_ends, self._v4_asns):
-                if asn_num in want:
-                    for net in ipaddress.summarize_address_range(
-                        ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
-                    ):
-                        if net.prefixlen >= 8:
-                            v4_nets.append(net)
-            for start, end, asn_num in zip(self._v6_starts, self._v6_ends, self._v6_asns):
-                if asn_num in want:
-                    for net in ipaddress.summarize_address_range(
-                        ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
-                    ):
-                        if net.prefixlen >= 24:
-                            v6_nets.append(net)
+        for start, end, asn_num in zip(v4_starts, v4_ends, v4_asns):
+            if asn_num in want:
+                for net in ipaddress.summarize_address_range(
+                    ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
+                ):
+                    if net.prefixlen >= 8:
+                        v4_nets.append(net)
+        for start, end, asn_num in zip(v6_starts, v6_ends, v6_asns):
+            if asn_num in want:
+                for net in ipaddress.summarize_address_range(
+                    ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+                ):
+                    if net.prefixlen >= 24:
+                        v6_nets.append(net)
         return _collapse_geo_nets(v4_nets, v6_nets)
 
     def lookup(self, ip_str: str) -> tuple[str, str]:
@@ -207,12 +218,12 @@ class GeoIPIndex:
             else:
                 starts, ends, vals = self._v6_starts, self._v6_ends, self._v6_vals
 
-            if not starts:
-                return ("", "")
-            idx = bisect_right(starts, target) - 1
-            if idx >= 0 and starts[idx] <= target <= ends[idx]:
-                return vals[idx]
+        if not starts:
             return ("", "")
+        idx = bisect_right(starts, target) - 1
+        if idx >= 0 and starts[idx] <= target <= ends[idx]:
+            return vals[idx]
+        return ("", "")
 
 
 def _collapse_geo_nets(

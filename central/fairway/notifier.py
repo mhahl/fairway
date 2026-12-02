@@ -3,6 +3,7 @@
 from collections import deque
 from email.message import EmailMessage
 import html
+import logging
 import queue
 import smtplib
 import threading
@@ -10,10 +11,25 @@ import time
 
 import requests
 
+logger = logging.getLogger(__name__)
+
 BAN_COOLDOWN_SEC = 900  # 15 minutes per (ip, scenario)
 BURST_WINDOW_SEC = 60
 BURST_MAX_PER_MIN = 10
 COOLDOWN_PRUNE_THRESHOLD = 2000
+
+
+def _sanitize_header(value: str) -> str:
+    """Strip CR/LF characters from email headers to prevent header injection."""
+    return (value or "").replace("\r", " ").replace("\n", " ").strip()
+
+
+def _parse_smtp_port(raw: str | int | None, default: int = 587) -> int:
+    try:
+        port = int(str(raw if raw is not None else default).strip() or str(default))
+    except ValueError:
+        return default
+    return port if 1 <= port <= 65535 else default
 
 
 class Notifier:
@@ -47,6 +63,7 @@ class Notifier:
             )
             return True
         except queue.Full:
+            logger.warning("Notification queue full; dropping message: %s", _sanitize_header(subject))
             return False
 
     def _prune_cooldowns_locked(self, now: float) -> int:
@@ -186,7 +203,7 @@ class Notifier:
             try:
                 self._deliver(item)
             except Exception:
-                pass
+                logger.exception("Unhandled error delivering notification")
             finally:
                 self._queue.task_done()
 
@@ -195,29 +212,35 @@ class Notifier:
         if settings.get("smtp_host") and settings.get("smtp_to_addrs"):
             try:
                 self._send_smtp(settings, item["subject"], item["body"])
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("SMTP notification delivery failed: %s", exc)
         if settings.get("telegram_bot_token") and settings.get("telegram_chat_id"):
             try:
                 self._send_telegram(settings, item["html_body"])
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Telegram notification delivery failed: %s", exc)
 
     @staticmethod
     def _send_smtp(settings: dict[str, str], subject: str, body: str) -> None:
-        host = settings.get("smtp_host", "").strip()
-        port = int(settings.get("smtp_port", "587") or "587")
+        host = _sanitize_header(settings.get("smtp_host", ""))
+        port = _parse_smtp_port(settings.get("smtp_port", "587"), default=587)
         username = settings.get("smtp_username", "").strip()
         password = settings.get("smtp_password", "")
-        from_addr = settings.get("smtp_from_addr", "").strip() or username or "fairway@localhost"
-        to_addrs = [a.strip() for a in settings.get("smtp_to_addrs", "").split(",") if a.strip()]
+        from_addr = _sanitize_header(
+            settings.get("smtp_from_addr", "").strip() or username or "fairway@localhost"
+        )
+        to_addrs = [
+            addr
+            for addr in (_sanitize_header(a) for a in settings.get("smtp_to_addrs", "").split(","))
+            if addr
+        ]
         use_tls = settings.get("smtp_use_tls", "true").lower() == "true"
 
         if not host or not to_addrs:
             raise ValueError("SMTP host and recipient addresses are required")
 
         msg = EmailMessage()
-        msg["Subject"] = subject
+        msg["Subject"] = _sanitize_header(subject)
         msg["From"] = from_addr
         msg["To"] = ", ".join(to_addrs)
         msg.set_content(body)

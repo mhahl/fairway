@@ -244,3 +244,74 @@ def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
     assert alert is not None
     assert alert["decision_id"] is None
     assert alert["events_count"] == 2
+
+
+def test_engine_uses_server_wall_clock_for_ban_expiry(fairway_ctx):
+    db = fairway_ctx["db"]
+    engine = fairway_ctx["engine"]
+    server_now = int(time.time())
+    stale_ts = server_now - 200000  # > 2 days in the past
+
+    engine.process_batch(
+        "edge-1",
+        [
+            _ev(
+                ip="198.51.100.91",
+                path="/.env",
+                status=403,
+                ts=stale_ts,
+                rule_id="rule_env_probe",
+                action="blocked",
+                ref_id="fw-1234abcd",
+            )
+        ],
+    )
+    dec = (
+        db.get_fairway_conn()
+        .execute(
+            "SELECT created_at, expires_at FROM decisions WHERE target = '198.51.100.91'"
+        )
+        .fetchone()
+    )
+    assert dec is not None
+    assert abs(dec["created_at"] - server_now) <= 5
+    assert dec["expires_at"] == dec["created_at"] + 86400
+
+
+def test_engine_prune_windows_respects_configured_window_sec(fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    engine = fairway_ctx["engine"]
+    now = int(time.time())
+
+    with db.fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO scenarios(
+                id, name, kind, threshold, window_sec, distinct_paths,
+                ignore_static_assets, ban_duration_sec, enabled, dry_run
+            )
+            VALUES
+              ('sc_long_win', 'Long Window', '404_probing', 10, 7200, 0, 1, 3600, 1, 0),
+              ('sc_short_win', 'Short Window', '404_probing', 10, 60, 0, 1, 3600, 1, 0)
+            """
+        )
+    cache.mark_rules_dirty()
+
+    # Seed events: 4000s old for 7200s scenario (still valid) and 120s old for 60s scenario (expired)
+    engine.process_batch("edge-1", [_ev(ip="198.51.100.92", path="/a", status=404, ts=now - 4000)])
+    engine.process_batch("edge-1", [_ev(ip="198.51.100.93", path="/b", status=404, ts=now - 120)])
+
+    engine.prune_windows(now=now)
+    assert ("198.51.100.92", "sc_long_win") in engine._scenario_windows
+    assert ("198.51.100.93", "sc_short_win") not in engine._scenario_windows
+
+
+def test_engine_normalize_host_trims_trailing_dots():
+    from fairway.engine import _normalize_host_str, host_matches_patterns
+
+    assert _normalize_host_str("App.Example.COM.") == "app.example.com"
+    assert _normalize_host_str("app.example.com.:443") == "app.example.com"
+    assert _normalize_host_str("[::1]:8443") == "::1"
+    assert host_matches_patterns("api.example.com.", ["*.example.com"]) is True
+    assert host_matches_patterns("api.example.com.:443", ["api.example.com"]) is True

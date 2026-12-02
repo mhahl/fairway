@@ -16,28 +16,37 @@ func newRefID() string {
 }
 
 func writeBlockResponse(w http.ResponseWriter, r *http.Request, mode string, statusCode int, refID string) {
-	if statusCode < 100 || statusCode > 599 {
+	if statusCode < 400 || statusCode > 599 {
 		statusCode = http.StatusForbidden
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Fairway-Ref", refID)
+
+	if mode == "custom_status" {
+		w.WriteHeader(statusCode)
+		return
 	}
 
 	if mode == "plain" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("X-Fairway-Ref", refID)
 		w.WriteHeader(statusCode)
-		_, _ = fmt.Fprintf(w, "403 Forbidden (Reference ID: %s)\n", refID)
+		statusText := http.StatusText(statusCode)
+		if statusText == "" {
+			statusText = "Blocked"
+		}
+		_, _ = fmt.Fprintf(w, "%d %s (Reference ID: %s)\n", statusCode, statusText, refID)
 		return
 	}
 
 	if mode == "html" && acceptsHTML(r.Header.Get("Accept")) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Fairway-Ref", refID)
 		w.WriteHeader(statusCode)
 		_, _ = fmt.Fprintf(w, blockHTMLTemplate, statusCode, refID)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Fairway-Ref", refID)
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"error": "forbidden",

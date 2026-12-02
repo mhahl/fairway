@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	maxEnrollBackoff    = 5 * time.Minute
-	forbiddenPollWait   = 60 * time.Second
-	maxSyncPayloadBytes = 64 * 1024 * 1024
+	maxEnrollBackoff  = 5 * time.Minute
+	forbiddenPollWait = 60 * time.Second
 )
+
+var maxSyncPayloadBytes int64 = 64 * 1024 * 1024
 
 func cachedStatePath(dataDir string) string {
 	return filepath.Join(dataDir, "fairway", "state.json.gz")
@@ -42,8 +43,16 @@ func (a *App) loadCachedState() bool {
 	}
 	defer gz.Close()
 
+	jsonBytes, err := io.ReadAll(io.LimitReader(gz, maxSyncPayloadBytes+1))
+	if err != nil || int64(len(jsonBytes)) > maxSyncPayloadBytes {
+		if a.logger != nil {
+			a.logger.Warn("ignoring oversized or unreadable cached fairway state")
+		}
+		return false
+	}
+
 	var payload SyncPayload
-	if err := json.NewDecoder(io.LimitReader(gz, maxSyncPayloadBytes)).Decode(&payload); err != nil {
+	if err := json.Unmarshal(jsonBytes, &payload); err != nil {
 		if a.logger != nil {
 			a.logger.Warn(fmt.Sprintf("ignoring corrupt cached fairway state: %v", err))
 		}
@@ -83,7 +92,11 @@ func saveCachedStateAtomic(dataDir string, gzipBytes []byte) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, p)
+	if err := os.Rename(tmpName, p); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func (a *App) runSyncLoop(ctx context.Context) {
@@ -158,7 +171,6 @@ func (a *App) runSyncLoop(ctx context.Context) {
 		}
 		switch syncStatus {
 		case http.StatusUnauthorized:
-			a.clearCredentials()
 			wait = time.Second
 		case http.StatusForbidden:
 			wait = forbiddenPollWait
@@ -228,7 +240,9 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 		return http.StatusNotModified, nil
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		restoreDeltas()
+		a.clearCredentialsIfMatching(creds.APIKey)
 		return http.StatusUnauthorized, errors.New("node API key rejected (401); will re-enroll")
 	}
 	if resp.StatusCode == http.StatusForbidden {
@@ -238,28 +252,38 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 		return http.StatusForbidden, fmt.Errorf("node pending or revoked (403): %s", strings.TrimSpace(string(body)))
 	}
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		restoreDeltas()
 		return resp.StatusCode, fmt.Errorf("unexpected sync HTTP %d", resp.StatusCode)
 	}
 
-	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxSyncPayloadBytes))
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxSyncPayloadBytes+1))
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("read sync payload: %w", err)
 	}
+	if int64(len(rawBody)) > maxSyncPayloadBytes {
+		return resp.StatusCode, fmt.Errorf("sync payload exceeds maximum size of %d bytes", maxSyncPayloadBytes)
+	}
 
 	isGzip := strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip")
-	var jsonReader io.Reader = bytes.NewReader(rawBody)
+	jsonBytes := rawBody
 	if isGzip {
 		gz, err := gzip.NewReader(bytes.NewReader(rawBody))
 		if err != nil {
 			return resp.StatusCode, fmt.Errorf("gzip reader: %w", err)
 		}
 		defer gz.Close()
-		jsonReader = io.LimitReader(gz, maxSyncPayloadBytes)
+		jsonBytes, err = io.ReadAll(io.LimitReader(gz, maxSyncPayloadBytes+1))
+		if err != nil {
+			return resp.StatusCode, fmt.Errorf("decompress sync payload: %w", err)
+		}
+		if int64(len(jsonBytes)) > maxSyncPayloadBytes {
+			return resp.StatusCode, fmt.Errorf("decompressed sync payload exceeds maximum size of %d bytes", maxSyncPayloadBytes)
+		}
 	}
 
 	var payload SyncPayload
-	if err := json.NewDecoder(jsonReader).Decode(&payload); err != nil {
+	if err := json.Unmarshal(jsonBytes, &payload); err != nil {
 		return resp.StatusCode, fmt.Errorf("decode sync payload: %w", err)
 	}
 
