@@ -67,7 +67,7 @@ class SyncCache:
             self._dirty = True
 
     def _rebuild_locked(self) -> None:
-        conn = self._db.get_sarissa_conn()
+        conn = self._db.get_fairway_conn()
         now = int(time.time())
 
         allow_rows = conn.execute(

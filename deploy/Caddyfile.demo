@@ -1,4 +1,4 @@
 :80 {
-	sarissa
+	fairway
 	reverse_proxy echo:8080
 }

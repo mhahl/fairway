@@ -90,7 +90,7 @@ def _stream_feed_lines(url: str) -> list[str]:
         url,
         stream=True,
         timeout=FEED_TIMEOUT_SEC,
-        headers={"User-Agent": "sarissa-central/0.1"},
+        headers={"User-Agent": "fairway-central/0.1"},
     )
     resp.raise_for_status()
 
@@ -110,7 +110,7 @@ def _stream_feed_lines(url: str) -> list[str]:
 
 def refresh_blocklist(db, cache, feed_id: str, notifier=None) -> tuple[bool, str]:
     """Fetch, validate, and atomically update a single blocklist feed."""
-    row = db.get_sarissa_conn().execute(
+    row = db.get_fairway_conn().execute(
         "SELECT id, name, url, min_score, entry_count FROM blocklists WHERE id = ?",
         (feed_id,),
     ).fetchone()
@@ -124,7 +124,7 @@ def refresh_blocklist(db, cache, feed_id: str, notifier=None) -> tuple[bool, str
         validate_feed_delta(entries, int(row["entry_count"]))
     except Exception as exc:
         err_msg = str(exc)[:500]
-        with db.sarissa_tx() as conn:
+        with db.fairway_tx() as conn:
             conn.execute(
                 "UPDATE blocklists SET last_fetched = ?, last_error = ? WHERE id = ?",
                 (now, err_msg, feed_id),
@@ -133,7 +133,7 @@ def refresh_blocklist(db, cache, feed_id: str, notifier=None) -> tuple[bool, str
             notifier.notify_feed_error(feed_id, row["name"], err_msg)
         return False, err_msg
 
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute("DELETE FROM blocklist_entries WHERE blocklist_id = ?", (feed_id,))
         conn.executemany(
             "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES (?, ?, ?)",
@@ -165,7 +165,7 @@ def sync_cloudflare_ips(db, cache) -> tuple[bool, str]:
     except Exception as exc:
         return False, str(exc)
 
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         for cidr in cidrs:
             conn.execute(
                 """

@@ -93,7 +93,7 @@ class HeartbeatTracker:
             batch = self._pending
             self._pending = {}
 
-        with db.sarissa_tx() as conn:
+        with db.fairway_tx() as conn:
             for node_id, vals in batch.items():
                 conn.execute(
                     """
@@ -110,7 +110,7 @@ class HeartbeatTracker:
 
 
 def _ctx() -> dict[str, Any]:
-    return current_app.extensions["sarissa"]
+    return current_app.extensions["fairway"]
 
 
 def _hash_key(api_key: str) -> str:
@@ -138,7 +138,7 @@ def _authenticate_node():
 
     key_hash = _hash_key(token)
     db = _ctx()["db"]
-    row = db.get_sarissa_conn().execute(
+    row = db.get_fairway_conn().execute(
         "SELECT id, name, status FROM nodes WHERE api_key_hash = ?",
         (key_hash,),
     ).fetchone()
@@ -185,7 +185,7 @@ def enroll_node():
     api_key_hash = _hash_key(api_key)
     now = int(time.time())
 
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         existing = conn.execute(
             "SELECT id, status FROM nodes WHERE name = ?", (node_name,)
         ).fetchone()
@@ -236,8 +236,8 @@ def sync_state():
 
     ctx = _ctx()
     heartbeats: HeartbeatTracker = ctx["heartbeats"]
-    blocked_delta = _parse_int_header("X-Sarissa-Blocked-Delta")
-    requests_delta = _parse_int_header("X-Sarissa-Requests-Delta")
+    blocked_delta = _parse_int_header("X-Fairway-Blocked-Delta")
+    requests_delta = _parse_int_header("X-Fairway-Requests-Delta")
     heartbeats.record(node["id"], blocked_delta, requests_delta)
 
     snapshot = ctx["cache"].get_snapshot()

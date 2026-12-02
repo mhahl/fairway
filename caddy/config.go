@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 
 const PluginVersion = "0.1.0"
 
-// Config holds the node-level Sarissa configuration parsed from environment variables.
+// Config holds the node-level Fairway configuration parsed from environment variables.
 type Config struct {
 	CentralURL        string
 	EnrollToken       string
@@ -30,9 +30,9 @@ var (
 	ulaIPv6        = netip.MustParsePrefix("fc00::/7")
 )
 
-// LoadConfigFromEnv parses SARISSA_* environment variables with defaults.
+// LoadConfigFromEnv parses FAIRWAY_* environment variables with defaults.
 func LoadConfigFromEnv() Config {
-	nodeName := strings.TrimSpace(os.Getenv("SARISSA_NODE_NAME"))
+	nodeName := strings.TrimSpace(os.Getenv("FAIRWAY_NODE_NAME"))
 	if nodeName == "" {
 		if h, err := os.Hostname(); err == nil && h != "" {
 			nodeName = h
@@ -42,20 +42,20 @@ func LoadConfigFromEnv() Config {
 	}
 
 	syncInterval := 15 * time.Second
-	if raw := strings.TrimSpace(os.Getenv("SARISSA_SYNC_INTERVAL")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("FAIRWAY_SYNC_INTERVAL")); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 			syncInterval = d
 		}
 	}
 
 	flushInterval := 5 * time.Second
-	if raw := strings.TrimSpace(os.Getenv("SARISSA_FLUSH_INTERVAL")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("FAIRWAY_FLUSH_INTERVAL")); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
 			flushInterval = d
 		}
 	}
 
-	blockMode := strings.ToLower(strings.TrimSpace(os.Getenv("SARISSA_BLOCK_MODE")))
+	blockMode := strings.ToLower(strings.TrimSpace(os.Getenv("FAIRWAY_BLOCK_MODE")))
 	switch blockMode {
 	case "html", "plain", "custom_status":
 	default:
@@ -63,22 +63,22 @@ func LoadConfigFromEnv() Config {
 	}
 
 	blockStatus := 403
-	if raw := strings.TrimSpace(os.Getenv("SARISSA_BLOCK_STATUS")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("FAIRWAY_BLOCK_STATUS")); raw != "" {
 		if code, err := strconv.Atoi(raw); err == nil && code >= 100 && code <= 599 {
 			blockStatus = code
 		}
 	}
 
 	return Config{
-		CentralURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("SARISSA_URL")), "/"),
-		EnrollToken:       strings.TrimSpace(os.Getenv("SARISSA_ENROLL_TOKEN")),
+		CentralURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("FAIRWAY_URL")), "/"),
+		EnrollToken:       strings.TrimSpace(os.Getenv("FAIRWAY_ENROLL_TOKEN")),
 		NodeName:          nodeName,
 		SyncInterval:      syncInterval,
 		FlushInterval:     flushInterval,
 		BlockMode:         blockMode,
 		BlockStatus:       blockStatus,
-		DryRun:            parseBoolEnv("SARISSA_DRY_RUN", false),
-		AllowInsecureHTTP: parseBoolEnv("SARISSA_ALLOW_INSECURE_HTTP", false),
+		DryRun:            parseBoolEnv("FAIRWAY_DRY_RUN", false),
+		AllowInsecureHTTP: parseBoolEnv("FAIRWAY_ALLOW_INSECURE_HTTP", false),
 	}
 }
 
@@ -93,18 +93,18 @@ func parseBoolEnv(key string, def bool) bool {
 // ValidateCentralURL ensures plain HTTP is only used for private/loopback/internal hosts unless explicitly allowed.
 func ValidateCentralURL(rawURL string, allowInsecureHTTP bool) error {
 	if rawURL == "" {
-		return fmt.Errorf("SARISSA_URL is not set")
+		return fmt.Errorf("FAIRWAY_URL is not set")
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid SARISSA_URL: %w", err)
+		return fmt.Errorf("invalid FAIRWAY_URL: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme == "https" {
 		return nil
 	}
 	if scheme != "http" {
-		return fmt.Errorf("unsupported SARISSA_URL scheme %q (expected https or http)", u.Scheme)
+		return fmt.Errorf("unsupported FAIRWAY_URL scheme %q (expected https or http)", u.Scheme)
 	}
 	if allowInsecureHTTP {
 		return nil
@@ -112,14 +112,14 @@ func ValidateCentralURL(rawURL string, allowInsecureHTTP bool) error {
 
 	host := u.Hostname()
 	if host == "" {
-		return fmt.Errorf("SARISSA_URL missing hostname")
+		return fmt.Errorf("FAIRWAY_URL missing hostname")
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
 		if isPrivateOrLocalAddr(addr) {
 			return nil
 		}
-		return fmt.Errorf("refusing plain http:// SARISSA_URL to public IP %s without SARISSA_ALLOW_INSECURE_HTTP=true", addr)
+		return fmt.Errorf("refusing plain http:// FAIRWAY_URL to public IP %s without FAIRWAY_ALLOW_INSECURE_HTTP=true", addr)
 	}
 
 	lower := strings.ToLower(host)
@@ -128,7 +128,7 @@ func ValidateCentralURL(rawURL string, allowInsecureHTTP bool) error {
 		!strings.Contains(lower, ".") {
 		return nil
 	}
-	return fmt.Errorf("refusing plain http:// SARISSA_URL to public host %q without SARISSA_ALLOW_INSECURE_HTTP=true", host)
+	return fmt.Errorf("refusing plain http:// FAIRWAY_URL to public host %q without FAIRWAY_ALLOW_INSECURE_HTTP=true", host)
 }
 
 func isPrivateOrLocalAddr(addr netip.Addr) bool {

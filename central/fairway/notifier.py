@@ -30,7 +30,7 @@ class Notifier:
         self._thread: threading.Thread | None = None
         if start_worker:
             self._thread = threading.Thread(
-                target=self._run_loop, name="sarissa-notifier", daemon=True
+                target=self._run_loop, name="fairway-notifier", daemon=True
             )
             self._thread.start()
 
@@ -88,14 +88,14 @@ class Notifier:
             return False
         if mode == "summary":
             return self._enqueue(
-                "[Sarissa] High alert volume — burst suppression active",
+                "[Fairway] High alert volume — burst suppression active",
                 "More than 10 ban notifications occurred in 60s. Further ban alerts are temporarily summarized.",
-                "<b>[Sarissa] High alert volume</b>\nMore than 10 ban notifications occurred in 60s. Further ban alerts are temporarily summarized.",
+                "<b>[Fairway] High alert volume</b>\nMore than 10 ban notifications occurred in 60s. Further ban alerts are temporarily summarized.",
             )
 
         dur_str = "permanent" if duration_sec == 0 else f"{duration_sec}s"
         loc = f"{country} {asn_org}".strip() or "Unknown"
-        subject = f"[Sarissa] Banned {ip} ({scenario})"
+        subject = f"[Fairway] Banned {ip} ({scenario})"
         body = (
             f"IP: {ip}\n"
             f"Location/ASN: {loc}\n"
@@ -105,7 +105,7 @@ class Notifier:
             f"Host: {host or '-'}\n"
         )
         html_body = (
-            f"<b>[Sarissa] IP Banned</b>\n"
+            f"<b>[Fairway] IP Banned</b>\n"
             f"<b>IP:</b> <code>{html.escape(ip)}</code>\n"
             f"<b>Location:</b> {html.escape(loc)}\n"
             f"<b>Scenario:</b> <code>{html.escape(scenario)}</code>\n"
@@ -117,10 +117,10 @@ class Notifier:
     def notify_node_offline(self, node_name: str, last_seen: int) -> bool:
         if self._db.get_setting("notify_on_node_offline", "false").lower() != "true":
             return False
-        subject = f"[Sarissa] Node offline: {node_name}"
+        subject = f"[Fairway] Node offline: {node_name}"
         body = f"Caddy security engine '{node_name}' has not polled in >120s (last_seen={last_seen})."
         html_body = (
-            f"<b>[Sarissa] Node Offline</b>\n"
+            f"<b>[Fairway] Node Offline</b>\n"
             f"Engine <code>{html.escape(node_name)}</code> has not polled in &gt;120s."
         )
         return self._enqueue(subject, body, html_body)
@@ -132,10 +132,10 @@ class Notifier:
             self._failing_feeds.add(feed_id)
         if self._db.get_setting("notify_on_feed_error", "false").lower() != "true":
             return False
-        subject = f"[Sarissa] Blocklist feed error: {feed_name}"
+        subject = f"[Fairway] Blocklist feed error: {feed_name}"
         body = f"Feed '{feed_name}' ({feed_id}) failed refresh (previous entries kept): {error_msg}"
         html_body = (
-            f"<b>[Sarissa] Blocklist Feed Error</b>\n"
+            f"<b>[Fairway] Blocklist Feed Error</b>\n"
             f"<b>Feed:</b> {html.escape(feed_name)} (<code>{html.escape(feed_id)}</code>)\n"
             f"<b>Error:</b> {html.escape(error_msg)}"
         )
@@ -148,9 +148,9 @@ class Notifier:
     def send_test(self, channel: str) -> tuple[bool, str]:
         """Synchronously send a test notification on 'smtp' or 'telegram'."""
         settings = self._db.get_all_settings()
-        subject = "[Sarissa] Test Notification"
-        body = "This is a test notification from sarissa-central."
-        html_body = "<b>[Sarissa] Test Notification</b>\nNotifications are configured correctly."
+        subject = "[Fairway] Test Notification"
+        body = "This is a test notification from fairway-central."
+        html_body = "<b>[Fairway] Test Notification</b>\nNotifications are configured correctly."
         try:
             if channel == "smtp":
                 self._send_smtp(settings, subject, body)
@@ -194,7 +194,7 @@ class Notifier:
         port = int(settings.get("smtp_port", "587") or "587")
         username = settings.get("smtp_username", "").strip()
         password = settings.get("smtp_password", "")
-        from_addr = settings.get("smtp_from_addr", "").strip() or username or "sarissa@localhost"
+        from_addr = settings.get("smtp_from_addr", "").strip() or username or "fairway@localhost"
         to_addrs = [a.strip() for a in settings.get("smtp_to_addrs", "").split(",") if a.strip()]
         use_tls = settings.get("smtp_use_tls", "true").lower() == "true"
 

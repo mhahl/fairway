@@ -17,7 +17,7 @@
         {% for a in alerts %}
         <tr
           hx-get="{{ url_for('ui.partial_alert_drawer', alert_id=a.id) }}"
-          hx-target="#sarissa-slide-drawer"
+          hx-target="#fairway-slide-drawer"
           class="hover:bg-base-200/50 cursor-pointer transition-colors"
         >
           <td>

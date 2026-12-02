@@ -1,4 +1,4 @@
-"""Flask application factory for sarissa-central."""
+"""Flask application factory for fairway-central."""
 
 import hmac
 import secrets
@@ -56,11 +56,11 @@ def create_app(
     heartbeats = HeartbeatTracker()
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
-    app.secret_key = db.get_setting("flask_secret_key", "sarissa-fallback-secret")
+    app.secret_key = db.get_setting("flask_secret_key", "fairway-fallback-secret")
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
-    app.extensions["sarissa"] = {
+    app.extensions["fairway"] = {
         "config": cfg,
         "db": db,
         "cache": cache,
@@ -121,7 +121,7 @@ def create_app(
         initials = (admin_user[:2] if admin_user else "AD").upper()
         now = int(__import__("time").time())
 
-        conn = db.get_sarissa_conn()
+        conn = db.get_fairway_conn()
         alerts_24h = conn.execute(
             "SELECT COUNT(*) FROM alerts WHERE created_at >= ?", (now - 86400,)
         ).fetchone()[0]
@@ -149,7 +149,7 @@ def create_app(
                 stale_or_offline = True
 
         return {
-            "sarissa_version": __version__,
+            "fairway_version": __version__,
             "csrf_token": token,
             "admin_user": admin_user,
             "admin_initials": initials,
@@ -188,7 +188,7 @@ def create_app(
                 notifier=notifier,
             )
             scheduler.start()
-            app.extensions["sarissa"]["scheduler"] = scheduler
+            app.extensions["fairway"]["scheduler"] = scheduler
         except ImportError:
             pass
 

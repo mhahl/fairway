@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Credentials represents persisted node enrollment credentials in /data/sarissa/credentials.json.
+// Credentials represents persisted node enrollment credentials in /data/fairway/credentials.json.
 type Credentials struct {
 	CentralURL string `json:"central_url"`
 	NodeID     string `json:"node_id"`
@@ -37,7 +37,7 @@ type enrollResponse struct {
 var errEnrollUnauthorized = errors.New("enrollment rejected by central server")
 
 func credentialsPath(dataDir string) string {
-	return filepath.Join(dataDir, "sarissa", "credentials.json")
+	return filepath.Join(dataDir, "fairway", "credentials.json")
 }
 
 func loadMatchingCredentials(dataDir, centralURL, nodeName string) (*Credentials, bool) {
@@ -89,7 +89,7 @@ func saveCredentialsAtomic(dataDir string, creds *Credentials) error {
 
 func enrollOnce(ctx context.Context, client *http.Client, cfg Config, caddyVersion string) (*Credentials, string, error) {
 	if cfg.EnrollToken == "" {
-		return nil, "", fmt.Errorf("SARISSA_ENROLL_TOKEN is empty")
+		return nil, "", fmt.Errorf("FAIRWAY_ENROLL_TOKEN is empty")
 	}
 	reqBody, err := json.Marshal(enrollRequest{
 		EnrollToken:   cfg.EnrollToken,

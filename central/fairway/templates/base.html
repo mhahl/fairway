@@ -1,17 +1,17 @@
 {% from 'partials/_icons.html' import icon %}
 <!doctype html>
-<html lang="en" data-theme="sarissa-dark">
+<html lang="en" data-theme="night">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>{{ page_title }} · Sarissa Console</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='sarissa.svg') }}">
+  <title>{{ page_title }} · Fairway Console</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='fairway.svg') }}">
   <script>
     (function () {
       try {
-        var t = localStorage.getItem('sarissa-theme');
-        if (t === 'sarissa-light' || t === 'sarissa-dark') {
+        var t = localStorage.getItem('fairway-theme');
+        if (t === 'corporate' || t === 'night') {
           document.documentElement.setAttribute('data-theme', t);
         }
       } catch (e) {}
@@ -24,23 +24,23 @@
 </head>
 <body
   class="min-h-screen bg-base-300 text-base-content"
-  x-data="sarissaShell()"
+  x-data="fairwayShell()"
   @keydown.window="handleShortcut($event)"
   @showtoast.window="addToast($event.detail)"
   @show-toast.window="addToast($event.detail)"
 >
   <div class="drawer lg:drawer-open min-h-screen">
-    <input id="sarissa-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
+    <input id="fairway-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
 
     <div class="drawer-content flex flex-col min-w-0">
       <!-- Sticky Glassmorphic Topbar -->
       <header class="sticky top-0 z-30 h-14 backdrop-blur-md bg-base-200/80 border-b border-base-content/10 px-4 lg:px-6 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <label for="sarissa-drawer" class="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Open menu">
+          <label for="fairway-drawer" class="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Open menu">
             {{ icon('menu', 'w-5 h-5') }}
           </label>
           <div class="flex items-center gap-2 text-sm truncate">
-            <span class="text-base-content/45 hidden sm:inline">Sarissa</span>
+            <span class="text-base-content/45 hidden sm:inline">Fairway</span>
             <span class="text-base-content/30 hidden sm:inline">/</span>
             <h1 class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</h1>
           </div>
@@ -57,7 +57,7 @@
               type="text"
               name="q"
               value="{{ request.args.get('q', '') }}"
-              placeholder="Jump to IP, CIDR, host, or sr-... Ref ID"
+              placeholder="Jump to IP, CIDR, host, or fw-... Ref ID"
               class="input input-sm w-full pl-9 pr-10 bg-base-100 border border-base-content/10 focus:border-primary/60 focus:outline-none text-xs font-mono"
             >
             <kbd class="kbd kbd-xs absolute right-2.5 top-1/2 -translate-y-1/2 bg-base-200 border-base-content/15 text-base-content/50">/</kbd>
@@ -100,7 +100,7 @@
 
     <!-- CrowdSec-Style Left Sidebar -->
     <div class="drawer-side z-40">
-      <label for="sarissa-drawer" class="drawer-overlay"></label>
+      <label for="fairway-drawer" class="drawer-overlay"></label>
       <aside
         class="bg-base-200 border-r border-base-content/10 flex flex-col justify-between min-h-full transition-all duration-200"
         :class="collapsed ? 'w-16' : 'w-64'"
@@ -109,10 +109,10 @@
           <!-- Brand Header -->
           <div class="h-14 px-3.5 flex items-center justify-between border-b border-base-content/10">
             <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-2.5 min-w-0">
-              <img src="{{ url_for('static', filename='sarissa.svg') }}" alt="Sarissa" class="w-8 h-8 shrink-0">
+              <img src="{{ url_for('static', filename='fairway.svg') }}" alt="Fairway" class="w-8 h-8 shrink-0">
               <div x-show="!collapsed" class="flex items-center gap-2 truncate">
-                <span class="font-bold tracking-tight text-base">Sarissa</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">v{{ sarissa_version }}</span>
+                <span class="font-bold tracking-tight text-base">Fairway</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">v{{ fairway_version }}</span>
               </div>
             </a>
             <button
@@ -222,9 +222,9 @@
               class="btn btn-ghost btn-xs flex-1 border border-base-content/10 justify-center gap-1.5"
               title="Switch theme"
             >
-              <span x-show="theme === 'sarissa-dark'">{{ icon('sun', 'w-3.5 h-3.5') }}</span>
-              <span x-show="theme === 'sarissa-light'">{{ icon('moon', 'w-3.5 h-3.5') }}</span>
-              <span x-show="!collapsed" x-text="theme === 'sarissa-dark' ? 'Light' : 'Dark'"></span>
+              <span x-show="theme === 'night'">{{ icon('sun', 'w-3.5 h-3.5') }}</span>
+              <span x-show="theme === 'corporate'">{{ icon('moon', 'w-3.5 h-3.5') }}</span>
+              <span x-show="!collapsed" x-text="theme === 'night' ? 'Light' : 'Dark'"></span>
             </button>
             {% if not dev_no_auth %}
             <a
@@ -243,7 +243,7 @@
   </div>
 
   <!-- Slide-over Drawer Container (used by Alerts Inspector) -->
-  <div id="sarissa-slide-drawer"></div>
+  <div id="fairway-slide-drawer"></div>
 
   <!-- Fixed Bottom-Right Toast Stack -->
   <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)] pointer-events-none">
@@ -276,12 +276,13 @@
       window.dispatchEvent(new CustomEvent('showtoast', { detail: evt.detail }));
     });
 
-    function sarissaShell() {
-      var savedTheme = 'sarissa-dark';
+    function fairwayShell() {
+      var savedTheme = 'night';
       var savedCol = false;
       try {
-        savedTheme = localStorage.getItem('sarissa-theme') || 'sarissa-dark';
-        savedCol = localStorage.getItem('sarissa-sidebar-collapsed') === '1';
+        var rawTheme = localStorage.getItem('fairway-theme');
+        savedTheme = (rawTheme === 'corporate' || rawTheme === 'night') ? rawTheme : 'night';
+        savedCol = localStorage.getItem('fairway-sidebar-collapsed') === '1';
       } catch (e) {}
       return {
         mobileOpen: false,
@@ -290,13 +291,13 @@
         toasts: [],
         toggleCollapse() {
           this.collapsed = !this.collapsed;
-          try { localStorage.setItem('sarissa-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
+          try { localStorage.setItem('fairway-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
         },
         toggleTheme() {
-          this.theme = this.theme === 'sarissa-dark' ? 'sarissa-light' : 'sarissa-dark';
+          this.theme = this.theme === 'night' ? 'corporate' : 'night';
           document.documentElement.setAttribute('data-theme', this.theme);
-          try { localStorage.setItem('sarissa-theme', this.theme); } catch (e) {}
-          window.dispatchEvent(new CustomEvent('sarissa-theme-changed', { detail: { theme: this.theme } }));
+          try { localStorage.setItem('fairway-theme', this.theme); } catch (e) {}
+          window.dispatchEvent(new CustomEvent('fairway-theme-changed', { detail: { theme: this.theme } }));
         },
         handleShortcut(e) {
           if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {

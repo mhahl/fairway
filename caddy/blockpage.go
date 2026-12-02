@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"crypto/rand"
@@ -12,7 +12,7 @@ import (
 func newRefID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	return "sr-" + hex.EncodeToString(b[:])
+	return "fw-" + hex.EncodeToString(b[:])
 }
 
 func writeBlockResponse(w http.ResponseWriter, r *http.Request, mode string, statusCode int, refID string) {
@@ -22,7 +22,7 @@ func writeBlockResponse(w http.ResponseWriter, r *http.Request, mode string, sta
 
 	if mode == "plain" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("X-Sarissa-Ref", refID)
+		w.Header().Set("X-Fairway-Ref", refID)
 		w.WriteHeader(statusCode)
 		_, _ = fmt.Fprintf(w, "403 Forbidden (Reference ID: %s)\n", refID)
 		return
@@ -30,14 +30,14 @@ func writeBlockResponse(w http.ResponseWriter, r *http.Request, mode string, sta
 
 	if mode == "html" && acceptsHTML(r.Header.Get("Accept")) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Sarissa-Ref", refID)
+		w.Header().Set("X-Fairway-Ref", refID)
 		w.WriteHeader(statusCode)
 		_, _ = fmt.Fprintf(w, blockHTMLTemplate, statusCode, refID)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Sarissa-Ref", refID)
+	w.Header().Set("X-Fairway-Ref", refID)
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"error": "forbidden",

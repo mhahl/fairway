@@ -220,7 +220,7 @@ class BehavioralEngine:
         events_count: int,
     ) -> None:
         country, asn_org = self._lookup_geo(ip)
-        with self._db.sarissa_tx() as conn:
+        with self._db.fairway_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO alerts(
@@ -261,7 +261,7 @@ class BehavioralEngine:
         now: int,
         events_count: int,
     ) -> None:
-        conn_ro = self._db.get_sarissa_conn()
+        conn_ro = self._db.get_fairway_conn()
         existing = conn_ro.execute(
             "SELECT id, expires_at FROM decisions WHERE target = ? AND action = 'ban'",
             (ip,),
@@ -283,7 +283,7 @@ class BehavioralEngine:
                 if recent is not None:
                     merged_urls = _merge_limited(json.loads(recent["sample_urls_json"]), sample_urls, 10)
                     merged_refs = _merge_limited(json.loads(recent["ref_ids_json"]), ref_ids, 10)
-                    with self._db.sarissa_tx() as conn:
+                    with self._db.fairway_tx() as conn:
                         conn.execute(
                             """
                             UPDATE alerts
@@ -309,7 +309,7 @@ class BehavioralEngine:
 
         offense_count = 1
         final_duration = base_duration
-        with self._db.sarissa_tx() as conn:
+        with self._db.fairway_tx() as conn:
             if progressive and base_duration > 0:
                 hist = conn.execute(
                     "SELECT offense_count, last_ban_at FROM offense_history WHERE ip = ?",
@@ -439,7 +439,7 @@ class BehavioralEngine:
 
         dq.clear()
         expires_at = now + SUBNET_BAN_DURATION_SEC
-        with self._db.sarissa_tx() as conn:
+        with self._db.fairway_tx() as conn:
             conn.execute(
                 """
                 INSERT INTO decisions(

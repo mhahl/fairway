@@ -34,7 +34,7 @@ RANGE_SECONDS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 
 
 def _ctx() -> dict[str, Any]:
-    return current_app.extensions["sarissa"]
+    return current_app.extensions["fairway"]
 
 
 def _toast_headers(message: str, level: str = "success") -> dict[str, str]:
@@ -135,9 +135,9 @@ def global_search():
     q = request.args.get("q", "").strip()
     if not q:
         return redirect(url_for("ui.overview"))
-    if q.startswith("sr-"):
+    if q.startswith("fw-"):
         return redirect(url_for("ui.logs", q=q))
-    db = _ctx()["db"].get_sarissa_conn()
+    db = _ctx()["db"].get_fairway_conn()
     has_dec = db.execute("SELECT 1 FROM decisions WHERE target = ? LIMIT 1", (q,)).fetchone()
     if has_dec:
         return redirect(url_for("ui.decisions", q=q))
@@ -157,7 +157,7 @@ def global_search():
 def _overview_data(range_key: str) -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
-    s_conn = db.get_sarissa_conn()
+    s_conn = db.get_fairway_conn()
     l_conn = db.get_logs_conn()
     now = int(time.time())
     window_sec = RANGE_SECONDS.get(range_key, 86400)
@@ -303,7 +303,7 @@ def ui_timeline():
     if range_key not in RANGE_SECONDS:
         range_key = "24h"
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     l_conn = ctx["db"].get_logs_conn()
     now = int(time.time())
 
@@ -368,7 +368,7 @@ def ui_timeline():
 
 
 def _query_alerts():
-    s_conn = _ctx()["db"].get_sarissa_conn()
+    s_conn = _ctx()["db"].get_fairway_conn()
     q = request.args.get("q", "").strip()
     node = request.args.get("node", "").strip()
     range_key = request.args.get("range", "24h")
@@ -441,7 +441,7 @@ def partial_alerts_table():
 
 @ui_bp.get("/partials/alerts/<int:alert_id>")
 def partial_alert_drawer(alert_id: int):
-    s_conn = _ctx()["db"].get_sarissa_conn()
+    s_conn = _ctx()["db"].get_fairway_conn()
     row = s_conn.execute(
         """
         SELECT a.*, d.expires_at AS decision_expires_at, d.offense_count, d.reason AS decision_reason
@@ -466,7 +466,7 @@ def partial_alert_drawer(alert_id: int):
 
 def _query_decisions():
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     now = int(time.time())
     tab = request.args.get("tab", "active")
     if tab not in ("active", "blocklists"):
@@ -593,7 +593,7 @@ def create_decision():
     expires_at = 0 if duration_sec <= 0 else now + duration_sec
     country, asn_org = geoip.lookup(str(net.network_address)) if geoip else ("", "")
 
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO decisions(
@@ -631,7 +631,7 @@ def delete_decision(decision_id: int):
     ctx = _ctx()
     db = ctx["db"]
     cache = ctx["cache"]
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         row = conn.execute(
             "SELECT target FROM decisions WHERE id = ?", (decision_id,)
         ).fetchone()
@@ -654,7 +654,7 @@ def delete_decision(decision_id: int):
 def unban_ip():
     ctx = _ctx()
     ip = request.form.get("ip", "").strip()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
     ctx["cache"].mark_dirty()
     resp = Response("", status=200)
@@ -669,7 +669,7 @@ def unban_ip():
 
 def _query_logs():
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     l_conn = ctx["db"].get_logs_conn()
 
     q = request.args.get("q", "").strip()
@@ -760,7 +760,7 @@ def partial_logs_table():
 
 def _query_nodes():
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     overlay = ctx["heartbeats"].get_overlay()
     now = int(time.time())
 
@@ -824,7 +824,7 @@ def update_node_status(node_id: str):
         return _render_with_toast(
             "partials/nodes_table.html", "Invalid node status", "error", **_query_nodes()
         ), 400
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("UPDATE nodes SET status = ? WHERE id = ?", (new_status, node_id))
     return _render_with_toast(
         "partials/nodes_table.html",
@@ -837,7 +837,7 @@ def update_node_status(node_id: str):
 @ui_bp.delete("/nodes/<node_id>")
 def delete_node(node_id: str):
     ctx = _ctx()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
     return _render_with_toast(
         "partials/nodes_table.html", "Node deleted", "success", **_query_nodes()
@@ -851,7 +851,7 @@ def delete_node(node_id: str):
 
 def _query_blocklists():
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     feeds = [
         dict(r)
         for r in s_conn.execute("SELECT * FROM blocklists ORDER BY name ASC").fetchall()
@@ -901,7 +901,7 @@ def create_blocklist():
 
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "custom"
     feed_id = f"custom_{slug}_{secrets.token_hex(3)}"
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO blocklists(id, name, url, enabled, refresh_minutes, min_score)
@@ -920,7 +920,7 @@ def create_blocklist():
 @ui_bp.post("/blocklists/<feed_id>/toggle")
 def toggle_blocklist(feed_id: str):
     ctx = _ctx()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute(
             "UPDATE blocklists SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
             (feed_id,),
@@ -949,7 +949,7 @@ def sync_blocklist_now(feed_id: str):
 @ui_bp.delete("/blocklists/<feed_id>")
 def delete_blocklist(feed_id: str):
     ctx = _ctx()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM blocklists WHERE id = ?", (feed_id,))
     ctx["cache"].mark_dirty()
     return _render_with_toast(
@@ -993,7 +993,7 @@ def toggle_cloudflare_auto():
 
 def _query_rules():
     ctx = _ctx()
-    s_conn = ctx["db"].get_sarissa_conn()
+    s_conn = ctx["db"].get_fairway_conn()
     tab = request.args.get("tab", "url_rules")
     if tab not in ("url_rules", "scenarios"):
         tab = "url_rules"
@@ -1070,7 +1070,7 @@ def create_url_rule():
 
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "rule"
     rule_id = f"rule_{slug}_{secrets.token_hex(2)}"
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO url_rules(
@@ -1105,7 +1105,7 @@ def update_url_rule(rule_id: str):
     ctx = _ctx()
     action = request.form.get("action")
     toggle = request.form.get("toggle")
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         if toggle == "enabled":
             conn.execute(
                 "UPDATE url_rules SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
@@ -1132,7 +1132,7 @@ def update_url_rule(rule_id: str):
 @ui_bp.delete("/rules/url/<rule_id>")
 def delete_url_rule(rule_id: str):
     ctx = _ctx()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM url_rules WHERE id = ?", (rule_id,))
     ctx["cache"].mark_dirty()
     return _render_with_toast(
@@ -1147,7 +1147,7 @@ def delete_url_rule(rule_id: str):
 def update_scenario(scenario_id: str):
     ctx = _ctx()
     toggle = request.form.get("toggle")
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         if toggle == "enabled":
             conn.execute(
                 "UPDATE scenarios SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
@@ -1249,7 +1249,7 @@ def test_url_rule_match():
         for q in query_candidates:
             combined_candidates.append(f"{p}?{q}" if q else p)
 
-    rows = ctx["db"].get_sarissa_conn().execute(
+    rows = ctx["db"].get_fairway_conn().execute(
         "SELECT * FROM url_rules WHERE enabled = 1 ORDER BY id"
     ).fetchall()
     matched_rule = None
@@ -1304,7 +1304,7 @@ def export_rules_yaml():
         yaml_text,
         status=200,
         mimetype="application/x-yaml",
-        headers={"Content-Disposition": 'attachment; filename="sarissa-config.yaml"'},
+        headers={"Content-Disposition": 'attachment; filename="fairway-config.yaml"'},
     )
 
 
@@ -1344,7 +1344,7 @@ def import_rules_yaml():
 def _settings_context() -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
-    s_conn = db.get_sarissa_conn()
+    s_conn = db.get_fairway_conn()
     allowlists = [
         dict(r)
         for r in s_conn.execute("SELECT * FROM allowlists ORDER BY kind, id").fetchall()
@@ -1389,7 +1389,7 @@ def add_allowlist():
         ), 400
 
     now = int(time.time())
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO allowlists(cidr, kind, note, created_at)
@@ -1414,7 +1414,7 @@ def add_allowlist():
 @ui_bp.delete("/settings/allowlists/<int:entry_id>")
 def delete_allowlist(entry_id: int):
     ctx = _ctx()
-    with ctx["db"].sarissa_tx() as conn:
+    with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM allowlists WHERE id = ?", (entry_id,))
     ctx["cache"].mark_dirty()
     return _render_with_toast(
@@ -1495,7 +1495,7 @@ def download_db_backup():
     db = _ctx()["db"]
     tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
     tmp.close()
-    src = db.get_sarissa_conn()
+    src = db.get_fairway_conn()
     import sqlite3
 
     dst = sqlite3.connect(tmp.name)
@@ -1504,7 +1504,7 @@ def download_db_backup():
     resp = send_file(
         tmp.name,
         as_attachment=True,
-        download_name="sarissa-backup.db",
+        download_name="fairway-backup.db",
         mimetype="application/x-sqlite3",
     )
 

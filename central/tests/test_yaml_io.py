@@ -1,12 +1,12 @@
 """Tests for YAML seed, export, and import round-trip."""
 
 import pytest
-from sarissa.yaml_io import export_yaml, import_yaml
+from fairway.yaml_io import export_yaml, import_yaml
 
 
-def test_yaml_export_import_roundtrip(sarissa_ctx):
-    db = sarissa_ctx["db"]
-    cache = sarissa_ctx["cache"]
+def test_yaml_export_import_roundtrip(fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
 
     exported = export_yaml(db)
     assert "spamhaus_drop_v4" in exported
@@ -24,8 +24,8 @@ def test_yaml_export_import_roundtrip(sarissa_ctx):
     assert export_yaml(db) == exported
 
 
-def test_yaml_validation_rejects_bad_regex_and_cidr(sarissa_ctx):
-    db = sarissa_ctx["db"]
+def test_yaml_validation_rejects_bad_regex_and_cidr(fairway_ctx):
+    db = fairway_ctx["db"]
     bad_regex_yaml = """
 version: 1
 url_rules:

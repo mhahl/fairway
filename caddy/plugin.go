@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"context"
@@ -18,11 +18,11 @@ import (
 func init() {
 	caddy.RegisterModule(App{})
 	caddy.RegisterModule(Middleware{})
-	httpcaddyfile.RegisterHandlerDirective("sarissa", parseCaddyfile)
-	httpcaddyfile.RegisterDirectiveOrder("sarissa", httpcaddyfile.Before, "header")
+	httpcaddyfile.RegisterHandlerDirective("fairway", parseCaddyfile)
+	httpcaddyfile.RegisterDirectiveOrder("fairway", httpcaddyfile.Before, "header")
 }
 
-// App is the process-wide Sarissa singleton managing enrollment, state sync, and event flushing.
+// App is the process-wide Fairway singleton managing enrollment, state sync, and event flushing.
 type App struct {
 	cfg          Config
 	dataDir      string
@@ -49,12 +49,12 @@ type App struct {
 // CaddyModule returns the Caddy module information.
 func (App) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "sarissa",
+		ID:  "fairway",
 		New: func() caddy.Module { return new(App) },
 	}
 }
 
-// Provision configures the Sarissa App singleton.
+// Provision configures the Fairway App singleton.
 func (a *App) Provision(ctx caddy.Context) error {
 	a.logger = ctx.Logger()
 	a.cfg = LoadConfigFromEnv()
@@ -66,7 +66,7 @@ func (a *App) Provision(ctx caddy.Context) error {
 
 	if a.cfg.CentralURL != "" {
 		if err := ValidateCentralURL(a.cfg.CentralURL, a.cfg.AllowInsecureHTTP); err != nil {
-			a.logger.Error("sarissa configuration error", zap.Error(err))
+			a.logger.Error("fairway configuration error", zap.Error(err))
 			return err
 		}
 	}
@@ -134,7 +134,7 @@ func (a *App) clearCredentials() {
 	a.creds = nil
 }
 
-// Middleware is the per-site Caddy HTTP handler delegating to the shared Sarissa App.
+// Middleware is the per-site Caddy HTTP handler delegating to the shared Fairway App.
 type Middleware struct {
 	DryRun   bool `json:"dry_run,omitempty"`
 	Disabled bool `json:"disabled,omitempty"`
@@ -145,17 +145,17 @@ type Middleware struct {
 // CaddyModule returns the Caddy module information.
 func (Middleware) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
-		ID:  "http.handlers.sarissa",
+		ID:  "http.handlers.fairway",
 		New: func() caddy.Module { return new(Middleware) },
 	}
 }
 
-// Provision links the middleware to the shared Sarissa App singleton.
+// Provision links the middleware to the shared Fairway App singleton.
 func (m *Middleware) Provision(ctx caddy.Context) error {
 	if m.Disabled {
 		return nil
 	}
-	appRaw, err := ctx.App("sarissa")
+	appRaw, err := ctx.App("fairway")
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	return err
 }
 
-// UnmarshalCaddyfile parses `sarissa [dry_run|off]`.
+// UnmarshalCaddyfile parses `fairway [dry_run|off]`.
 func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	for d.Next() {
 		if d.NextArg() {
@@ -294,7 +294,7 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			case "off":
 				m.Disabled = true
 			default:
-				return d.Errf("unrecognized sarissa subdirective %q", d.Val())
+				return d.Errf("unrecognized fairway subdirective %q", d.Val())
 			}
 		}
 	}

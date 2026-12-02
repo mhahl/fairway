@@ -22,7 +22,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle custom scrollbars for dark console density */
+/* Subtle custom scrollbars for dark and light console themes */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -31,9 +31,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.3);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.55);
 }

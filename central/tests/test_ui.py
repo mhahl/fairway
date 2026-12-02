@@ -3,8 +3,8 @@
 import re
 import time
 
-from sarissa.app import create_app
-from sarissa.config import Config
+from fairway.app import create_app
+from fairway.config import Config
 
 
 def _extract_csrf(html_text: str) -> str:
@@ -50,10 +50,10 @@ def test_oidc_auth_guard_rejects_spoofed_and_external_requests(tmp_data_dir):
         # /healthz bypasses OIDC guard
         assert client.get("/healthz").status_code == 200
     finally:
-        app.extensions["sarissa"]["db"].close_all()
+        app.extensions["fairway"]["db"].close_all()
 
 
-def test_all_pages_render_zero_cdn_and_csrf_enforced(client, sarissa_ctx):
+def test_all_pages_render_zero_cdn_and_csrf_enforced(client, fairway_ctx):
     pages = [
         "/",
         "/alerts",
@@ -81,9 +81,10 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, sarissa_ctx):
         assert resp.status_code == 200, f"{path} returned {resp.status_code}"
         text = resp.get_data(as_text=True)
         assert not cdn_re.search(text), f"External CDN link found in {path}"
+        assert "sigaint" not in text.lower(), f"Sigaint branding found in {path}"
         if path == "/":
             csrf_token = _extract_csrf(text)
-            assert "sarissa-dark" in text
+            assert 'data-theme="night"' in text
 
     # Timeline JSON endpoint
     r_tl = client.get("/api/ui/timeline?range=24h")
@@ -105,8 +106,8 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, sarissa_ctx):
     assert "198.51.100.77" in r_ban.get_data(as_text=True)
 
     dec_id = (
-        sarissa_ctx["db"]
-        .get_sarissa_conn()
+        fairway_ctx["db"]
+        .get_fairway_conn()
         .execute("SELECT id FROM decisions WHERE target = '198.51.100.77'")
         .fetchone()["id"]
     )
@@ -130,15 +131,15 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, sarissa_ctx):
 
     # Alert drawer renders when alert exists
     now = int(time.time())
-    with sarissa_ctx["db"].sarissa_tx() as conn:
+    with fairway_ctx["db"].fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO alerts(ip, country, asn_org, scenario, node_name, host, events_count, sample_urls_json, user_agent, ref_ids_json, created_at)
-            VALUES ('198.51.100.88', 'US', 'AS15169 GOOGLE', 'rule_env_probe', 'edge-1', 'app.example.com', 1, '["/.env"]', 'curl/8', '["sr-1234abcd"]', ?)
+            VALUES ('198.51.100.88', 'US', 'AS15169 GOOGLE', 'rule_env_probe', 'edge-1', 'app.example.com', 1, '["/.env"]', 'curl/8', '["fw-1234abcd"]', ?)
             """,
             (now,),
         )
         alert_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     r_drawer = client.get(f"/partials/alerts/{alert_id}")
     assert r_drawer.status_code == 200
-    assert "sr-1234abcd" in r_drawer.get_data(as_text=True)
+    assert "fw-1234abcd" in r_drawer.get_data(as_text=True)

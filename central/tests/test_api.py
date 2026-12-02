@@ -5,9 +5,9 @@ import json
 import time
 
 
-def test_seed_and_wal_pragmas(sarissa_ctx):
-    db = sarissa_ctx["db"]
-    s_conn = db.get_sarissa_conn()
+def test_seed_and_wal_pragmas(fairway_ctx):
+    db = fairway_ctx["db"]
+    s_conn = db.get_fairway_conn()
     l_conn = db.get_logs_conn()
 
     assert s_conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "wal"
@@ -18,7 +18,7 @@ def test_seed_and_wal_pragmas(sarissa_ctx):
     assert s_conn.execute("SELECT COUNT(*) FROM allowlists").fetchone()[0] == 5
 
 
-def test_enroll_and_key_rotation(client, sarissa_ctx):
+def test_enroll_and_key_rotation(client, fairway_ctx):
     # Bad token -> 401
     r = client.post(
         "/api/v1/nodes/enroll",
@@ -91,8 +91,8 @@ def test_enroll_rate_limit_and_validation(client):
     assert resp_429.status_code == 429
 
 
-def test_pending_and_revoked_node_sync_403(client, sarissa_ctx):
-    db = sarissa_ctx["db"]
+def test_pending_and_revoked_node_sync_403(client, fairway_ctx):
+    db = fairway_ctx["db"]
     db.set_setting("auto_approve_nodes", "false")
 
     r = client.post(
@@ -110,7 +110,7 @@ def test_pending_and_revoked_node_sync_403(client, sarissa_ctx):
     assert r_sync.get_json()["status"] == "pending"
 
     # Activate then revoke
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute("UPDATE nodes SET status = 'revoked' WHERE id = ?", (data["node_id"],))
 
     r_rev = client.get(
@@ -120,10 +120,10 @@ def test_pending_and_revoked_node_sync_403(client, sarissa_ctx):
     assert r_rev.get_json()["status"] == "revoked"
 
 
-def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, sarissa_ctx):
-    db = sarissa_ctx["db"]
-    cache = sarissa_ctx["cache"]
-    heartbeats = sarissa_ctx["heartbeats"]
+def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    heartbeats = fairway_ctx["heartbeats"]
 
     r = client.post(
         "/api/v1/nodes/enroll",
@@ -147,14 +147,14 @@ def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, sarissa
         headers={
             **auth,
             "If-None-Match": f'"{etag1}"',
-            "X-Sarissa-Blocked-Delta": "4",
-            "X-Sarissa-Requests-Delta": "120",
+            "X-Fairway-Blocked-Delta": "4",
+            "X-Fairway-Requests-Delta": "120",
         },
     )
     assert r304.status_code == 304
 
     heartbeats.flush_to_db(db)
-    node_row = db.get_sarissa_conn().execute(
+    node_row = db.get_fairway_conn().execute(
         "SELECT total_blocked, total_requests FROM nodes WHERE id = ?",
         (creds["node_id"],),
     ).fetchone()
@@ -163,7 +163,7 @@ def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, sarissa
 
     # Add a /24 ban that contains an allowlisted IP, plus a trusted_proxy, and invalidate cache
     now = int(time.time())
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO decisions(target, scope, action, reason, source, created_at, expires_at)
@@ -202,7 +202,7 @@ def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, sarissa
     assert "203.0.113.0/29" in payload2["decisions"]["cidrs"]
 
 
-def test_events_gzip_ingestion_and_limits(client, sarissa_ctx):
+def test_events_gzip_ingestion_and_limits(client, fairway_ctx):
     r = client.post(
         "/api/v1/nodes/enroll",
         json={"enroll_token": "enr_test_secret_token", "node_name": "edge-ev"},
@@ -230,7 +230,7 @@ def test_events_gzip_ingestion_and_limits(client, sarissa_ctx):
                         "ua": "curl/8.0",
                         "rule_id": "rule_env_probe",
                         "action": "blocked",
-                        "ref_id": "sr-deadbeef",
+                        "ref_id": "fw-deadbeef",
                     }
                 ]
             }
@@ -240,9 +240,9 @@ def test_events_gzip_ingestion_and_limits(client, sarissa_ctx):
     assert resp.status_code == 202
     assert resp.get_json()["accepted"] == 1
 
-    logs_conn = sarissa_ctx["db"].get_logs_conn()
+    logs_conn = fairway_ctx["db"].get_logs_conn()
     row = logs_conn.execute(
-        "SELECT node_name, ip, path, status, ref_id FROM access_logs WHERE ref_id = 'sr-deadbeef'"
+        "SELECT node_name, ip, path, status, ref_id FROM access_logs WHERE ref_id = 'fw-deadbeef'"
     ).fetchone()
     assert row is not None
     assert row["node_name"] == "edge-ev"

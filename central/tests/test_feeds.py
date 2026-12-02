@@ -2,8 +2,8 @@
 
 import time
 import pytest
-from sarissa.feeds import CircuitBreakerError, parse_feed_lines, refresh_blocklist, sync_cloudflare_ips, validate_feed_delta
-from sarissa.scheduler import Scheduler
+from fairway.feeds import CircuitBreakerError, parse_feed_lines, refresh_blocklist, sync_cloudflare_ips, validate_feed_delta
+from fairway.scheduler import Scheduler
 
 
 def test_parse_feed_lines_comments_and_min_score():
@@ -28,9 +28,9 @@ def test_parse_feed_lines_comments_and_min_score():
     assert scored == [("198.51.100.11/32", "ip"), ("198.51.100.12/32", "ip")]
 
 
-def test_circuit_breaker_rejects_broad_empty_and_spike(sarissa_ctx, monkeypatch):
-    db = sarissa_ctx["db"]
-    cache = sarissa_ctx["cache"]
+def test_circuit_breaker_rejects_broad_empty_and_spike(fairway_ctx, monkeypatch):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
 
     with pytest.raises(CircuitBreakerError):
         parse_feed_lines(["0.0.0.0/0"])
@@ -47,50 +47,50 @@ def test_circuit_breaker_rejects_broad_empty_and_spike(sarissa_ctx, monkeypatch)
         validate_feed_delta([("198.51.100.1/32", "ip")] * 3005, prev_count=1001)
 
     # Simulate prior valid entries, then a corrupted empty feed keeping old entries intact
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute(
             "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES ('spamhaus_drop_v4', '203.0.113.0/24', 'cidr')"
         )
         conn.execute("UPDATE blocklists SET entry_count = 1 WHERE id = 'spamhaus_drop_v4'")
 
-    monkeypatch.setattr("sarissa.feeds._stream_feed_lines", lambda url: ["# empty now"])
+    monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: ["# empty now"])
     ok, msg = refresh_blocklist(db, cache, "spamhaus_drop_v4")
     assert not ok
     assert "0 entries" in msg
 
     # Old entry must still exist!
-    cnt = db.get_sarissa_conn().execute(
+    cnt = db.get_fairway_conn().execute(
         "SELECT COUNT(*) FROM blocklist_entries WHERE blocklist_id = 'spamhaus_drop_v4'"
     ).fetchone()[0]
     assert cnt == 1
-    bl = db.get_sarissa_conn().execute(
+    bl = db.get_fairway_conn().execute(
         "SELECT last_error FROM blocklists WHERE id = 'spamhaus_drop_v4'"
     ).fetchone()
     assert "0 entries" in bl["last_error"]
 
 
-def test_cloudflare_sync_and_scheduler_expiry(sarissa_ctx, monkeypatch):
-    db = sarissa_ctx["db"]
-    cache = sarissa_ctx["cache"]
-    heartbeats = sarissa_ctx["heartbeats"]
+def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    heartbeats = fairway_ctx["heartbeats"]
 
     def fake_stream(url):
         if "ips-v4" in url:
             return ["173.245.48.0/20", "103.21.244.0/22"]
         return ["2400:cb00::/32"]
 
-    monkeypatch.setattr("sarissa.feeds._stream_feed_lines", fake_stream)
+    monkeypatch.setattr("fairway.feeds._stream_feed_lines", fake_stream)
     ok, _ = sync_cloudflare_ips(db, cache)
     assert ok
 
-    tp = db.get_sarissa_conn().execute(
+    tp = db.get_fairway_conn().execute(
         "SELECT cidr FROM allowlists WHERE kind = 'trusted_proxy'"
     ).fetchall()
     assert {r["cidr"] for r in tp} == {"173.245.48.0/20", "103.21.244.0/22", "2400:cb00::/32"}
 
     # Scheduler expires active decisions when their expires_at passes and invalidates cache
     now = int(time.time())
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO decisions(target, scope, action, reason, source, created_at, expires_at)
@@ -102,10 +102,10 @@ def test_cloudflare_sync_and_scheduler_expiry(sarissa_ctx, monkeypatch):
     etag_before = cache.get_etag()
 
     # Disable blocklist network fetches during scheduler tick test
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         conn.execute("UPDATE blocklists SET enabled = 0")
 
     sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats)
     sched.tick(now_wall=now + 10, now_mono=100.0)
-    assert db.get_sarissa_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.99'").fetchone()[0] == 0
+    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.99'").fetchone()[0] == 0
     assert cache.get_etag() != etag_before

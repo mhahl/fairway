@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"net"

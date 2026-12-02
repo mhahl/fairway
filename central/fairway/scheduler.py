@@ -41,7 +41,7 @@ class Scheduler:
         if self._thread is not None:
             return
         self._thread = threading.Thread(
-            target=self._run, name="sarissa-scheduler", daemon=True
+            target=self._run, name="fairway-scheduler", daemon=True
         )
         self._thread.start()
 
@@ -73,7 +73,7 @@ class Scheduler:
 
         # 2. Expire decisions
         expired_count = 0
-        with self._db.sarissa_tx() as conn:
+        with self._db.fairway_tx() as conn:
             cur = conn.execute(
                 "DELETE FROM decisions WHERE expires_at > 0 AND expires_at <= ?",
                 (now,),
@@ -85,7 +85,7 @@ class Scheduler:
         # 3. Check offline active nodes (> 120s since last_seen)
         if self._notifier is not None:
             offline_cutoff = now - NODE_OFFLINE_SEC
-            rows = self._db.get_sarissa_conn().execute(
+            rows = self._db.get_fairway_conn().execute(
                 """
                 SELECT id, name, last_seen FROM nodes
                 WHERE status = 'active' AND last_seen > 0
@@ -95,14 +95,14 @@ class Scheduler:
             ).fetchall()
             for r in rows:
                 self._notifier.notify_node_offline(r["name"], int(r["last_seen"]))
-                with self._db.sarissa_tx() as conn:
+                with self._db.fairway_tx() as conn:
                     conn.execute(
                         "UPDATE nodes SET offline_notified = 1 WHERE id = ?",
                         (r["id"],),
                     )
 
         # 4. Refresh due enabled blocklists
-        due_feeds = self._db.get_sarissa_conn().execute(
+        due_feeds = self._db.get_fairway_conn().execute(
             """
             SELECT id, refresh_minutes, last_fetched FROM blocklists
             WHERE enabled = 1

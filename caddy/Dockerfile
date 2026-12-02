@@ -11,7 +11,7 @@ RUN set -eu; \
     for p in $EXTRA_PLUGINS; do EXTRA_ARGS="$EXTRA_ARGS --with $p"; done; \
     xcaddy build \
       --output /usr/bin/caddy \
-      --with github.com/sarissa/caddy=/src \
+      --with github.com/fairway/caddy=/src \
       $EXTRA_ARGS
 
 FROM docker.io/library/caddy:${CADDY_VERSION}-alpine

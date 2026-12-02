@@ -66,13 +66,13 @@ def _validate_data(data: Any) -> dict:
 
 
 def import_yaml(db, yaml_text: str, cache=None, replace: bool = False) -> dict[str, int]:
-    """Parse, validate, and apply a YAML configuration into sarissa.db."""
+    """Parse, validate, and apply a YAML configuration into fairway.db."""
     parsed = yaml.safe_load(yaml_text)
     data = _validate_data(parsed)
     now = int(time.time())
     counts = {"blocklists": 0, "url_rules": 0, "scenarios": 0, "allowlists": 0}
 
-    with db.sarissa_tx() as conn:
+    with db.fairway_tx() as conn:
         if replace:
             conn.execute("DELETE FROM blocklists")
             conn.execute("DELETE FROM url_rules")
@@ -203,7 +203,7 @@ def import_yaml(db, yaml_text: str, cache=None, replace: bool = False) -> dict[s
 
 def export_yaml(db) -> str:
     """Export blocklists, url_rules, scenarios, and allowlists to YAML."""
-    conn = db.get_sarissa_conn()
+    conn = db.get_fairway_conn()
     blocklists = [
         {
             "id": r["id"],

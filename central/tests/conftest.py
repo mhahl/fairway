@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for sarissa-central tests."""
+"""Shared pytest fixtures for fairway-central tests."""
 
 import os
 import sys
@@ -8,8 +8,8 @@ CENTRAL_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if CENTRAL_DIR not in sys.path:
     sys.path.insert(0, CENTRAL_DIR)
 
-from sarissa.app import create_app
-from sarissa.config import Config
+from fairway.app import create_app
+from fairway.config import Config
 
 
 @pytest.fixture()
@@ -30,7 +30,7 @@ def app(tmp_data_dir):
     flask_app = create_app(cfg, start_background=False)
     flask_app.config["TESTING"] = True
     yield flask_app
-    flask_app.extensions["sarissa"]["db"].close_all()
+    flask_app.extensions["fairway"]["db"].close_all()
 
 
 @pytest.fixture()
@@ -39,5 +39,5 @@ def client(app):
 
 
 @pytest.fixture()
-def sarissa_ctx(app):
-    return app.extensions["sarissa"]
+def fairway_ctx(app):
+    return app.extensions["fairway"]

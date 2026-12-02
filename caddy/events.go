@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"bufio"
@@ -104,7 +104,7 @@ func (a *App) runFlusher(ctx context.Context) {
 		}
 		if err := a.postEvents(ctx, batch); err != nil {
 			if a.logger != nil {
-				a.logger.Debug(fmt.Sprintf("sarissa events flush failed (dropped=%d): %v", a.droppedEvents.Load(), err))
+				a.logger.Debug(fmt.Sprintf("fairway events flush failed (dropped=%d): %v", a.droppedEvents.Load(), err))
 			}
 		}
 		batch = batch[:0]

@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"compress/gzip"
@@ -25,7 +25,7 @@ func TestValidateCentralURL(t *testing.T) {
 		insecure bool
 		wantErr  bool
 	}{
-		{"https://sarissa.example.com", false, false},
+		{"https://fairway.example.com", false, false},
 		{"http://127.0.0.1:5000", false, false},
 		{"http://10.0.0.5:5000", false, false},
 		{"http://172.16.5.10:5000", false, false},
@@ -33,11 +33,11 @@ func TestValidateCentralURL(t *testing.T) {
 		{"http://100.100.1.5:5000", false, false},
 		{"http://[fd00::1]:5000", false, false},
 		{"http://localhost:5000", false, false},
-		{"http://sarissa-central:5000", false, false},
+		{"http://fairway-central:5000", false, false},
 		{"http://8.8.8.8:5000", false, true},
-		{"http://sarissa.example.com", false, true},
-		{"http://sarissa.example.com", true, false},
-		{"ftp://sarissa.example.com", false, true},
+		{"http://fairway.example.com", false, true},
+		{"http://fairway.example.com", true, false},
+		{"ftp://fairway.example.com", false, true},
 	}
 
 	for _, tc := range cases {
@@ -217,7 +217,7 @@ func TestMiddlewarePipelineACMEAllowlistAndConcurrentSwap(t *testing.T) {
 	if recHTML.Code != 403 || !strings.Contains(recHTML.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("expected 403 HTML blockpage, got %d %s", recHTML.Code, recHTML.Header().Get("Content-Type"))
 	}
-	if !strings.Contains(recHTML.Body.String(), "sr-") || strings.Contains(recHTML.Body.String(), "Secret Internal Rule Name") {
+	if !strings.Contains(recHTML.Body.String(), "fw-") || strings.Contains(recHTML.Body.String(), "Secret Internal Rule Name") {
 		t.Fatalf("unexpected blockpage body: %s", recHTML.Body.String())
 	}
 
@@ -233,7 +233,7 @@ func TestMiddlewarePipelineACMEAllowlistAndConcurrentSwap(t *testing.T) {
 		t.Fatalf("expected 403 JSON blockpage, got %d", recJSON.Code)
 	}
 	var j map[string]string
-	if err := json.Unmarshal(recJSON.Body.Bytes(), &j); err != nil || !strings.HasPrefix(j["ref"], "sr-") {
+	if err := json.Unmarshal(recJSON.Body.Bytes(), &j); err != nil || !strings.HasPrefix(j["ref"], "fw-") {
 		t.Fatalf("invalid JSON block body: %s", recJSON.Body.String())
 	}
 
@@ -391,7 +391,7 @@ func TestEnrollSyncRotateAndFailOpen(t *testing.T) {
 	}
 
 	// Verify credentials file permissions (0600)
-	credFile := filepath.Join(dataDir, "sarissa", "credentials.json")
+	credFile := filepath.Join(dataDir, "fairway", "credentials.json")
 	info, err := os.Stat(credFile)
 	if err != nil {
 		t.Fatalf("credentials.json missing: %v", err)

@@ -1,8 +1,8 @@
 {
-  "name": "sarissa-central-ui",
+  "name": "fairway-central-ui",
   "private": true,
   "scripts": {
-    "build:css": "tailwindcss -i ./sarissa/static/input.css -o ./sarissa/static/app.css --minify"
+    "build:css": "tailwindcss -i ./fairway/static/input.css -o ./fairway/static/app.css --minify"
   },
   "devDependencies": {
     "daisyui": "^4.12.23",

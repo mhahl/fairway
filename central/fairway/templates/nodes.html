@@ -5,7 +5,7 @@
 <div class="space-y-4" x-data="{ enrollModal: false, nodeName: 'edge-eu-01', variant: 'base' }">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <p class="text-xs text-base-content/55">Manage Caddy edge instances enrolled in your Sarissa perimeter.</p>
+      <p class="text-xs text-base-content/55">Manage Caddy edge instances enrolled in your Fairway perimeter.</p>
     </div>
     <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
       {{ icon('plus', 'w-4 h-4') }} Enroll New Caddy Node
@@ -40,7 +40,7 @@
         <div>
           <label class="text-xs font-medium text-base-content/75">Image Variant</label>
           <select x-model="variant" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="base">Base (sarissa-caddy:latest)</option>
+            <option value="base">Base (fairway-caddy:latest)</option>
             <option value="cloudflare">Cloudflare DNS (latest-cloudflare)</option>
             <option value="desec">deSEC DNS (latest-desec)</option>
           </select>
@@ -56,11 +56,11 @@
           </div>
           <pre x-ref="step1" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code x-text="`services:
   caddy:
-    image: ghcr.io/mhahl/sarissa-caddy:${variant === 'base' ? 'latest' : 'latest-' + variant}
+    image: ghcr.io/mhahl/fairway-caddy:${variant === 'base' ? 'latest' : 'latest-' + variant}
     environment:
-      SARISSA_URL: {{ public_url }}
-      SARISSA_ENROLL_TOKEN: {{ enroll_token }}
-      SARISSA_NODE_NAME: ${nodeName || 'edge-01'}
+      FAIRWAY_URL: {{ public_url }}
+      FAIRWAY_ENROLL_TOKEN: {{ enroll_token }}
+      FAIRWAY_NODE_NAME: ${nodeName || 'edge-01'}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data`"></code></pre>
@@ -73,7 +73,7 @@
             <button type="button" @click="copyText($refs.step2.innerText, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
           </div>
           <pre x-ref="step2" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code>example.com {
-    sarissa
+    fairway
     reverse_proxy app:8080
 }</code></pre>
         </div>
@@ -81,7 +81,7 @@
         <!-- Step 3 -->
         <div class="space-y-1">
           <div class="font-semibold">3. Start &amp; Confirm Online</div>
-          <p class="text-base-content/60">Run <code class="font-mono bg-base-200 px-1.5 py-0.5 rounded">docker compose up -d</code> — the node will automatically enroll, store credentials in <code class="font-mono">/data/sarissa/credentials.json</code>, and appear Online above.</p>
+          <p class="text-base-content/60">Run <code class="font-mono bg-base-200 px-1.5 py-0.5 rounded">docker compose up -d</code> — the node will automatically enroll, store credentials in <code class="font-mono">/data/fairway/credentials.json</code>, and appear Online above.</p>
         </div>
       </div>
     </div>

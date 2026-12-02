@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export SARISSA_DATA_DIR="${SARISSA_DATA_DIR:-/data}"
-mkdir -p "$SARISSA_DATA_DIR"
+export FAIRWAY_DATA_DIR="${FAIRWAY_DATA_DIR:-/data}"
+mkdir -p "$FAIRWAY_DATA_DIR"
 
-if [ "${SARISSA_DEV_NO_AUTH:-false}" = "true" ]; then
-  echo "[sarissa-central] Starting in SARISSA_DEV_NO_AUTH=true mode on :5000"
-  exec gunicorn -w 1 --threads 8 --bind 0.0.0.0:5000 --access-logfile - "sarissa.app:create_app()"
+if [ "${FAIRWAY_DEV_NO_AUTH:-false}" = "true" ]; then
+  echo "[fairway-central] Starting in FAIRWAY_DEV_NO_AUTH=true mode on :5000"
+  exec gunicorn -w 1 --threads 8 --bind 0.0.0.0:5000 --access-logfile - "fairway.app:create_app()"
 fi
 
 # Production OIDC mode via bundled oauth2-proxy
-for var in SARISSA_OIDC_ISSUER_URL SARISSA_OIDC_CLIENT_ID SARISSA_OIDC_CLIENT_SECRET; do
+for var in FAIRWAY_OIDC_ISSUER_URL FAIRWAY_OIDC_CLIENT_ID FAIRWAY_OIDC_CLIENT_SECRET; do
   if [ -z "${!var:-}" ]; then
-    echo "[sarissa-central] ERROR: $var must be set (or set SARISSA_DEV_NO_AUTH=true for local dev)" >&2
+    echo "[fairway-central] ERROR: $var must be set (or set FAIRWAY_DEV_NO_AUTH=true for local dev)" >&2
     exit 1
   fi
 done
 
-COOKIE_SECRET="${SARISSA_OIDC_COOKIE_SECRET:-}"
+COOKIE_SECRET="${FAIRWAY_OIDC_COOKIE_SECRET:-}"
 if [ -z "$COOKIE_SECRET" ]; then
-  SECRET_FILE="$SARISSA_DATA_DIR/.oauth2_cookie_secret"
+  SECRET_FILE="$FAIRWAY_DATA_DIR/.oauth2_cookie_secret"
   if [ -f "$SECRET_FILE" ]; then
     COOKIE_SECRET="$(cat "$SECRET_FILE")"
   else
@@ -29,14 +29,14 @@ if [ -z "$COOKIE_SECRET" ]; then
   fi
 fi
 
-PUBLIC_URL="${SARISSA_PUBLIC_URL:-http://localhost:5000}"
+PUBLIC_URL="${FAIRWAY_PUBLIC_URL:-http://localhost:5000}"
 PUBLIC_URL="${PUBLIC_URL%/}"
 COOKIE_SECURE="true"
 if [[ "$PUBLIC_URL" == http://* ]]; then
   COOKIE_SECURE="false"
 fi
 
-gunicorn -w 1 --threads 8 --bind 127.0.0.1:5001 --access-logfile - "sarissa.app:create_app()" &
+gunicorn -w 1 --threads 8 --bind 127.0.0.1:5001 --access-logfile - "fairway.app:create_app()" &
 GUNICORN_PID=$!
 
 # Wait briefly for Gunicorn socket before opening oauth2-proxy
@@ -51,9 +51,9 @@ PROXY_ARGS=(
   "--http-address=0.0.0.0:5000"
   "--upstream=http://127.0.0.1:5001"
   "--provider=oidc"
-  "--oidc-issuer-url=${SARISSA_OIDC_ISSUER_URL}"
-  "--client-id=${SARISSA_OIDC_CLIENT_ID}"
-  "--client-secret=${SARISSA_OIDC_CLIENT_SECRET}"
+  "--oidc-issuer-url=${FAIRWAY_OIDC_ISSUER_URL}"
+  "--client-id=${FAIRWAY_OIDC_CLIENT_ID}"
+  "--client-secret=${FAIRWAY_OIDC_CLIENT_SECRET}"
   "--redirect-url=${PUBLIC_URL}/oauth2/callback"
   "--cookie-secret=${COOKIE_SECRET}"
   "--cookie-secure=${COOKIE_SECURE}"
@@ -64,24 +64,24 @@ PROXY_ARGS=(
   "--reverse-proxy=true"
 )
 
-IFS=',' read -ra DOMAINS <<< "${SARISSA_OIDC_EMAIL_DOMAINS:-*}"
+IFS=',' read -ra DOMAINS <<< "${FAIRWAY_OIDC_EMAIL_DOMAINS:-*}"
 for d in "${DOMAINS[@]}"; do
   d_trim="$(echo "$d" | xargs)"
   [ -n "$d_trim" ] && PROXY_ARGS+=("--email-domain=${d_trim}")
 done
 
-if [ -n "${SARISSA_OIDC_ALLOWED_GROUPS:-}" ]; then
-  IFS=',' read -ra GROUPS <<< "$SARISSA_OIDC_ALLOWED_GROUPS"
+if [ -n "${FAIRWAY_OIDC_ALLOWED_GROUPS:-}" ]; then
+  IFS=',' read -ra GROUPS <<< "$FAIRWAY_OIDC_ALLOWED_GROUPS"
   for g in "${GROUPS[@]}"; do
     g_trim="$(echo "$g" | xargs)"
     [ -n "$g_trim" ] && PROXY_ARGS+=("--allowed-group=${g_trim}")
   done
 fi
 
-if [ -n "${SARISSA_OIDC_ALLOWED_EMAILS:-}" ]; then
-  EMAILS_FILE="/tmp/sarissa_allowed_emails.txt"
+if [ -n "${FAIRWAY_OIDC_ALLOWED_EMAILS:-}" ]; then
+  EMAILS_FILE="/tmp/fairway_allowed_emails.txt"
   : > "$EMAILS_FILE"
-  IFS=',' read -ra EMAILS <<< "$SARISSA_OIDC_ALLOWED_EMAILS"
+  IFS=',' read -ra EMAILS <<< "$FAIRWAY_OIDC_ALLOWED_EMAILS"
   for e in "${EMAILS[@]}"; do
     e_trim="$(echo "$e" | xargs)"
     [ -n "$e_trim" ] && echo "$e_trim" >> "$EMAILS_FILE"

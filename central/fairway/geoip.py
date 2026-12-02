@@ -54,7 +54,7 @@ class GeoIPIndex:
         tmp_path = self.tsv_gz_path + ".tmp"
         try:
             req = urllib.request.Request(
-                self.url, headers={"User-Agent": "sarissa-central/0.1"}
+                self.url, headers={"User-Agent": "fairway-central/0.1"}
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 with open(tmp_path, "wb") as out:

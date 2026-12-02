@@ -43,7 +43,7 @@
     <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
       <h2 class="text-sm font-semibold">Fleet Enrollment</h2>
       <div class="space-y-2">
-        <label class="text-xs text-base-content/60">SARISSA_ENROLL_TOKEN</label>
+        <label class="text-xs text-base-content/60">FAIRWAY_ENROLL_TOKEN</label>
         <div class="flex items-center gap-2">
           <input
             :type="showToken ? 'text' : 'password'"
@@ -122,7 +122,7 @@
             <input type="password" name="smtp_password" placeholder="Password (leave blank to keep)" class="input input-xs bg-base-100 border border-base-content/10">
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="sarissa@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
             <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" class="input input-xs bg-base-100 border border-base-content/10 font-mono">
           </div>
           <label class="label cursor-pointer justify-start gap-2 py-0">
@@ -151,11 +151,11 @@
   <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
     <div>
       <h2 class="text-sm font-semibold">Backup &amp; Configuration</h2>
-      <p class="text-xs text-base-content/55">Download an online SQLite snapshot of <code class="font-mono">sarissa.db</code> or export declarative YAML config.</p>
+      <p class="text-xs text-base-content/55">Download an online SQLite snapshot of <code class="font-mono">fairway.db</code> or export declarative YAML config.</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <a href="{{ url_for('ui.download_db_backup') }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
-        {{ icon('download', 'w-3.5 h-3.5') }} Download sarissa.db
+        {{ icon('download', 'w-3.5 h-3.5') }} Download fairway.db
       </a>
       <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-primary gap-1.5">
         {{ icon('download', 'w-3.5 h-3.5') }} Export YAML Config

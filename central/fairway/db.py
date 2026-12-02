@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from typing import Iterator
 
-SARISSA_SCHEMA = """
+FAIRWAY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY,
     name TEXT UNIQUE NOT NULL,
@@ -162,12 +162,12 @@ def _configure_conn(conn: sqlite3.Connection) -> sqlite3.Connection:
 
 
 class DatabaseManager:
-    """Thread-safe split SQLite WAL manager for sarissa.db and logs.db."""
+    """Thread-safe split SQLite WAL manager for fairway.db and logs.db."""
 
     def __init__(self, data_dir: str, initial_enroll_token: str = "") -> None:
         self.data_dir = data_dir
         os.makedirs(self.data_dir, exist_ok=True)
-        self.sarissa_path = os.path.join(self.data_dir, "sarissa.db")
+        self.fairway_path = os.path.join(self.data_dir, "fairway.db")
         self.logs_path = os.path.join(self.data_dir, "logs.db")
         self._local = threading.local()
         self._write_lock = threading.Lock()
@@ -183,11 +183,11 @@ class DatabaseManager:
             self._all_conns.append(conn)
         return conn
 
-    def get_sarissa_conn(self) -> sqlite3.Connection:
-        conn = getattr(self._local, "sarissa_conn", None)
+    def get_fairway_conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "fairway_conn", None)
         if conn is None:
-            conn = self._open_conn(self.sarissa_path)
-            self._local.sarissa_conn = conn
+            conn = self._open_conn(self.fairway_path)
+            self._local.fairway_conn = conn
         return conn
 
     def get_logs_conn(self) -> sqlite3.Connection:
@@ -198,10 +198,10 @@ class DatabaseManager:
         return conn
 
     @contextmanager
-    def sarissa_tx(self) -> Iterator[sqlite3.Connection]:
-        """Serialize write transactions to sarissa.db across threads."""
+    def fairway_tx(self) -> Iterator[sqlite3.Connection]:
+        """Serialize write transactions to fairway.db across threads."""
         with self._write_lock:
-            conn = self.get_sarissa_conn()
+            conn = self.get_fairway_conn()
             try:
                 yield conn
                 conn.commit()
@@ -222,8 +222,8 @@ class DatabaseManager:
                 raise
 
     def _init_schemas(self, initial_enroll_token: str) -> None:
-        with self.sarissa_tx() as conn:
-            conn.executescript(SARISSA_SCHEMA)
+        with self.fairway_tx() as conn:
+            conn.executescript(FAIRWAY_SCHEMA)
             defaults = {
                 "enroll_token": initial_enroll_token or ("enr_" + secrets.token_hex(24)),
                 "auto_approve_nodes": "true",
@@ -264,17 +264,17 @@ class DatabaseManager:
             conn.executescript(LOGS_SCHEMA)
 
     def get_setting(self, key: str, default: str = "") -> str:
-        conn = self.get_sarissa_conn()
+        conn = self.get_fairway_conn()
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else default
 
     def get_all_settings(self) -> dict[str, str]:
-        conn = self.get_sarissa_conn()
+        conn = self.get_fairway_conn()
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
         return {r["key"]: r["value"] for r in rows}
 
     def set_setting(self, key: str, value: str) -> None:
-        with self.sarissa_tx() as conn:
+        with self.fairway_tx() as conn:
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -282,7 +282,7 @@ class DatabaseManager:
             )
 
     def set_settings_bulk(self, pairs: dict[str, str]) -> None:
-        with self.sarissa_tx() as conn:
+        with self.fairway_tx() as conn:
             conn.executemany(
                 "INSERT INTO settings(key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -290,7 +290,7 @@ class DatabaseManager:
             )
 
     def is_empty_config(self) -> bool:
-        conn = self.get_sarissa_conn()
+        conn = self.get_fairway_conn()
         for table in ("blocklists", "url_rules", "scenarios", "allowlists"):
             row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
             if row and row[0] > 0:

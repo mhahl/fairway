@@ -1,47 +1,47 @@
-# Sarissa — Implementation Plan & Design Specification
+# Fairway — Implementation Plan & Design Specification
 
-> **Purpose:** Authoritative technical design and phased implementation plan for building **Sarissa** — an open-source, Caddy-native collaborative WAF & intrusion prevention system. Follow all constraints, contracts, schemas, and verification steps in this document strictly.
+> **Purpose:** Authoritative technical design and phased implementation plan for building **Fairway** — an open-source, Caddy-native collaborative WAF & intrusion prevention system. Follow all constraints, contracts, schemas, and verification steps in this document strictly.
 
 ---
 
 ## 1. Product Summary & Non-Negotiable Constraints
 
-**Sarissa** lets a fleet of Caddy reverse proxies act as a unified defensive perimeter reporting to and syncing from a single central server.
+**Fairway** lets a fleet of Caddy reverse proxies act as a unified defensive perimeter reporting to and syncing from a single central server.
 
 ### Non-Negotiable Invariants
-1. **Zero hot-path network calls in Caddy:** All allowlist, IP/CIDR blocklist, and URL/header rule checks MUST execute lock-free against in-memory structures (`atomic.Pointer`). Never call `sarissa-central` synchronously while handling an HTTP request.
-2. **Fail-open resilience:** If `sarissa-central` is unreachable at startup or mid-operation, Caddy MUST keep serving traffic using its last known cached state (or allow all if cold-started) and retry enrollment/sync in the background with exponential backoff.
+1. **Zero hot-path network calls in Caddy:** All allowlist, IP/CIDR blocklist, and URL/header rule checks MUST execute lock-free against in-memory structures (`atomic.Pointer`). Never call `fairway-central` synchronously while handling an HTTP request.
+2. **Fail-open resilience:** If `fairway-central` is unreachable at startup or mid-operation, Caddy MUST keep serving traffic using its last known cached state (or allow all if cold-started) and retry enrollment/sync in the background with exponential backoff.
 3. **URL & metadata detection ONLY — NO request body inspection:** Never read, buffer, or parse HTTP request bodies in Caddy. Detection inspects only client IP, host, method, path, query string, User-Agent, headers, and response status/latency.
 4. **Always exempt ACME challenges:** `/.well-known/acme-challenge/*` MUST bypass blocking on every Caddy node so Let's Encrypt HTTP-01 renewals can never fail.
-5. **Drop-in Caddy ergonomics:** Adding Sarissa to an existing Caddy deployment requires only swapping to the `sarissa-caddy` container, setting 3 environment variables (`SARISSA_URL`, `SARISSA_ENROLL_TOKEN`, `SARISSA_NODE_NAME`), and adding `sarissa` to site blocks in `Caddyfile`. No extra Docker volumes (credentials live inside Caddy's `/data` volume).
-6. **Single-container central stack:** `sarissa-central` runs **Flask + Gunicorn (`-w 1 --threads 8`) + split SQLite WAL (`sarissa.db` + `logs.db`) + bundled `oauth2-proxy` + HTMX + Alpine.js + DaisyUI**. Do NOT introduce Redis, PostgreSQL, Celery, RabbitMQ, or a runtime Node.js server.
-7. **Zero external CDN dependencies at runtime:** All Web UI assets (compiled Tailwind + DaisyUI CSS, HTMX, Alpine.js, Chart.js) MUST be vendored inside `central/sarissa/static/`.
-8. **Single Admin role via `oauth2-proxy` OIDC:** Web UI routes are protected by bundled `oauth2-proxy` (1 role: Admin). `/api/v1/*` routes bypass `oauth2-proxy` (`--skip-auth-regex=^/api/v1/`) and authenticate via Sarissa node tokens/keys. Flask MUST reject unauthenticated UI requests that did not arrive via local `oauth2-proxy` (unless `SARISSA_DEV_NO_AUTH=true`).
+5. **Drop-in Caddy ergonomics:** Adding Fairway to an existing Caddy deployment requires only swapping to the `fairway-caddy` container, setting 3 environment variables (`FAIRWAY_URL`, `FAIRWAY_ENROLL_TOKEN`, `FAIRWAY_NODE_NAME`), and adding `fairway` to site blocks in `Caddyfile`. No extra Docker volumes (credentials live inside Caddy's `/data` volume).
+6. **Single-container central stack:** `fairway-central` runs **Flask + Gunicorn (`-w 1 --threads 8`) + split SQLite WAL (`fairway.db` + `logs.db`) + bundled `oauth2-proxy` + HTMX + Alpine.js + DaisyUI**. Do NOT introduce Redis, PostgreSQL, Celery, RabbitMQ, or a runtime Node.js server.
+7. **Zero external CDN dependencies at runtime:** All Web UI assets (compiled Tailwind + DaisyUI CSS, HTMX, Alpine.js, Chart.js) MUST be vendored inside `central/fairway/static/`.
+8. **Single Admin role via `oauth2-proxy` OIDC:** Web UI routes are protected by bundled `oauth2-proxy` (1 role: Admin). `/api/v1/*` routes bypass `oauth2-proxy` (`--skip-auth-regex=^/api/v1/`) and authenticate via Fairway node tokens/keys. Flask MUST reject unauthenticated UI requests that did not arrive via local `oauth2-proxy` (unless `FAIRWAY_DEV_NO_AUTH=true`).
 
 ---
 
 ## 2. Repository Structure (Monorepo — Apache 2.0 / MIT)
 
 ```text
-sarissa/
+fairway/
 ├── PLAN.md                        # This specification
 ├── LICENSE                        # Apache 2.0 (or MIT)
 ├── README.md                      # Quickstart, architecture, Caddyfile & OIDC docs
-├── docker-compose.yml             # Local demo stack (central + sample sarissa-caddy + echo upstream)
+├── docker-compose.yml             # Local demo stack (central + sample fairway-caddy + echo upstream)
 ├── .github/
 │   └── workflows/
 │       └── images.yml             # CI tests + GHCR matrix (central + caddy base/cloudflare/desec)
 ├── caddy/                         # Go Caddy v2 module + custom container build
-│   ├── go.mod                     # module github.com/<org>/sarissa/caddy
+│   ├── go.mod                     # module github.com/<org>/fairway/caddy
 │   ├── go.sum
 │   ├── plugin.go                  # Caddy App singleton + HTTP middleware + auto directive order
 │   ├── config.go                  # Env var & Caddyfile config parsing + public/private URL TLS check
-│   ├── enroll.go                  # First-boot enrollment + /data/sarissa/credentials.json persistence
+│   ├── enroll.go                  # First-boot enrollment + /data/fairway/credentials.json persistence
 │   ├── sync.go                    # 15s ETag/gzip sync loop + heartbeat headers + atomic state swap
 │   ├── matcher.go                 # Lock-free netip/bart CIDR trie + URL normalizer + RE2 rule matcher
 │   ├── clientip.go                # Real IP resolution (Caddy trusted_proxies + synced trusted_proxies)
 │   ├── events.go                  # Zero-copy ResponseWriter status hook + ring buffer + 5s gzip flusher
-│   ├── blockpage.go               # 403 HTML/JSON/plain renderer + sr-<8hex> Reference ID generator
+│   ├── blockpage.go               # 403 HTML/JSON/plain renderer + fw-<8hex> Reference ID generator
 │   ├── plugin_test.go             # Unit & race tests (IP, URL normalization, matcher, sync, flusher)
 │   └── Dockerfile                 # Multi-stage xcaddy builder (supports EXTRA_PLUGINS build-arg)
 └── central/                       # Flask + HTMX + SQLite + bundled oauth2-proxy
@@ -60,11 +60,11 @@ sarissa/
     │   ├── test_geoip.py          # IPtoASN binary search lookups
     │   ├── test_yaml_io.py        # YAML import/export round-trip
     │   └── test_ui.py             # Auth guard + HTMX/page smoke tests
-    └── sarissa/
+    └── fairway/
         ├── __init__.py
         ├── app.py                 # Flask app factory, OIDC header guard, background thread startup
         ├── config.py              # Env config parsing & defaults
-        ├── db.py                  # Split SQLite WAL connection helpers (sarissa.db + logs.db) + migrations
+        ├── db.py                  # Split SQLite WAL connection helpers (fairway.db + logs.db) + migrations
         ├── api.py                 # Blueprint: /api/v1/nodes/enroll, /api/v1/sync, /api/v1/events
         ├── ui.py                  # Blueprint: CrowdSec-style console pages + HTMX partials + modals
         ├── engine.py              # RAM sliding windows, URL rule counting, progressive & /24 escalation
@@ -91,56 +91,56 @@ sarissa/
             │   ├── htmx.min.js
             │   ├── alpine.min.js
             │   └── chart.umd.min.js
-            └── sarissa.svg        # Logo mark
+            └── fairway.svg        # Logo mark
 ```
 
 ---
 
-## 3. Edge Node Specification (`sarissa-caddy`)
+## 3. Edge Node Specification (`fairway-caddy`)
 
 ### 3.1 Configuration & Caddyfile Interface
 
 **Environment Variables:**
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `SARISSA_URL` | Yes | — | Base URL of `sarissa-central` (e.g., `https://sarissa.example.com` or `http://10.0.0.5:5000`). |
-| `SARISSA_ENROLL_TOKEN` | Yes | — | Fleet enrollment token from `sarissa-central`. |
-| `SARISSA_NODE_NAME` | Yes | hostname | Unique readable name for this Caddy instance (e.g., `edge-eu-01`). |
-| `SARISSA_SYNC_INTERVAL` | No | `15s` | Polling interval for `GET /api/v1/sync`. |
-| `SARISSA_FLUSH_INTERVAL` | No | `5s` | Maximum interval before flushing buffered access logs to `POST /api/v1/events`. |
-| `SARISSA_BLOCK_MODE` | No | `html` | `html` (minimal page + Ref ID for browsers, JSON for APIs), `plain` (text `403`), or `custom_status`. |
-| `SARISSA_BLOCK_STATUS` | No | `403` | HTTP status code returned on block. |
-| `SARISSA_DRY_RUN` | No | `false` | Node-wide dry-run override (log & report matches without blocking). |
-| `SARISSA_ALLOW_INSECURE_HTTP` | No | `false` | If `false`, plain `http://` is allowed ONLY for loopback, RFC1918 (`10/8`, `172.16/12`, `192.168/16`), ULA IPv6 (`fc00::/7`), and Tailscale CGNAT (`100.64.0.0/10`); public HTTP URLs log a fatal config warning/error unless explicitly enabled. |
+| `FAIRWAY_URL` | Yes | — | Base URL of `fairway-central` (e.g., `https://fairway.example.com` or `http://10.0.0.5:5000`). |
+| `FAIRWAY_ENROLL_TOKEN` | Yes | — | Fleet enrollment token from `fairway-central`. |
+| `FAIRWAY_NODE_NAME` | Yes | hostname | Unique readable name for this Caddy instance (e.g., `edge-eu-01`). |
+| `FAIRWAY_SYNC_INTERVAL` | No | `15s` | Polling interval for `GET /api/v1/sync`. |
+| `FAIRWAY_FLUSH_INTERVAL` | No | `5s` | Maximum interval before flushing buffered access logs to `POST /api/v1/events`. |
+| `FAIRWAY_BLOCK_MODE` | No | `html` | `html` (minimal page + Ref ID for browsers, JSON for APIs), `plain` (text `403`), or `custom_status`. |
+| `FAIRWAY_BLOCK_STATUS` | No | `403` | HTTP status code returned on block. |
+| `FAIRWAY_DRY_RUN` | No | `false` | Node-wide dry-run override (log & report matches without blocking). |
+| `FAIRWAY_ALLOW_INSECURE_HTTP` | No | `false` | If `false`, plain `http://` is allowed ONLY for loopback, RFC1918 (`10/8`, `172.16/12`, `192.168/16`), ULA IPv6 (`fc00::/7`), and Tailscale CGNAT (`100.64.0.0/10`); public HTTP URLs log a fatal config warning/error unless explicitly enabled. |
 
 **Caddyfile Usage:**
 ```caddyfile
 # Standard protection (uses env vars automatically; zero global config required)
 example.com {
-    sarissa
+    fairway
     reverse_proxy app:8080
 }
 
 # Per-site overrides
 staging.example.com {
-    sarissa dry_run
+    fairway dry_run
     reverse_proxy staging:8080
 }
 
 health.example.com {
-    sarissa off
+    fairway off
     respond "ok" 200
 }
 ```
-- **Automatic Directive Order:** In `init()`, call `httpcaddyfile.RegisterDirectiveOrder("sarissa", httpcaddyfile.Before, "header")`. This ensures `sarissa` runs before `header`, `encode`, `redir`, `rewrite`, `basic_auth`, `reverse_proxy`, and `file_server` without requiring a user-written `order` block.
-- **App Singleton (`caddy.App`):** Register module ID `sarissa` (App) and `http.handlers.sarissa` (MiddlewareHandler). All `sarissa` site handlers obtain the shared `sarissa` App via `ctx.App("sarissa")` so there is only **1** enrollment state, **1** sync goroutine, **1** flusher goroutine, and **1** in-memory `MatcherState` regardless of how many sites are in the `Caddyfile`.
+- **Automatic Directive Order:** In `init()`, call `httpcaddyfile.RegisterDirectiveOrder("fairway", httpcaddyfile.Before, "header")`. This ensures `fairway` runs before `header`, `encode`, `redir`, `rewrite`, `basic_auth`, `reverse_proxy`, and `file_server` without requiring a user-written `order` block.
+- **App Singleton (`caddy.App`):** Register module ID `fairway` (App) and `http.handlers.fairway` (MiddlewareHandler). All `fairway` site handlers obtain the shared `fairway` App via `ctx.App("fairway")` so there is only **1** enrollment state, **1** sync goroutine, **1** flusher goroutine, and **1** in-memory `MatcherState` regardless of how many sites are in the `Caddyfile`.
 
 ### 3.2 Enrollment & Credential Persistence (`enroll.go`)
-- Credentials path: `filepath.Join(caddy.AppDataDir(), "sarissa", "credentials.json")` (resolves to `/data/sarissa/credentials.json` inside standard Caddy containers).
+- Credentials path: `filepath.Join(caddy.AppDataDir(), "fairway", "credentials.json")` (resolves to `/data/fairway/credentials.json` inside standard Caddy containers).
 - Stored JSON:
   ```json
   {
-    "central_url": "https://sarissa.example.com",
+    "central_url": "https://fairway.example.com",
     "node_id": "nd_01JXYZ...",
     "node_name": "edge-eu-01",
     "api_key": "sk_node_..."
@@ -150,12 +150,12 @@ health.example.com {
   1. If `credentials.json` exists AND its `central_url` and `node_name` match current env vars, load `api_key` and start syncing.
   2. Otherwise, call `POST /api/v1/nodes/enroll` with `{enroll_token, node_name, caddy_version, plugin_version}`.
   3. On `200 OK`, write `credentials.json` atomically (`0600`) and start syncing.
-  4. If `/sync` returns `401 Unauthorized` (e.g., node key rotated or DB recreated) AND `SARISSA_ENROLL_TOKEN` is present, retry enrollment with exponential backoff (capped at `5m`). If central returns `403 Forbidden` (explicitly revoked or pending approval), log clearly and continue fail-open polling at `60s` intervals until approved.
+  4. If `/sync` returns `401 Unauthorized` (e.g., node key rotated or DB recreated) AND `FAIRWAY_ENROLL_TOKEN` is present, retry enrollment with exponential backoff (capped at `5m`). If central returns `403 Forbidden` (explicitly revoked or pending approval), log clearly and continue fail-open polling at `60s` intervals until approved.
 
 ### 3.3 Real Client IP Resolution (`clientip.go`)
 1. Start from the direct TCP peer IP (`net.SplitHostPort(r.RemoteAddr)`).
 2. Check Caddy's built-in resolved client IP (`caddyhttp.GetVar(r.Context(), caddyhttp.ClientIPVarKey)`). If Caddy's `trusted_proxies` already resolved a different valid IP, prefer it.
-3. Otherwise, check if the direct peer IP matches Sarissa's synced `trusted_proxies` CIDR trie (e.g., Cloudflare IPs synced from central):
+3. Otherwise, check if the direct peer IP matches Fairway's synced `trusted_proxies` CIDR trie (e.g., Cloudflare IPs synced from central):
    - If matched, check `CF-Connecting-IP` first (validate as single `netip.Addr`).
    - Next, inspect `X-Forwarded-For` right-to-left, skipping any IP inside `trusted_proxies`, and pick the first untrusted `netip.Addr`.
 4. If the direct peer is NOT a trusted proxy, **always** ignore `CF-Connecting-IP` / `X-Forwarded-For` to prevent spoofing.
@@ -186,7 +186,7 @@ Per-request sequence in `ServeHTTP`:
 4. Check `allowlisted := state != nil && state.IsAllowlisted(clientIP)`.
 5. If `!allowlisted && state != nil`:
    - Check `state.IsBanned(clientIP)`:
-     - If banned and `!effectiveDryRun`: generate `refID := newRefID()` (`sr-` + 8 lowercase hex chars from `crypto/rand`), write block response (`blockpage.go`), increment atomic `blockedDelta`, enqueue `AccessEvent{action: "blocked", rule_id: "", status: blockStatus, ref_id: refID}`, return `nil`.
+     - If banned and `!effectiveDryRun`: generate `refID := newRefID()` (`fw-` + 8 lowercase hex chars from `crypto/rand`), write block response (`blockpage.go`), increment atomic `blockedDelta`, enqueue `AccessEvent{action: "blocked", rule_id: "", status: blockStatus, ref_id: refID}`, return `nil`.
      - If banned and `effectiveDryRun`: tag event `action: "dry_run_block"`, continue.
    - Evaluate `state.MatchURLRule(host, method, rawPath, cleanPath, rawQuery, decodedQuery, userAgent)`:
      - If matched:
@@ -196,17 +196,17 @@ Per-request sequence in `ServeHTTP`:
 7. Record `start := time.Now()`, call `err := next.ServeHTTP(rec, r)`, compute `latencyMs`.
 8. Non-blockingly enqueue `AccessEvent` into bounded channel `eventsCh` (capacity `8192`):
    - If full, increment atomic dropped counter and drop (never block `ServeHTTP`).
-9. **Flusher goroutine:** Drains `eventsCh` every `SARISSA_FLUSH_INTERVAL` (`5s`) or when batch hits `250` items, gzip-compresses JSON, and POSTs to `/api/v1/events` with a `10s` HTTP timeout.
+9. **Flusher goroutine:** Drains `eventsCh` every `FAIRWAY_FLUSH_INTERVAL` (`5s`) or when batch hits `250` items, gzip-compresses JSON, and POSTs to `/api/v1/events` with a `10s` HTTP timeout.
 10. **Block Response (`blockpage.go`):**
-    - Inspect `Accept` header: if it prefers `text/html` and `SARISSA_BLOCK_MODE == "html"`, serve a clean minimal dark-styled HTML page (`403 Forbidden`, short non-leaking message, `Reference ID: sr-xxxxxxxx`).
-    - If API/JSON client (`Accept: application/json` or non-HTML), return `{"error":"forbidden","ref":"sr-xxxxxxxx"}` with `Content-Type: application/json`.
+    - Inspect `Accept` header: if it prefers `text/html` and `FAIRWAY_BLOCK_MODE == "html"`, serve a clean minimal dark-styled HTML page (`403 Forbidden`, short non-leaking message, `Reference ID: fw-xxxxxxxx`).
+    - If API/JSON client (`Accept: application/json` or non-HTML), return `{"error":"forbidden","ref":"fw-xxxxxxxx"}` with `Content-Type: application/json`.
     - Never leak internal rule names or regexes in the block response.
 
 ---
 
 ## 4. Wire API Contract (`/api/v1/*`)
 
-All `/api/v1/*` routes bypass `oauth2-proxy` and enforce Sarissa's own authentication & rate limiting.
+All `/api/v1/*` routes bypass `oauth2-proxy` and enforce Fairway's own authentication & rate limiting.
 
 ### 4.1 `POST /api/v1/nodes/enroll`
 - **Rate limit:** Max 10 failed attempts per source IP per 5 minutes (in-memory limiter returning `429 Too Many Requests`).
@@ -238,9 +238,9 @@ All `/api/v1/*` routes bypass `oauth2-proxy` and enforce Sarissa's own authentic
   - Unknown key → `401 Unauthorized`.
   - Node status `pending` or `revoked` → `403 Forbidden` with `{"status": "<pending|revoked>"}`.
 - **Heartbeat Headers (optional, parsed on every poll including `304`):**
-  - `X-Sarissa-Blocked-Delta: <int>`
-  - `X-Sarissa-Requests-Delta: <int>`
-  - Updates `nodes.last_seen`, `nodes.total_blocked`, `nodes.total_requests` in RAM (flushed periodically to `sarissa.db` every 30s to minimize SQLite writes).
+  - `X-Fairway-Blocked-Delta: <int>`
+  - `X-Fairway-Requests-Delta: <int>`
+  - Updates `nodes.last_seen`, `nodes.total_blocked`, `nodes.total_requests` in RAM (flushed periodically to `fairway.db` every 30s to minimize SQLite writes).
 - **Caching:**
   - Compare request `If-None-Match` against `SyncCache.etag`. If equal → return `304 Not Modified` immediately.
   - Otherwise return pre-serialized, pre-gzipped bytes from `SyncCache` (`Content-Encoding: gzip`, `ETag: "<etag>"`, `Content-Type: application/json`).
@@ -288,7 +288,7 @@ All `/api/v1/*` routes bypass `oauth2-proxy` and enforce Sarissa's own authentic
         "ua": "python-requests/2.32",
         "rule_id": "rule_env_probe",
         "action": "blocked",
-        "ref_id": "sr-9a4f2c1b"
+        "ref_id": "fw-9a4f2c1b"
       }
     ]
   }
@@ -301,49 +301,49 @@ All `/api/v1/*` routes bypass `oauth2-proxy` and enforce Sarissa's own authentic
 
 ---
 
-## 5. Central Server Specification (`sarissa-central`)
+## 5. Central Server Specification (`fairway-central`)
 
 ### 5.1 Single-Container Runtime & `oauth2-proxy` Auth Boundary
 
-**Environment Variables (`sarissa-central`):**
+**Environment Variables (`fairway-central`):**
 | Variable | Default | Description |
 |---|---|---|
-| `SARISSA_DATA_DIR` | `/data` | Directory holding `sarissa.db`, `logs.db`, and cached `ip2asn.tsv.gz`. |
-| `SARISSA_SEED_FILE` | `/app/seed/defaults.yaml` | Optional YAML seed loaded on first boot (empty DB). |
-| `SARISSA_PUBLIC_URL` | `http://localhost:5000` | Displayed in the UI's "Add Node" copy-paste snippet & used for OIDC redirect URL. |
-| `SARISSA_OIDC_ISSUER_URL` | — | OIDC provider discovery URL (e.g., `https://auth.example.com/application/o/sarissa/`). |
-| `SARISSA_OIDC_CLIENT_ID` | — | OIDC client ID. |
-| `SARISSA_OIDC_CLIENT_SECRET` | — | OIDC client secret. |
-| `SARISSA_OIDC_COOKIE_SECRET` | auto/env | 32-byte base64 secret for `oauth2-proxy` cookies (persist or pass via env). |
-| `SARISSA_OIDC_ALLOWED_GROUPS` | — | Optional comma-separated OIDC groups allowed Admin access. |
-| `SARISSA_OIDC_EMAIL_DOMAINS` | `*` | Optional allowed email domains for `oauth2-proxy`. |
-| `SARISSA_OIDC_ALLOWED_EMAILS` | — | Optional comma-separated explicit allowed admin email addresses. |
-| `SARISSA_DEV_NO_AUTH` | `false` | Local dev/testing escape hatch: skips `oauth2-proxy` and binds Flask directly to `:5000` as `dev@localhost` Admin. |
+| `FAIRWAY_DATA_DIR` | `/data` | Directory holding `fairway.db`, `logs.db`, and cached `ip2asn.tsv.gz`. |
+| `FAIRWAY_SEED_FILE` | `/app/seed/defaults.yaml` | Optional YAML seed loaded on first boot (empty DB). |
+| `FAIRWAY_PUBLIC_URL` | `http://localhost:5000` | Displayed in the UI's "Add Node" copy-paste snippet & used for OIDC redirect URL. |
+| `FAIRWAY_OIDC_ISSUER_URL` | — | OIDC provider discovery URL (e.g., `https://auth.example.com/application/o/fairway/`). |
+| `FAIRWAY_OIDC_CLIENT_ID` | — | OIDC client ID. |
+| `FAIRWAY_OIDC_CLIENT_SECRET` | — | OIDC client secret. |
+| `FAIRWAY_OIDC_COOKIE_SECRET` | auto/env | 32-byte base64 secret for `oauth2-proxy` cookies (persist or pass via env). |
+| `FAIRWAY_OIDC_ALLOWED_GROUPS` | — | Optional comma-separated OIDC groups allowed Admin access. |
+| `FAIRWAY_OIDC_EMAIL_DOMAINS` | `*` | Optional allowed email domains for `oauth2-proxy`. |
+| `FAIRWAY_OIDC_ALLOWED_EMAILS` | — | Optional comma-separated explicit allowed admin email addresses. |
+| `FAIRWAY_DEV_NO_AUTH` | `false` | Local dev/testing escape hatch: skips `oauth2-proxy` and binds Flask directly to `:5000` as `dev@localhost` Admin. |
 
 **`entrypoint.sh` Process Supervision:**
-- If `SARISSA_DEV_NO_AUTH=true`: exec `gunicorn -w 1 --threads 8 --bind 0.0.0.0:5000 --access-logfile - "sarissa.app:create_app()"`.
+- If `FAIRWAY_DEV_NO_AUTH=true`: exec `gunicorn -w 1 --threads 8 --bind 0.0.0.0:5000 --access-logfile - "fairway.app:create_app()"`.
 - Otherwise (default production mode):
-  - Verify `SARISSA_OIDC_ISSUER_URL`, `SARISSA_OIDC_CLIENT_ID`, `SARISSA_OIDC_CLIENT_SECRET` are set (fail fast with clear error if missing).
-  - Start `gunicorn -w 1 --threads 8 --bind 127.0.0.1:5001 "sarissa.app:create_app()"` in background.
+  - Verify `FAIRWAY_OIDC_ISSUER_URL`, `FAIRWAY_OIDC_CLIENT_ID`, `FAIRWAY_OIDC_CLIENT_SECRET` are set (fail fast with clear error if missing).
+  - Start `gunicorn -w 1 --threads 8 --bind 127.0.0.1:5001 "fairway.app:create_app()"` in background.
   - Start `oauth2-proxy` on `0.0.0.0:5000` forwarding to `http://127.0.0.1:5001` with:
     - `--provider=oidc`
-    - `--oidc-issuer-url="$SARISSA_OIDC_ISSUER_URL"`
-    - `--client-id="$SARISSA_OIDC_CLIENT_ID"`
-    - `--client-secret="$SARISSA_OIDC_CLIENT_SECRET"`
-    - `--redirect-url="${SARISSA_PUBLIC_URL}/oauth2/callback"`
+    - `--oidc-issuer-url="$FAIRWAY_OIDC_ISSUER_URL"`
+    - `--client-id="$FAIRWAY_OIDC_CLIENT_ID"`
+    - `--client-secret="$FAIRWAY_OIDC_CLIENT_SECRET"`
+    - `--redirect-url="${FAIRWAY_PUBLIC_URL}/oauth2/callback"`
     - `--cookie-secret=...`
     - `--skip-auth-regex=^/api/v1/`
     - `--skip-auth-regex=^/healthz$`
     - `--pass-user-headers=true`
     - `--set-xauthrequest=true`
     - `--reverse-proxy=true`
-    - `--email-domain="${SARISSA_OIDC_EMAIL_DOMAINS:-*}"` (plus `--allowed-group` / `--authenticated-emails-file` if configured).
+    - `--email-domain="${FAIRWAY_OIDC_EMAIL_DOMAINS:-*}"` (plus `--allowed-group` / `--authenticated-emails-file` if configured).
   - Trap `SIGTERM`/`SIGINT` and wait so if either process exits, the container exits cleanly.
 
 **Flask Request Guard (`app.py`):**
 - Routes under `/api/v1/*` and `/healthz`: handled by API Bearer/enroll auth (not OIDC).
 - All UI routes (`/*`):
-  - If `SARISSA_DEV_NO_AUTH=true`: set `g.admin_user = "dev@localhost"`.
+  - If `FAIRWAY_DEV_NO_AUTH=true`: set `g.admin_user = "dev@localhost"`.
   - Else: verify `request.remote_addr in ("127.0.0.1", "::1")` AND read `X-Forwarded-Email` or `X-Forwarded-User`. If missing → return `401 Unauthorized` (prevents header spoofing even if someone misconfigures ports).
   - Enforce CSRF protection on all state-mutating UI POST/DELETE requests (signed CSRF token in session/meta tag + `HX-Request` check).
 
@@ -359,7 +359,7 @@ PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 ```
 
-#### Database 1: `/data/sarissa.db`
+#### Database 1: `/data/fairway.db`
 ```sql
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY,
@@ -714,9 +714,9 @@ allowlists:
 The UI MUST feel like a polished, modern security operations console modeled directly off **CrowdSec Console** — dark-first, information-dense without clutter, razor-sharp hairline borders, subtle indigo accents, monospace technical identifiers, and instant HTMX interactions. Do **not** ship a generic default DaisyUI starter look.
 
 ### 6.1 Visual Design System & Custom DaisyUI Themes (`tailwind.config.js`)
-Define two custom DaisyUI themes — **`sarissa-dark` (default)** and **`sarissa-light`** — persisted via `localStorage` with an Alpine.js toggle in the sidebar footer:
+Define two custom DaisyUI themes — **`fairway-dark` (default)** and **`fairway-light`** — persisted via `localStorage` with an Alpine.js toggle in the sidebar footer:
 
-| Token | `sarissa-dark` (Default) | `sarissa-light` | Usage |
+| Token | `fairway-dark` (Default) | `fairway-light` | Usage |
 |---|---|---|---|
 | `base-300` (Canvas) | `#0b0f19` | `#f1f5f9` | Main app background |
 | `base-200` (Chrome) | `#101626` | `#f8fafc` | Sidebar, sticky topbar, table headers |
@@ -731,12 +731,12 @@ Define two custom DaisyUI themes — **`sarissa-dark` (default)** and **`sarissa
 **Surface & Typography Rules:**
 - **Borders over heavy shadows:** Cards and panels use `border border-base-content/10 rounded-xl` with subtle hover elevation (`hover:border-primary/40 transition-colors`) rather than heavy drop shadows.
 - **Soft semantic pills:** Badges use tinted translucent fills (`bg-error/15 text-error border border-error/25`, `bg-success/15 text-success border border-success/25`, `bg-primary/15 text-primary border border-primary/25`) instead of harsh solid neon badges.
-- **Typography:** Clean geometric sans (`Inter`, vendored `.woff2` or system sans fallback) for prose & headings (`text-[11px] font-semibold uppercase tracking-wider text-base-content/50` for table/section labels). Use **monospace + `tabular-nums`** (`font-mono tabular-nums`) on **all** IPs, CIDRs, ASNs, URLs, HTTP status codes, Reference IDs (`sr-...`), timestamps, durations, and KPI counters so HTMX refreshes never jitter horizontally.
+- **Typography:** Clean geometric sans (`Inter`, vendored `.woff2` or system sans fallback) for prose & headings (`text-[11px] font-semibold uppercase tracking-wider text-base-content/50` for table/section labels). Use **monospace + `tabular-nums`** (`font-mono tabular-nums`) on **all** IPs, CIDRs, ASNs, URLs, HTTP status codes, Reference IDs (`fw-...`), timestamps, durations, and KPI counters so HTMX refreshes never jitter horizontally.
 - **Icons:** Consistent inline **Lucide SVG** icons (`w-4 h-4 stroke-[1.75]`) across nav items, scenario categories, status dots, and action buttons (no mixed icon packs or raw ASCII arrows).
 
 ### 6.2 Application Shell (CrowdSec Console Layout)
 - **Collapsible Left Sidebar (`w-64` desktop, collapsible to `w-16` icon rail, DaisyUI drawer on mobile):**
-  - Top header: Sarissa spear/shield SVG mark (`sarissa.svg`) + wordmark + subtle version badge.
+  - Top header: Fairway spear/shield SVG mark (`fairway.svg`) + wordmark + subtle version badge.
   - Grouped CrowdSec-style navigation sections:
     - **MONITORING:** `Overview`, `Alerts` (live 24h count pill), `Access Logs`
     - **PROTECTION:** `Decisions` (active manual/behavioral count pill), `Blocklists`, `Rules & Scenarios`
@@ -745,7 +745,7 @@ Define two custom DaisyUI themes — **`sarissa-dark` (default)** and **`sarissa
   - Bottom footer: OIDC Admin avatar circle (initials) + email (`X-Forwarded-Email`) + `Admin` pill + Dark/Light toggle + Sign Out button (`/oauth2/sign_out`).
 - **Sticky Glassmorphic Topbar (`h-14 backdrop-blur bg-base-200/80 border-b border-base-content/10`):**
   - Left: Current page title & breadcrumb.
-  - Center: Global quick-search bar (`/` keyboard shortcut via Alpine.js) that jumps straight to matching IP/CIDR, Host, or `sr-...` Reference ID across Alerts, Decisions, and Access Logs.
+  - Center: Global quick-search bar (`/` keyboard shortcut via Alpine.js) that jumps straight to matching IP/CIDR, Host, or `fw-...` Reference ID across Alerts, Decisions, and Access Logs.
   - Right: Segmented time-range switcher (`1h` / `24h` / `7d`) on analytics views + live **Fleet Sync Status** pill (pulsing emerald dot `Fleet Synced · ETag v482`, or amber dot if any node is stale/offline).
 - **Global Micro-Interactions:**
   - **Toast notifications:** Fixed bottom-right Alpine.js toast stack driven by Flask response header `HX-Trigger: {"showToast": {"message": "...", "level": "success|warning|error"}}` (e.g., on Ban, Unban, Sync Now, Save Rule, Copy Snippet).
@@ -765,20 +765,20 @@ Define two custom DaisyUI themes — **`sarissa-dark` (default)** and **`sarissa
      - **Target:** `node_name` pill + targeted `host`.
      - **Hits & Status:** Event count pill + live ban status badge (`Banned · 3h 42m left`, `Expired`, or `Dry-Run`) + relative timestamp (`2m ago`, exact UTC tooltip on hover).
    - **Right-Hand Slide-Over Drawer (`GET /partials/alerts/<id>`, `max-w-xl`, backdrop blur):**
-     - Mirrors CrowdSec Console's incident panel: Attacker IP/Country/ASN header card, quick action toolbar (**Ban / Extend**, **Unban**, **Allowlist IP**, **View Logs for IP**), metadata grid (Scenario, Node, Host, First/Last Seen, monospace User-Agent box), and a scrollable list of captured offending URLs + query strings + HTTP status pills + copyable `sr-...` Reference IDs.
+     - Mirrors CrowdSec Console's incident panel: Attacker IP/Country/ASN header card, quick action toolbar (**Ban / Extend**, **Unban**, **Allowlist IP**, **View Logs for IP**), metadata grid (Scenario, Node, Host, First/Last Seen, monospace User-Agent box), and a scrollable list of captured offending URLs + query strings + HTTP status pills + copyable `fw-...` Reference IDs.
 3. **`GET /decisions` (Active Decisions):**
    - Segmented CrowdSec-style tabs: **Active Bans (`Manual & Behavioral`)** (default) vs **Blocklist Entries** (searchable, paginated).
    - Quick filter chips (`All`, `Manual`, `URL Rule`, `Scenario`) + instant IP/CIDR search.
    - Rows show Target IP/CIDR (monospace) + Country flag & ASN, Source/Scenario badge, Offense count (`2×`), Remaining TTL pill (`23h 12m` or `Permanent`), and 1-click **Revoke / Unban** button with smooth HTMX row removal + toast.
    - **+ Add Manual Ban** modal (`target IP/CIDR`, preset duration chips `1h / 4h / 24h / 7d / Permanent`, `reason`).
 4. **`GET /logs` (Access Logs Explorer):**
-   - Queries `logs.db` with instant HTMX filter bar: search `q` (IP, Path, or `sr-...` Reference ID), Host, Node, Status pills (`All`, `2xx`, `4xx`, `5xx`, `403`), Action (`All`, `Blocked`, `Dry-Run`, `Allowed`), plus a **Live Tail (5s)** toggle switch with pulsing indicator.
+   - Queries `logs.db` with instant HTMX filter bar: search `q` (IP, Path, or `fw-...` Reference ID), Host, Node, Status pills (`All`, `2xx`, `4xx`, `5xx`, `403`), Action (`All`, `Blocked`, `Dry-Run`, `Allowed`), plus a **Live Tail (5s)** toggle switch with pulsing indicator.
    - Color-coded HTTP method + status pills, monospace path/query (truncated with full tooltip/expand), latency (`ms`), Country flag + IP, Reference ID copy pill, and hover/inline 1-click **Ban IP** / **Allowlist** buttons.
 5. **`GET /nodes` (Security Engines / Caddy Fleet):**
-   - Fleet health summary strip + table/cards showing: pulsing status dot + badge (`Online` `<60s`, `Stale` `<120s`, `Offline` `>=120s`, `Pending`, `Revoked`), Node Name, Caddy & Sarissa plugin version pills, Last Heartbeat, `Blocked / Total` counters, and **Approve / Revoke / Delete** buttons.
+   - Fleet health summary strip + table/cards showing: pulsing status dot + badge (`Online` `<60s`, `Stale` `<120s`, `Offline` `>=120s`, `Pending`, `Revoked`), Node Name, Caddy & Fairway plugin version pills, Last Heartbeat, `Blocked / Total` counters, and **Approve / Revoke / Delete** buttons.
    - **"Enroll New Caddy Node" Modal** modeled on CrowdSec Console's enrollment wizard:
      - Live input for `Node Name` (e.g., `edge-eu-01`) + optional image variant selector (`Base`, `Cloudflare DNS`, `deSEC DNS`).
-     - Numbered 3-step guide (`1. Docker Compose / Env Vars`, `2. Add 1 Line to Caddyfile`, `3. Start & Confirm Online`) with syntax-styled dark code blocks pre-filled with `SARISSA_URL`, current `SARISSA_ENROLL_TOKEN`, and `SARISSA_NODE_NAME`, each with an Alpine.js **Copy** (`Copied!`) button.
+     - Numbered 3-step guide (`1. Docker Compose / Env Vars`, `2. Add 1 Line to Caddyfile`, `3. Start & Confirm Online`) with syntax-styled dark code blocks pre-filled with `FAIRWAY_URL`, current `FAIRWAY_ENROLL_TOKEN`, and `FAIRWAY_NODE_NAME`, each with an Alpine.js **Copy** (`Copied!`) button.
 6. **`GET /blocklists` (CrowdSec Hub-Style Blocklist Grid):**
    - Featured top banner card for **Cloudflare Trusted Proxies** (entry count, last synced, auto-sync toggle, 1-click **Sync Cloudflare IPs** button).
    - Responsive 2–3 column card grid of pre-seeded & custom IP/CIDR feeds: feed name, source host pill, live status dot (emerald synced / rose circuit-breaker error with tooltip), formatted `tabular-nums` entry count, last refreshed time, Enable toggle switch, and spinning **Sync Now** button.
@@ -789,10 +789,10 @@ Define two custom DaisyUI themes — **`sarissa-dark` (default)** and **`sarissa
 8. **`GET /settings` (Allowlists, Notifications & System):**
    - Organized into clean vertical sub-sections (or left sub-tabs):
      - **Allowlists & Trusted Proxies** CRUD table (`allow` vs `trusted_proxy` badges).
-     - **Fleet Enrollment:** Masked/copyable `SARISSA_ENROLL_TOKEN`, **Rotate Token** (with confirmation modal), **Auto-Approve New Nodes** toggle.
+     - **Fleet Enrollment:** Masked/copyable `FAIRWAY_ENROLL_TOKEN`, **Rotate Token** (with confirmation modal), **Auto-Approve New Nodes** toggle.
      - **Access Log Retention:** `logs.db` retention days (`1–30`, default `7`) + current `logs.db` file size indicator + **Prune Now** button.
      - **Notifications (SMTP & Telegram):** Two side-by-side configuration cards with trigger toggles (`New Ban`, `Node Offline`, `Feed Error`) and **Send Test** buttons.
-     - **Backup & Config:** Download `sarissa.db` snapshot + Export/Import full YAML configuration.
+     - **Backup & Config:** Download `fairway.db` snapshot + Export/Import full YAML configuration.
 
 ---
 
@@ -812,27 +812,27 @@ RUN set -eu; \
     EXTRA_ARGS=""; \
     for p in $EXTRA_PLUGINS; do EXTRA_ARGS="$EXTRA_ARGS --with $p"; done; \
     xcaddy build \
-      --with github.com/sarissa/caddy=/src \
+      --with github.com/fairway/caddy=/src \
       $EXTRA_ARGS
 
 FROM caddy:${CADDY_VERSION}-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 ```
 - **CI Image Matrix (`.github/workflows/images.yml`):**
-  - `sarissa-caddy:latest` (`EXTRA_PLUGINS=""`)
-  - `sarissa-caddy:latest-cloudflare` (`EXTRA_PLUGINS="github.com/caddy-dns/cloudflare"`)
-  - `sarissa-caddy:latest-desec` (`EXTRA_PLUGINS="github.com/caddy-dns/desec"`)
-  - `sarissa-central:latest` (multi-arch `linux/amd64`, `linux/arm64`)
+  - `fairway-caddy:latest` (`EXTRA_PLUGINS=""`)
+  - `fairway-caddy:latest-cloudflare` (`EXTRA_PLUGINS="github.com/caddy-dns/cloudflare"`)
+  - `fairway-caddy:latest-desec` (`EXTRA_PLUGINS="github.com/caddy-dns/desec"`)
+  - `fairway-central:latest` (multi-arch `linux/amd64`, `linux/arm64`)
 
 ### 7.2 `central/Dockerfile`
-- Stage 1 (CSS): Node alpine runs Tailwind + DaisyUI CLI against `sarissa/templates/**/*.html` to produce minified `sarissa/static/app.css`.
+- Stage 1 (CSS): Node alpine runs Tailwind + DaisyUI CLI against `fairway/templates/**/*.html` to produce minified `fairway/static/app.css`.
 - Stage 2 (`oauth2-proxy`): Copies official static `oauth2-proxy` binary (matching target arch `amd64`/`arm64`) from `quay.io/oauth2-proxy/oauth2-proxy:v7.x.x`.
 - Stage 3 (Runtime): `python:3.12-slim`, installs `requirements.txt`, copies `oauth2-proxy` binary to `/usr/local/bin/oauth2-proxy`, copies compiled `app.css` + vendored JS + Flask app, sets `EXPOSE 5000`, `VOLUME ["/data"]`, `ENTRYPOINT ["/app/entrypoint.sh"]`.
 
 ### 7.3 `docker-compose.yml` (Demo & Local Dev)
 Includes:
-- `sarissa-central` (defaulting to `SARISSA_DEV_NO_AUTH=true` with commented OIDC env vars ready for prod, `sarissa_data:/data`, port `5000:5000`).
-- `sarissa-caddy` (built from `./caddy`, pointing to `http://sarissa-central:5000`, sample `Caddyfile` with `sarissa` directive fronting an echo/demo backend on `:8080`).
+- `fairway-central` (defaulting to `FAIRWAY_DEV_NO_AUTH=true` with commented OIDC env vars ready for prod, `fairway_data:/data`, port `5000:5000`).
+- `fairway-caddy` (built from `./caddy`, pointing to `http://fairway-central:5000`, sample `Caddyfile` with `fairway` directive fronting an echo/demo backend on `:8080`).
 
 ---
 
@@ -842,7 +842,7 @@ Execute in strict phases. Complete all tests for a phase before advancing.
 
 ### Phase 1 — Central Core: Split SQLite, Wire API & Sync Cache
 - [ ] Initialize monorepo directories, `LICENSE`, `central/requirements.txt`, `central/seed/defaults.yaml`.
-- [ ] Implement `db.py` (`sarissa.db` + `logs.db` WAL initialization, migrations, thread-safe connection factory).
+- [ ] Implement `db.py` (`fairway.db` + `logs.db` WAL initialization, migrations, thread-safe connection factory).
 - [ ] Implement `yaml_io.py` (seed loader on empty DB + full YAML export/import).
 - [ ] Implement `cache.py` (CIDR collapsing, allowlist subtraction, pre-gzipped JSON bytes + ETag invalidation).
 - [ ] Implement `api.py`:
@@ -851,10 +851,10 @@ Execute in strict phases. Complete all tests for a phase before advancing.
   - `POST /api/v1/events` (gzip decode, `logs.db` batched `executemany()`, hook into engine).
 - [ ] **Verify (`pytest central/tests/test_api.py`):** Enroll, re-enroll key rotation, revoked `403`, ETag `304` → state change → `200` with new ETag, gzipped events stored in `logs.db`.
 
-### Phase 2 — Caddy Go Plugin (`sarissa-caddy`) & Dockerfile
+### Phase 2 — Caddy Go Plugin (`fairway-caddy`) & Dockerfile
 - [ ] Initialize `caddy/go.mod` (`caddy/v2`, `gaissmai/bart`).
 - [ ] Implement `config.go`, `enroll.go`, `sync.go`, `clientip.go`, `matcher.go`, `blockpage.go`, `events.go`, `plugin.go`.
-- [ ] Ensure `RegisterDirectiveOrder("sarissa", httpcaddyfile.Before, "header")`, ACME exemption, double-URL-decoding normalization, zero-copy `ResponseWriter` (`Flusher`/`Hijacker`/`Unwrap`), and non-blocking bounded event queue.
+- [ ] Ensure `RegisterDirectiveOrder("fairway", httpcaddyfile.Before, "header")`, ACME exemption, double-URL-decoding normalization, zero-copy `ResponseWriter` (`Flusher`/`Hijacker`/`Unwrap`), and non-blocking bounded event queue.
 - [ ] Write `caddy/Dockerfile` supporting `EXTRA_PLUGINS`.
 - [ ] **Verify (`cd caddy && go test -race -v ./...`):**
   - Real IP spoofing tests (untrusted peer sending `X-Forwarded-For` vs Cloudflare trusted peer).
@@ -876,20 +876,20 @@ Execute in strict phases. Complete all tests for a phase before advancing.
   - Feed circuit breaker rejects `0.0.0.0/0` and sudden empty/spike corruption.
 
 ### Phase 4 — CrowdSec-Style Web UI (HTMX + DaisyUI + Alpine.js)
-- [ ] Configure custom DaisyUI themes (`sarissa-dark` default + `sarissa-light`) in `tailwind.config.js` with the exact surface/accent tokens from Section 6.1, vendored `htmx.min.js`, `alpine.min.js`, `chart.umd.min.js`, and optional vendored `Inter` / `JetBrains Mono` fonts.
+- [ ] Configure custom DaisyUI themes (`fairway-dark` default + `fairway-light`) in `tailwind.config.js` with the exact surface/accent tokens from Section 6.1, vendored `htmx.min.js`, `alpine.min.js`, `chart.umd.min.js`, and optional vendored `Inter` / `JetBrains Mono` fonts.
 - [ ] Build `base.html`: collapsible CrowdSec-style grouped sidebar (**Monitoring / Protection / Infrastructure**) with Lucide SVG icons, sticky glassmorphic topbar with `/` global search shortcut & live fleet ETag pill, sidebar OIDC Admin footer + theme toggle, and `HX-Trigger`-driven Alpine.js toast stack.
 - [ ] Implement all 8 views + HTMX partials in `ui.py` matching Section 6.3: Overview (5 KPI cards + smooth gradient Chart.js + 3-column intelligence strip), Alerts (+ CrowdSec-style slide-over detail drawer), Decisions (2 tabs + TTL pills + manual ban modal), Access Logs (Ref ID search + live tail), Security Engines/Nodes (step-by-step CrowdSec enroll wizard modal + copy buttons), Blocklists (hub-style card grid + 1-click Cloudflare card), Rules & Scenarios (+ live URL Rule Tester + YAML import/export), Settings (allowlists, token rotation, retention, SMTP/Telegram test, DB download).
 - [ ] Ensure every empty state has a designed icon + CTA, all technical values use `font-mono tabular-nums`, and all badges use soft translucent semantic pills.
-- [ ] **Verify (`pytest central/tests/test_ui.py` + Visual Check):** Auth guard rejects external spoofed `X-Forwarded-User`, CSRF enforced on mutations, all pages & HTMX partials return `200`, zero external CDN links in rendered HTML, and visually inspect rendered desktop (1440px) & mobile (390px) views in both `sarissa-dark` and `sarissa-light` themes to verify layout polish and zero horizontal overflow.
+- [ ] **Verify (`pytest central/tests/test_ui.py` + Visual Check):** Auth guard rejects external spoofed `X-Forwarded-User`, CSRF enforced on mutations, all pages & HTMX partials return `200`, zero external CDN links in rendered HTML, and visually inspect rendered desktop (1440px) & mobile (390px) views in both `fairway-dark` and `fairway-light` themes to verify layout polish and zero horizontal overflow.
 
 ### Phase 5 — Bundled `oauth2-proxy`, Docker Compose, CI & End-to-End Tests
 - [ ] Write `central/Dockerfile` (multi-stage CSS + `oauth2-proxy` binary + Python runtime) and `central/entrypoint.sh`.
 - [ ] Write root `docker-compose.yml`, `README.md`, and `.github/workflows/images.yml`.
 - [ ] **End-to-End Integration Verification (Docker Compose):**
-  1. Bring up `sarissa-central` + 2 `sarissa-caddy` nodes (`edge-1`, `edge-2`).
+  1. Bring up `fairway-central` + 2 `fairway-caddy` nodes (`edge-1`, `edge-2`).
   2. Verify both nodes auto-enroll and appear `Online` in `/nodes`.
   3. Send benign `GET /` → `200 OK`, appears in Access Logs Explorer.
-  4. Send `GET /.env` to `edge-1` → immediate `403` with `sr-...` Reference ID; within 15s, `GET /` from the same IP to `edge-2` returns `403` (fleet-wide ban propagated!).
-  5. Search the `sr-...` Reference ID in Access Logs and inspect the Alert drawer; click **Unban** → verify access restored on both nodes after next sync.
-  6. Stop `sarissa-central` → verify `edge-1` continues serving clean traffic (fail-open) while still enforcing cached bans.
+  4. Send `GET /.env` to `edge-1` → immediate `403` with `fw-...` Reference ID; within 15s, `GET /` from the same IP to `edge-2` returns `403` (fleet-wide ban propagated!).
+  5. Search the `fw-...` Reference ID in Access Logs and inspect the Alert drawer; click **Unban** → verify access restored on both nodes after next sync.
+  6. Stop `fairway-central` → verify `edge-1` continues serving clean traffic (fail-open) while still enforcing cached bans.
   7. Verify `oauth2-proxy` mode redirects `/` to OIDC while allowing `/api/v1/sync` with Bearer token.

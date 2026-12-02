@@ -64,7 +64,7 @@
             <td>
               <div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
                 <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">caddy {{ n.caddy_version or '?' }}</span>
-                <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">sarissa {{ n.plugin_version or '?' }}</span>
+                <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">fairway {{ n.plugin_version or '?' }}</span>
               </div>
             </td>
             <td class="tabular-mono text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
@@ -110,7 +110,7 @@
         {{ icon('server', 'w-6 h-6') }}
       </div>
       <h3 class="text-sm font-semibold">No Caddy nodes enrolled yet</h3>
-      <p class="text-xs text-base-content/55 max-w-md mx-auto">Add the <code class="font-mono">sarissa</code> directive to any Caddyfile and set 3 environment variables to connect your first edge engine.</p>
+      <p class="text-xs text-base-content/55 max-w-md mx-auto">Add the <code class="font-mono">fairway</code> directive to any Caddyfile and set 3 environment variables to connect your first edge engine.</p>
       <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary">Enroll Your First Node</button>
     </div>
     {% endif %}

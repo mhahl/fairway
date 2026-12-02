@@ -1,7 +1,7 @@
 """Tests for IPtoASN GeoIP binary search index and Notifier cooldowns."""
 
-from sarissa.geoip import GeoIPIndex
-from sarissa.notifier import Notifier
+from fairway.geoip import GeoIPIndex
+from fairway.notifier import Notifier
 
 
 def test_iptoasn_ipv4_and_ipv6_bisect_lookup(tmp_path):
@@ -24,8 +24,8 @@ def test_iptoasn_ipv4_and_ipv6_bisect_lookup(tmp_path):
     assert idx.lookup("not-an-ip") == ("", "")
 
 
-def test_notifier_cooldown_and_burst_suppression(sarissa_ctx):
-    db = sarissa_ctx["db"]
+def test_notifier_cooldown_and_burst_suppression(fairway_ctx):
+    db = fairway_ctx["db"]
     db.set_setting("notify_on_ban", "true")
     notifier = Notifier(db, start_worker=False)
 

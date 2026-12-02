@@ -1,4 +1,4 @@
-package sarissa
+package fairway
 
 import (
 	"compress/gzip"
@@ -20,7 +20,7 @@ const (
 func (a *App) runSyncLoop(ctx context.Context) {
 	if a.cfg.CentralURL == "" {
 		if a.logger != nil {
-			a.logger.Warn("sarissa running without SARISSA_URL; fail-open mode active")
+			a.logger.Warn("fairway running without FAIRWAY_URL; fail-open mode active")
 		}
 		return
 	}
@@ -39,7 +39,7 @@ func (a *App) runSyncLoop(ctx context.Context) {
 		if creds == nil || creds.APIKey == "" {
 			if a.cfg.EnrollToken == "" {
 				if a.logger != nil {
-					a.logger.Warn("sarissa missing credentials and SARISSA_ENROLL_TOKEN; retrying later")
+					a.logger.Warn("fairway missing credentials and FAIRWAY_ENROLL_TOKEN; retrying later")
 				}
 				if !sleepContext(ctx, 30*time.Second) {
 					return
@@ -50,7 +50,7 @@ func (a *App) runSyncLoop(ctx context.Context) {
 			newCreds, status, err := enrollOnce(ctx, a.httpClient, a.cfg, a.caddyVersion)
 			if err != nil {
 				if a.logger != nil {
-					a.logger.Warn(fmt.Sprintf("sarissa enrollment failed (fail-open, retry in %s): %v", backoff, err))
+					a.logger.Warn(fmt.Sprintf("fairway enrollment failed (fail-open, retry in %s): %v", backoff, err))
 				}
 				if !sleepContext(ctx, backoff) {
 					return
@@ -64,11 +64,11 @@ func (a *App) runSyncLoop(ctx context.Context) {
 
 			backoff = time.Second
 			if err := saveCredentialsAtomic(a.dataDir, newCreds); err != nil && a.logger != nil {
-				a.logger.Warn(fmt.Sprintf("failed to persist sarissa credentials: %v", err))
+				a.logger.Warn(fmt.Sprintf("failed to persist fairway credentials: %v", err))
 			}
 			a.setCredentials(newCreds)
 			if status != "active" && a.logger != nil {
-				a.logger.Warn(fmt.Sprintf("sarissa node enrolled with status %q; waiting for admin approval", status))
+				a.logger.Warn(fmt.Sprintf("fairway node enrolled with status %q; waiting for admin approval", status))
 			}
 		}
 
@@ -80,7 +80,7 @@ func (a *App) runSyncLoop(ctx context.Context) {
 		syncStatus, err := a.syncOnce(ctx)
 		if err != nil {
 			if a.logger != nil {
-				a.logger.Warn(fmt.Sprintf("sarissa sync error (fail-open): %v", err))
+				a.logger.Warn(fmt.Sprintf("fairway sync error (fail-open): %v", err))
 			}
 		}
 		switch syncStatus {
@@ -121,10 +121,10 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	blockedDelta := a.blockedDelta.Swap(0)
 	requestsDelta := a.requestsDelta.Swap(0)
 	if blockedDelta > 0 {
-		req.Header.Set("X-Sarissa-Blocked-Delta", fmt.Sprintf("%d", blockedDelta))
+		req.Header.Set("X-Fairway-Blocked-Delta", fmt.Sprintf("%d", blockedDelta))
 	}
 	if requestsDelta > 0 {
-		req.Header.Set("X-Sarissa-Requests-Delta", fmt.Sprintf("%d", requestsDelta))
+		req.Header.Set("X-Fairway-Requests-Delta", fmt.Sprintf("%d", requestsDelta))
 	}
 
 	resp, err := a.httpClient.Do(req)

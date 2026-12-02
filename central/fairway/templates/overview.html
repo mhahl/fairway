@@ -31,7 +31,7 @@
       </div>
     </div>
     <div class="h-64 w-full relative">
-      <canvas id="sarissa-timeline-chart"></canvas>
+      <canvas id="fairway-timeline-chart"></canvas>
     </div>
   </section>
 
@@ -121,17 +121,50 @@
 {% block scripts %}
 <script>
   (function () {
-    var canvas = document.getElementById('sarissa-timeline-chart');
+    var canvas = document.getElementById('fairway-timeline-chart');
     if (!canvas || typeof Chart === 'undefined') return;
     var ctx = canvas.getContext('2d');
 
-    var gradPrimary = ctx.createLinearGradient(0, 0, 0, 260);
-    gradPrimary.addColorStop(0, 'rgba(99, 102, 241, 0.28)');
-    gradPrimary.addColorStop(1, 'rgba(99, 102, 241, 0.0)');
+    function getThemePalette() {
+      var isLight = document.documentElement.getAttribute('data-theme') === 'corporate';
+      if (isLight) {
+        return {
+          primary: '#4b6bfb',
+          primaryFill: 'rgba(75, 107, 251, 0.22)',
+          error: '#dc2626',
+          errorFill: 'rgba(220, 38, 38, 0.16)',
+          warning: '#d97706',
+          tooltipBg: '#ffffff',
+          tooltipBorder: 'rgba(24, 26, 42, 0.15)',
+          tooltipTitle: '#181a2a',
+          tooltipBody: '#334155',
+          grid: 'rgba(24, 26, 42, 0.08)',
+          ticks: 'rgba(24, 26, 42, 0.6)'
+        };
+      }
+      return {
+        primary: '#38bdf8',
+        primaryFill: 'rgba(56, 189, 248, 0.24)',
+        error: '#fb7085',
+        errorFill: 'rgba(251, 112, 133, 0.24)',
+        warning: '#f4bf50',
+        tooltipBg: '#0f172a',
+        tooltipBorder: 'rgba(148, 163, 184, 0.22)',
+        tooltipTitle: '#e2e8f0',
+        tooltipBody: '#cbd5e1',
+        grid: 'rgba(148, 163, 184, 0.1)',
+        ticks: 'rgba(148, 163, 184, 0.7)'
+      };
+    }
 
-    var gradError = ctx.createLinearGradient(0, 0, 0, 260);
-    gradError.addColorStop(0, 'rgba(244, 63, 94, 0.28)');
-    gradError.addColorStop(1, 'rgba(244, 63, 94, 0.0)');
+    function makeGrad(topColor) {
+      var g = ctx.createLinearGradient(0, 0, 0, 260);
+      g.addColorStop(0, topColor);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return g;
+    }
+
+    var pal = getThemePalette();
 
     var chart = new Chart(ctx, {
       type: 'line',
@@ -141,8 +174,8 @@
           {
             label: 'Total Requests',
             data: [],
-            borderColor: '#6366f1',
-            backgroundColor: gradPrimary,
+            borderColor: pal.primary,
+            backgroundColor: makeGrad(pal.primaryFill),
             borderWidth: 2,
             fill: true,
             tension: 0.35,
@@ -152,8 +185,8 @@
           {
             label: 'Blocked',
             data: [],
-            borderColor: '#f43f5e',
-            backgroundColor: gradError,
+            borderColor: pal.error,
+            backgroundColor: makeGrad(pal.errorFill),
             borderWidth: 2,
             fill: true,
             tension: 0.35,
@@ -163,7 +196,7 @@
           {
             label: 'Alerts',
             data: [],
-            borderColor: '#f59e0b',
+            borderColor: pal.warning,
             backgroundColor: 'transparent',
             borderWidth: 1.5,
             borderDash: [4, 4],
@@ -182,27 +215,44 @@
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: '#101626',
-            borderColor: 'rgba(148,163,184,0.2)',
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            titleColor: '#e2e8f0',
-            bodyColor: '#cbd5e1',
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             padding: 10
           }
         },
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: 'rgba(148,163,184,0.65)', font: { size: 11, family: 'monospace' }, maxTicksLimit: 8 }
+            ticks: { color: pal.ticks, font: { size: 11, family: 'monospace' }, maxTicksLimit: 8 }
           },
           y: {
             beginAtZero: true,
             border: { display: false },
-            grid: { color: 'rgba(148, 163, 184, 0.08)', tickBorderDash: [4, 4] },
-            ticks: { color: 'rgba(148,163,184,0.65)', font: { size: 11, family: 'monospace' }, precision: 0 }
+            grid: { color: pal.grid, tickBorderDash: [4, 4] },
+            ticks: { color: pal.ticks, font: { size: 11, family: 'monospace' }, precision: 0 }
           }
         }
       }
+    });
+
+    window.addEventListener('fairway-theme-changed', function () {
+      var p = getThemePalette();
+      chart.data.datasets[0].borderColor = p.primary;
+      chart.data.datasets[0].backgroundColor = makeGrad(p.primaryFill);
+      chart.data.datasets[1].borderColor = p.error;
+      chart.data.datasets[1].backgroundColor = makeGrad(p.errorFill);
+      chart.data.datasets[2].borderColor = p.warning;
+      chart.options.plugins.tooltip.backgroundColor = p.tooltipBg;
+      chart.options.plugins.tooltip.borderColor = p.tooltipBorder;
+      chart.options.plugins.tooltip.titleColor = p.tooltipTitle;
+      chart.options.plugins.tooltip.bodyColor = p.tooltipBody;
+      chart.options.scales.x.ticks.color = p.ticks;
+      chart.options.scales.y.ticks.color = p.ticks;
+      chart.options.scales.y.grid.color = p.grid;
+      chart.update('none');
     });
 
     function refreshChart() {
