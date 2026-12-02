@@ -41,6 +41,13 @@
       </label>
       {% endfor %}
     </div>
+    {% else %}
+    <select name="feed" aria-label="Filter by blocklist feed" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+      <option value="">All Enabled Feeds</option>
+      {% for f in all_feeds %}
+      <option value="{{ f.id }}" {{ 'selected' if feed_filter == f.id }}>{{ f.name }} ({{ f.entry_count|fmt_num }}{{ ', disabled' if not f.enabled else '' }})</option>
+      {% endfor %}
+    </select>
     {% endif %}
   </form>
 

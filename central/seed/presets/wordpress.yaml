@@ -1,0 +1,42 @@
+version: 1
+meta:
+  name: WordPress Hardening
+  description: Blocks XML-RPC abuse, wp-login POST brute-force, and sensitive WordPress config/backup probes.
+  category: cms
+url_rules:
+  - id: preset_wp_xmlrpc
+    name: WordPress XML-RPC & Backup Probe
+    category: wordpress
+    target: path
+    match_type: prefix
+    patterns:
+      - /xmlrpc.php
+      - /wp-config.php.bak
+      - /wp-config.php~
+      - /wp-content/debug.log
+      - /readme.html
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: instant_ban
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 86400
+    enabled: true
+    dry_run: false
+  - id: preset_wp_login_post
+    name: WordPress Login POST Brute-Force
+    category: wordpress
+    target: path
+    match_type: exact
+    patterns:
+      - /wp-login.php
+    methods: ["POST"]
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 5
+    count_window_sec: 120
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true

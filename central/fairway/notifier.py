@@ -13,6 +13,7 @@ import requests
 BAN_COOLDOWN_SEC = 900  # 15 minutes per (ip, scenario)
 BURST_WINDOW_SEC = 60
 BURST_MAX_PER_MIN = 10
+COOLDOWN_PRUNE_THRESHOLD = 2000
 
 
 class Notifier:
@@ -48,10 +49,24 @@ class Notifier:
         except queue.Full:
             return False
 
+    def _prune_cooldowns_locked(self, now: float) -> int:
+        cutoff = now - BAN_COOLDOWN_SEC
+        expired = [k for k, ts in self._ban_cooldowns.items() if ts <= cutoff]
+        for k in expired:
+            self._ban_cooldowns.pop(k, None)
+        return len(expired)
+
+    def prune_cooldowns(self, now: float | None = None) -> int:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            return self._prune_cooldowns_locked(now)
+
     def _allow_ban_dispatch(self, ip: str, scenario: str, now: float | None = None) -> str:
         """Returns 'send', 'summary', or 'skip'."""
         now = time.monotonic() if now is None else now
         with self._lock:
+            if len(self._ban_cooldowns) >= COOLDOWN_PRUNE_THRESHOLD:
+                self._prune_cooldowns_locked(now)
             last = self._ban_cooldowns.get((ip, scenario))
             if last is not None and (now - last) < BAN_COOLDOWN_SEC:
                 return "skip"

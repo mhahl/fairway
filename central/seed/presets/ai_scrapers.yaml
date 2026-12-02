@@ -1,0 +1,30 @@
+version: 1
+meta:
+  name: AI Scrapers & Bad Bots
+  description: Detects aggressive AI training crawlers and scraping frameworks (starts in Dry-Run mode so you can review before blocking).
+  category: bots
+url_rules:
+  - id: preset_ai_scrapers_ua
+    name: AI Training & Aggressive Scrapers
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - GPTBot
+      - CCBot
+      - Bytespider
+      - ClaudeBot
+      - Amazonbot
+      - Scrapy
+      - MJ12bot
+      - AhrefsBot
+      - SemrushBot
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 5
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true

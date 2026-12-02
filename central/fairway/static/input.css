@@ -5,3 +5,16 @@
     night --default,
     corporate;
 }
+
+[x-cloak] {
+  display: none !important;
+}
+
+.htmx-indicator {
+  display: none !important;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  display: inline-flex !important;
+}

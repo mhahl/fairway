@@ -1,25 +1,54 @@
-<div class="p-3.5 rounded-lg bg-base-200/70 border border-base-content/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-  <div class="space-y-1">
-    <div>
-      <span class="text-base-content/55">Normalized Path:</span>
-      <code class="ml-1 font-mono text-primary">{{ normalized_path }}</code>
+<div class="p-3.5 rounded-lg bg-base-200/70 border border-base-content/10 space-y-3 text-xs">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="px-1.5 py-0.2 rounded bg-primary/15 text-primary border border-primary/25 font-mono font-semibold">{{ method }}</span>
+      <div>
+        <span class="text-base-content/55">Normalized Path:</span>
+        <code class="ml-1 font-mono text-primary">{{ normalized_path }}</code>
+      </div>
+      {% if decoded_query %}
+      <div>
+        <span class="text-base-content/55">Decoded Query:</span>
+        <code class="ml-1 font-mono">{{ decoded_query }}</code>
+      </div>
+      {% endif %}
     </div>
-    {% if decoded_query %}
     <div>
-      <span class="text-base-content/55">Decoded Query:</span>
-      <code class="ml-1 font-mono">{{ decoded_query }}</code>
+      {% if matches %}
+      <span class="px-2.5 py-1 rounded-full bg-error/15 text-error border border-error/25 font-mono">
+        {{ matches|length }} {{ 'rule' if matches|length == 1 else 'rules' }} matched
+      </span>
+      {% else %}
+      <span class="px-2.5 py-1 rounded-full bg-success/15 text-success border border-success/25 font-mono">
+        No rule matched (allow)
+      </span>
+      {% endif %}
     </div>
-    {% endif %}
   </div>
-  <div>
-    {% if matched_rule %}
-    <span class="px-2.5 py-1 rounded-full bg-error/15 text-error border border-error/25 font-mono">
-      Matched: {{ matched_rule.name }} ({{ 'dry_run' if matched_rule.dry_run else matched_rule.action }})
-    </span>
-    {% else %}
-    <span class="px-2.5 py-1 rounded-full bg-success/15 text-success border border-success/25 font-mono">
-      No rule matched (allow)
-    </span>
-    {% endif %}
+
+  {% if matches %}
+  <div class="divide-y divide-base-content/5 border-t border-base-content/10 pt-2">
+    {% for m in matches %}
+    <div class="py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="space-y-0.5 min-w-0">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-semibold">{{ m.name }}</span>
+          <span class="font-mono text-[10px] text-base-content/45">{{ m.id }}</span>
+          {% if loop.first %}
+          <span class="px-1.5 py-0.5 rounded text-[10px] bg-primary/15 text-primary border border-primary/25">Enforced First</span>
+          {% endif %}
+        </div>
+        <div class="text-[11px] text-base-content/60 font-mono truncate">
+          pattern: <code class="text-base-content">{{ m.matched_pattern }}</code>
+          <span class="ml-1 text-base-content/35">&middot;</span>
+          <span class="ml-1">candidate:</span> <code class="text-primary">{{ m.matched_candidate }}</code>
+        </div>
+      </div>
+      <span class="px-2 py-0.5 rounded-full text-[11px] font-mono {{ 'bg-warning/15 text-warning border border-warning/25' if m.dry_run or m.action == 'log_only' else 'bg-error/15 text-error border border-error/25' }}">
+        {{ 'dry_run (' ~ m.action ~ ')' if m.dry_run else m.action }}
+      </span>
+    </div>
+    {% endfor %}
   </div>
+  {% endif %}
 </div>

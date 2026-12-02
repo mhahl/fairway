@@ -1,0 +1,56 @@
+{% from 'partials/_icons.html' import icon %}
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+  @keydown.escape.window="document.getElementById('rules-modal-slot').innerHTML = ''"
+>
+  <div
+    @click.outside="document.getElementById('rules-modal-slot').innerHTML = ''"
+    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+  >
+    <div class="flex items-center justify-between border-b border-base-content/10 pb-3">
+      <div>
+        <h3 class="text-base font-semibold">Curated Ruleset Preset Packs</h3>
+        <p class="text-xs text-base-content/55">One-click non-destructive YAML packs tailored for common apps and attack classes.</p>
+      </div>
+      <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+    </div>
+
+    {% if packs %}
+    <div class="space-y-3">
+      {% for p in packs %}
+      <div class="p-4 rounded-xl bg-base-200/60 border border-base-content/10 flex flex-wrap items-center justify-between gap-3">
+        <div class="space-y-1 flex-1 min-w-[220px]">
+          <div class="flex items-center gap-2">
+            <span class="font-semibold text-sm">{{ p.name }}</span>
+            <span class="px-1.5 py-0.2 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">{{ p.category }}</span>
+            {% if p.installed %}
+            <span class="px-1.5 py-0.2 rounded text-[10px] bg-success/15 text-success border border-success/25">Installed</span>
+            {% elif p.partial %}
+            <span class="px-1.5 py-0.2 rounded text-[10px] bg-warning/15 text-warning border border-warning/25">Partial</span>
+            {% endif %}
+          </div>
+          <p class="text-xs text-base-content/65">{{ p.description }}</p>
+          <div class="flex items-center gap-3 text-[11px] font-mono text-base-content/50">
+            {% if p.url_rules_count %}
+            <span>{{ p.url_rules_count }} URL {{ 'rule' if p.url_rules_count == 1 else 'rules' }}</span>
+            {% endif %}
+            {% if p.scenarios_count %}
+            <span>{{ p.scenarios_count }} {{ 'scenario' if p.scenarios_count == 1 else 'scenarios' }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.install_preset', pack_id=p.id) }}"
+          hx-target="#rules-content-wrap"
+          @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+          class="btn btn-xs {{ 'btn-ghost border border-base-content/15' if p.installed else 'btn-primary' }}"
+        >{{ 'Re-apply' if p.installed else 'Install Pack' }}</button>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="py-8 text-center text-xs text-base-content/55">No preset packs available.</div>
+    {% endif %}
+  </div>
+</div>

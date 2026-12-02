@@ -1,0 +1,65 @@
+version: 1
+blocklists:
+  - id: firehol_l2
+    name: FireHOL Level 2
+    category: attacks
+    description: Tracks active attacks (DShield, Blocklist.de, OpenBL) observed over the past 48 hours.
+    kind: http
+    format: lines
+    url: https://raw.githubusercontent.com/ktsaou/blocklist-ipsets/master/firehol_level2.netset
+    refresh_minutes: 60
+    min_score: 0
+  - id: firehol_l3
+    name: FireHOL Level 3
+    category: attacks
+    description: Broader 30-day attack history aggregated by FireHOL (higher coverage, check 24h impact first).
+    kind: http
+    format: lines
+    url: https://raw.githubusercontent.com/ktsaou/blocklist-ipsets/master/firehol_level3.netset
+    refresh_minutes: 120
+    min_score: 0
+  - id: dshield_top
+    name: SANS DShield Top Attackers
+    category: scanners
+    description: Top 20 attacking /24 networks reported by the SANS Internet Storm Center.
+    kind: http
+    format: lines
+    url: https://feeds.dshield.org/block.txt
+    refresh_minutes: 60
+    min_score: 0
+  - id: abusech_feodo
+    name: Abuse.ch Feodo Tracker (Botnet C2)
+    category: botnets
+    description: Active botnet command-and-control IPs tracked by Abuse.ch Feodo Tracker.
+    kind: http
+    format: lines
+    url: https://feodotracker.abuse.ch/downloads/ipblocklist.txt
+    refresh_minutes: 60
+    min_score: 0
+  - id: tor_exit_nodes
+    name: Tor Exit Nodes
+    category: anonymizers
+    description: Official Tor Project bulk exit node IP list for services that restrict anonymous exit traffic.
+    kind: http
+    format: lines
+    url: https://check.torproject.org/torbulkexitlist
+    refresh_minutes: 180
+    min_score: 0
+  - id: spamhaus_drop_json_v4
+    name: Spamhaus DROP v4 (NDJSON)
+    category: hijack
+    description: Official Spamhaus DROP v4 feed in native NDJSON format with SBL metadata.
+    kind: http
+    format: json
+    url: https://www.spamhaus.org/drop/drop_v4.json
+    refresh_minutes: 60
+    min_score: 0
+  - id: firehol_webclient
+    name: FireHOL Webclient (Malware)
+    category: malware
+    description: Hosts known to serve malware or participate in web-based exploitation campaigns.
+    kind: http
+    format: lines
+    url: https://raw.githubusercontent.com/ktsaou/blocklist-ipsets/master/firehol_webclient.netset
+    refresh_minutes: 120
+    min_score: 0

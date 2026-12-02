@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS nodes (
     last_seen INTEGER NOT NULL DEFAULT 0,
     total_blocked INTEGER NOT NULL DEFAULT 0,
     total_requests INTEGER NOT NULL DEFAULT 0,
+    total_dropped INTEGER NOT NULL DEFAULT 0,
+    synced_etag TEXT NOT NULL DEFAULT '',
     offline_notified INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
@@ -60,11 +62,16 @@ CREATE INDEX IF NOT EXISTS idx_alerts_ip ON alerts(ip);
 CREATE TABLE IF NOT EXISTS blocklists (
     id TEXT PRIMARY KEY,
     name TEXT UNIQUE NOT NULL,
-    url TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'http',
+    url TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL DEFAULT 'lines',
+    auth_header TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     refresh_minutes INTEGER NOT NULL DEFAULT 60,
     min_score INTEGER NOT NULL DEFAULT 0,
     entry_count INTEGER NOT NULL DEFAULT 0,
+    etag TEXT NOT NULL DEFAULT '',
+    last_modified TEXT NOT NULL DEFAULT '',
     last_fetched INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT ''
 );
@@ -82,8 +89,11 @@ CREATE TABLE IF NOT EXISTS url_rules (
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'custom',
     target TEXT NOT NULL,
+    header_name TEXT NOT NULL DEFAULT '',
     match_type TEXT NOT NULL,
     patterns_json TEXT NOT NULL,
+    methods_json TEXT NOT NULL DEFAULT '[]',
+    include_hosts_json TEXT NOT NULL DEFAULT '[]',
     exclude_hosts_json TEXT NOT NULL DEFAULT '[]',
     action TEXT NOT NULL DEFAULT 'instant_ban',
     count_threshold INTEGER NOT NULL DEFAULT 3,
@@ -101,6 +111,9 @@ CREATE TABLE IF NOT EXISTS scenarios (
     window_sec INTEGER NOT NULL,
     distinct_paths INTEGER NOT NULL DEFAULT 0,
     ignore_static_assets INTEGER NOT NULL DEFAULT 1,
+    include_hosts_json TEXT NOT NULL DEFAULT '[]',
+    exclude_hosts_json TEXT NOT NULL DEFAULT '[]',
+    exclude_paths_json TEXT NOT NULL DEFAULT '[]',
     ban_duration_sec INTEGER NOT NULL DEFAULT 14400,
     enabled INTEGER NOT NULL DEFAULT 1,
     dry_run INTEGER NOT NULL DEFAULT 0
@@ -230,6 +243,7 @@ class DatabaseManager:
                 "progressive_bans": "true",
                 "subnet_escalation_enabled": "false",
                 "log_retention_days": "7",
+                "alert_retention_days": "30",
                 "cloudflare_auto_sync": "false",
                 "cloudflare_last_synced": "0",
                 "notify_on_ban": "false",
@@ -261,6 +275,7 @@ class DatabaseManager:
                     )
 
         with self.logs_tx() as conn:
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
             conn.executescript(LOGS_SCHEMA)
 
     def get_setting(self, key: str, default: str = "") -> str:

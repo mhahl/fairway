@@ -17,6 +17,7 @@
       } catch (e) {}
     })();
   </script>
+  <style>[x-cloak] { display: none !important; } .htmx-indicator { display: none !important; } .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { display: inline-flex !important; }</style>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='vendor/htmx.min.js') }}"></script>
   <script defer src="{{ url_for('static', filename='vendor/alpine.min.js') }}"></script>
@@ -331,6 +332,14 @@
           setTimeout(function () { btn.innerText = orig; }, 1500);
         }
       });
+    }
+
+    function handleYamlTab(e) {
+      var el = e.target;
+      var start = el.selectionStart;
+      var end = el.selectionEnd;
+      el.value = el.value.substring(0, start) + '  ' + el.value.substring(end);
+      el.selectionStart = el.selectionEnd = start + 2;
     }
   </script>
   {% block scripts %}{% endblock %}

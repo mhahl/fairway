@@ -64,6 +64,7 @@ health.example.com {
 | `FAIRWAY_BLOCK_STATUS` | No | `403` | HTTP status code returned on block |
 | `FAIRWAY_DRY_RUN` | No | `false` | Log & report without blocking |
 | `FAIRWAY_ALLOW_INSECURE_HTTP` | No | `false` | Allow plain `http://` to public hosts |
+| `FAIRWAY_LOG_STATIC_ASSETS` | No | `true` | Set `false` to skip logging allowed `<400` static asset hits |
 
 ## Production OIDC Mode (`fairway-central`)
 

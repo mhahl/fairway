@@ -10,8 +10,42 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 )
+
+var staticAssetExts = map[string]struct{}{
+	".css":   {},
+	".js":    {},
+	".mjs":   {},
+	".map":   {},
+	".png":   {},
+	".jpg":   {},
+	".jpeg":  {},
+	".gif":   {},
+	".webp":  {},
+	".avif":  {},
+	".svg":   {},
+	".ico":   {},
+	".woff":  {},
+	".woff2": {},
+	".ttf":   {},
+	".eot":   {},
+	".otf":   {},
+	".mp4":   {},
+	".webm":  {},
+	".mp3":   {},
+}
+
+func isStaticAssetPath(p string) bool {
+	ext := path.Ext(p)
+	if ext == "" {
+		return false
+	}
+	_, ok := staticAssetExts[strings.ToLower(ext)]
+	return ok
+}
 
 const (
 	eventQueueCapacity = 8192
@@ -49,7 +83,9 @@ func newStatusRecorder(w http.ResponseWriter) *statusRecorder {
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
-	if !r.wroteHeader {
+	// Do not lock in informational 1xx headers (e.g. 103 Early Hints) as the final status.
+	isInformational := code >= 100 && code < 200 && code != http.StatusSwitchingProtocols
+	if !isInformational && !r.wroteHeader {
 		r.status = code
 		r.wroteHeader = true
 	}
@@ -142,6 +178,9 @@ func (a *App) runFlusher(ctx context.Context) {
 }
 
 func (a *App) postEvents(ctx context.Context, batch []AccessEvent) error {
+	if a.nodeBlocked.Load() {
+		return nil
+	}
 	creds := a.getCredentials()
 	if creds == nil || creds.APIKey == "" {
 		return nil
@@ -178,6 +217,10 @@ func (a *App) postEvents(ctx context.Context, batch []AccessEvent) error {
 	if resp.StatusCode == http.StatusUnauthorized {
 		a.clearCredentials()
 		return fmt.Errorf("events unauthorized (401)")
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		a.nodeBlocked.Store(true)
+		return fmt.Errorf("events forbidden (403)")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("events unexpected status %d", resp.StatusCode)

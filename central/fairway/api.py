@@ -4,6 +4,8 @@ from collections import deque
 import gzip
 import hashlib
 import hmac
+import io
+import ipaddress
 import json
 import re
 import secrets
@@ -14,12 +16,66 @@ from typing import Any
 from flask import Blueprint, Response, current_app, jsonify, request
 
 NODE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
-MAX_EVENTS_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_EVENTS_BYTES = 2 * 1024 * 1024  # 2 MB compressed
+MAX_EVENTS_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MB uncompressed cap (gzip bomb guard)
 MAX_EVENTS_PER_BATCH = 1000
 ENROLL_WINDOW_SEC = 300
 ENROLL_MAX_FAILURES = 10
+ENROLL_LIMITER_PRUNE_THRESHOLD = 1000
 
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
+
+
+class _PayloadTooLargeError(ValueError):
+    """Raised when a decompressed request body exceeds safety limits."""
+
+
+def _decompress_gzip_bounded(raw: bytes, max_bytes: int = MAX_EVENTS_UNCOMPRESSED_BYTES) -> bytes:
+    """Decompress gzip payload while enforcing a hard upper bound on uncompressed size."""
+    out = bytearray()
+    with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as gz:
+        while True:
+            chunk = gz.read(65536)
+            if not chunk:
+                break
+            if len(out) + len(chunk) > max_bytes:
+                raise _PayloadTooLargeError("decompressed payload exceeds limit")
+            out.extend(chunk)
+    return bytes(out)
+
+
+def _is_loopback_ip(raw: str) -> bool:
+    try:
+        return ipaddress.ip_address(raw.strip()).is_loopback
+    except ValueError:
+        return False
+
+
+def _resolve_enroll_client_ip() -> str:
+    """Resolve real client IP for enrollment rate limiting (handles local oauth2-proxy)."""
+    remote = (request.remote_addr or "").strip()
+    if remote and _is_loopback_ip(remote):
+        xff = request.headers.get("X-Forwarded-For", "")
+        if xff:
+            for part in reversed(xff.split(",")):
+                cand = part.strip()
+                if not cand:
+                    continue
+                try:
+                    addr = ipaddress.ip_address(cand)
+                except ValueError:
+                    continue
+                if not addr.is_loopback:
+                    return str(addr)
+        xri = request.headers.get("X-Real-IP", "").strip()
+        if xri:
+            try:
+                addr = ipaddress.ip_address(xri)
+                if not addr.is_loopback:
+                    return str(addr)
+            except ValueError:
+                pass
+    return remote or "unknown"
 
 
 class EnrollRateLimiter:
@@ -30,6 +86,23 @@ class EnrollRateLimiter:
         self.window_sec = window_sec
         self._lock = threading.Lock()
         self._failures: dict[str, deque[float]] = {}
+
+    def _prune_locked(self, now: float) -> int:
+        cutoff = now - self.window_sec
+        removed = 0
+        for key in list(self._failures.keys()):
+            dq = self._failures[key]
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if not dq:
+                self._failures.pop(key, None)
+                removed += 1
+        return removed
+
+    def prune(self, now: float | None = None) -> int:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            return self._prune_locked(now)
 
     def is_limited(self, ip: str, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
@@ -49,6 +122,8 @@ class EnrollRateLimiter:
         now = time.monotonic() if now is None else now
         cutoff = now - self.window_sec
         with self._lock:
+            if len(self._failures) >= ENROLL_LIMITER_PRUNE_THRESHOLD:
+                self._prune_locked(now)
             dq = self._failures.setdefault(ip, deque())
             while dq and dq[0] <= cutoff:
                 dq.popleft()
@@ -60,15 +135,25 @@ class EnrollRateLimiter:
 
 
 class HeartbeatTracker:
-    """Buffers node heartbeat timestamps and counter deltas in RAM before flushing to SQLite."""
+    """Buffers node heartbeat timestamps, ETag, and counter deltas in RAM before flushing to SQLite."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # node_id -> {"last_seen": int, "blocked": int, "requests": int}
-        self._pending: dict[str, dict[str, int]] = {}
+        # node_id -> {"last_seen": int, "blocked": int, "requests": int, "dropped": int, "synced_etag": str}
+        self._pending: dict[str, dict[str, Any]] = {}
 
-    def record(self, node_id: str, blocked_delta: int, requests_delta: int, now: int | None = None) -> None:
+    def record(
+        self,
+        node_id: str,
+        blocked_delta: int,
+        requests_delta: int,
+        now: int | None = None,
+        *,
+        dropped_delta: int = 0,
+        synced_etag: str = "",
+    ) -> None:
         ts = int(time.time()) if now is None else int(now)
+        etag_clean = synced_etag.strip()[:64]
         with self._lock:
             entry = self._pending.get(node_id)
             if entry is None:
@@ -76,13 +161,18 @@ class HeartbeatTracker:
                     "last_seen": ts,
                     "blocked": max(0, blocked_delta),
                     "requests": max(0, requests_delta),
+                    "dropped": max(0, dropped_delta),
+                    "synced_etag": etag_clean,
                 }
             else:
                 entry["last_seen"] = max(entry["last_seen"], ts)
                 entry["blocked"] += max(0, blocked_delta)
                 entry["requests"] += max(0, requests_delta)
+                entry["dropped"] += max(0, dropped_delta)
+                if etag_clean:
+                    entry["synced_etag"] = etag_clean
 
-    def get_overlay(self) -> dict[str, dict[str, int]]:
+    def get_overlay(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return {nid: dict(vals) for nid, vals in self._pending.items()}
 
@@ -101,10 +191,20 @@ class HeartbeatTracker:
                     SET last_seen = MAX(last_seen, ?),
                         total_blocked = total_blocked + ?,
                         total_requests = total_requests + ?,
+                        total_dropped = total_dropped + ?,
+                        synced_etag = CASE WHEN ? != '' THEN ? ELSE synced_etag END,
                         offline_notified = 0
                     WHERE id = ?
                     """,
-                    (vals["last_seen"], vals["blocked"], vals["requests"], node_id),
+                    (
+                        vals["last_seen"],
+                        vals["blocked"],
+                        vals["requests"],
+                        vals["dropped"],
+                        vals["synced_etag"],
+                        vals["synced_etag"],
+                        node_id,
+                    ),
                 )
         return len(batch)
 
@@ -156,7 +256,7 @@ def enroll_node():
     ctx = _ctx()
     db = ctx["db"]
     limiter: EnrollRateLimiter = ctx["enroll_limiter"]
-    client_ip = request.remote_addr or "unknown"
+    client_ip = _resolve_enroll_client_ip()
 
     if limiter.is_limited(client_ip):
         return jsonify({"error": "too_many_requests"}), 429
@@ -238,18 +338,31 @@ def sync_state():
     heartbeats: HeartbeatTracker = ctx["heartbeats"]
     blocked_delta = _parse_int_header("X-Fairway-Blocked-Delta")
     requests_delta = _parse_int_header("X-Fairway-Requests-Delta")
-    heartbeats.record(node["id"], blocked_delta, requests_delta)
+    dropped_delta = _parse_int_header("X-Fairway-Dropped-Events")
 
-    snapshot = ctx["cache"].get_snapshot()
     inm = request.headers.get("If-None-Match", "").strip()
+    inm_clean = ""
     if inm:
         if inm.startswith("W/"):
             inm = inm[2:].strip()
         inm_clean = inm.strip('"')
-        if inm_clean == snapshot.etag:
-            resp = Response(status=304)
-            resp.headers["ETag"] = f'"{snapshot.etag}"'
-            return resp
+
+    reported_etag = (
+        request.headers.get("X-Fairway-ETag", "").strip().strip('"') or inm_clean
+    )
+    heartbeats.record(
+        node["id"],
+        blocked_delta,
+        requests_delta,
+        dropped_delta=dropped_delta,
+        synced_etag=reported_etag,
+    )
+
+    snapshot = ctx["cache"].get_snapshot()
+    if inm_clean and inm_clean == snapshot.etag:
+        resp = Response(status=304)
+        resp.headers["ETag"] = f'"{snapshot.etag}"'
+        return resp
 
     resp = Response(snapshot.gzip_bytes, status=200, mimetype="application/json")
     resp.headers["Content-Encoding"] = "gzip"
@@ -273,7 +386,9 @@ def ingest_events():
 
     if request.headers.get("Content-Encoding", "").lower() == "gzip":
         try:
-            raw_body = gzip.decompress(raw_body)
+            raw_body = _decompress_gzip_bounded(raw_body, MAX_EVENTS_UNCOMPRESSED_BYTES)
+        except _PayloadTooLargeError:
+            return jsonify({"error": "payload_too_large"}), 413
         except Exception:
             return jsonify({"error": "invalid_gzip"}), 400
 

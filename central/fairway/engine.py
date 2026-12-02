@@ -38,6 +38,47 @@ def _format_sample_url(path: str, query: str) -> str:
     return (path or "/")[:512]
 
 
+def _normalize_host_str(raw: str) -> str:
+    h = (raw or "").strip().lower()
+    if not h:
+        return ""
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end != -1 else h.strip("[]")
+    if h.count(":") == 1:
+        return h.split(":", 1)[0]
+    return h
+
+
+def host_matches_patterns(host: str, patterns: list[str]) -> bool:
+    """Match a normalized host against exact names and leading '*.example.com' wildcards."""
+    norm = _normalize_host_str(host)
+    if not norm or not patterns:
+        return False
+    for raw_pat in patterns:
+        pat = _normalize_host_str(raw_pat)
+        if not pat:
+            continue
+        if pat.startswith("*."):
+            suffix = pat[1:]  # ".example.com"
+            if norm.endswith(suffix) and len(norm) > len(suffix):
+                return True
+        elif norm == pat:
+            return True
+    return False
+
+
+def path_matches_prefixes(path: str, prefixes: list[str]) -> bool:
+    if not prefixes:
+        return False
+    low = (path or "/").lower()
+    for pfx in prefixes:
+        p = (pfx or "").strip().lower()
+        if p and low.startswith(p):
+            return True
+    return False
+
+
 class BehavioralEngine:
     """Thread-safe RAM sliding-window behavioral and URL-rule escalation engine."""
 
@@ -76,12 +117,24 @@ class BehavioralEngine:
                 ref_id = str(ev.get("ref_id", ""))
                 sample_url = _format_sample_url(path, query)
 
-                # 1. URL Rule escalation
+                # 1. URL Rule escalation (or deduplicated dry-run alert)
                 if rule_id:
                     rule = self._cache.get_url_rule(rule_id)
                     if rule is not None and rule["enabled"]:
                         is_dry = bool(rule["dry_run"]) or (action == "dry_run_rule")
-                        if not is_dry:
+                        if is_dry:
+                            self._record_dry_run_alert_locked(
+                                ip=ip,
+                                scenario=rule["id"],
+                                node_name=node_name,
+                                host=host,
+                                ua=ua,
+                                sample_urls=[sample_url],
+                                ref_ids=[ref_id] if ref_id else [],
+                                now=ts,
+                                events_count=1,
+                            )
+                        else:
                             if rule["action"] == "instant_ban":
                                 self._trigger_ban_locked(
                                     ip=ip,
@@ -130,6 +183,15 @@ class BehavioralEngine:
                     if not sc["enabled"]:
                         continue
                     if sc["ignore_static_assets"] and static:
+                        continue
+                    inc_hosts = sc.get("include_hosts") or []
+                    if inc_hosts and not host_matches_patterns(host, inc_hosts):
+                        continue
+                    exc_hosts = sc.get("exclude_hosts") or []
+                    if exc_hosts and host_matches_patterns(host, exc_hosts):
+                        continue
+                    exc_paths = sc.get("exclude_paths") or []
+                    if exc_paths and path_matches_prefixes(path, exc_paths):
                         continue
 
                     kind = sc["kind"]
@@ -219,6 +281,37 @@ class BehavioralEngine:
         now: int,
         events_count: int,
     ) -> None:
+        conn_ro = self._db.get_fairway_conn()
+        recent = conn_ro.execute(
+            """
+            SELECT id, sample_urls_json, ref_ids_json
+            FROM alerts
+            WHERE ip = ? AND scenario = ? AND decision_id IS NULL AND created_at >= ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (ip, scenario, now - 60),
+        ).fetchone()
+        if recent is not None:
+            merged_urls = _merge_limited(json.loads(recent["sample_urls_json"]), sample_urls, 10)
+            merged_refs = _merge_limited(json.loads(recent["ref_ids_json"]), ref_ids, 10)
+            with self._db.fairway_tx() as conn:
+                conn.execute(
+                    """
+                    UPDATE alerts
+                    SET events_count = events_count + ?,
+                        sample_urls_json = ?,
+                        ref_ids_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        events_count,
+                        json.dumps(merged_urls),
+                        json.dumps(merged_refs),
+                        recent["id"],
+                    ),
+                )
+            return
+
         country, asn_org = self._lookup_geo(ip)
         with self._db.fairway_tx() as conn:
             conn.execute(
@@ -396,7 +489,7 @@ class BehavioralEngine:
                 ),
             )
 
-        self._cache.mark_dirty()
+        self._cache.mark_decisions_dirty()
         if self._notifier is not None:
             self._notifier.notify_ban(
                 ip=ip,
@@ -473,7 +566,17 @@ class BehavioralEngine:
                 """,
                 (cidr_str, node_name, host, len(distinct_ips), decision_id, now),
             )
-        self._cache.mark_dirty()
+        self._cache.mark_decisions_dirty()
+        if self._notifier is not None:
+            self._notifier.notify_ban(
+                ip=cidr_str,
+                scenario="subnet_escalation",
+                duration_sec=SUBNET_BAN_DURATION_SEC,
+                node_name=node_name,
+                host=host,
+                country="",
+                asn_org="",
+            )
 
     def prune_windows(self, now: int | None = None) -> None:
         now = int(time.time()) if now is None else now

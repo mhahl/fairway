@@ -133,6 +133,16 @@ def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
     now = int(time.time())
 
     db.set_setting("subnet_escalation_enabled", "true")
+    db.set_setting("notify_on_ban", "true")
+    notifier = fairway_ctx["notifier"]
+    notified_targets: list[tuple[str, str]] = []
+    orig_notify = notifier.notify_ban
+
+    def spy_notify(*args, **kwargs):
+        notified_targets.append((kwargs.get("ip", ""), kwargs.get("scenario", "")))
+        return orig_notify(*args, **kwargs)
+
+    notifier.notify_ban = spy_notify
 
     # 5 distinct IPs in 203.0.113.0/24 trigger /24 CIDR ban
     for i in range(1, 6):
@@ -148,6 +158,7 @@ def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
     assert cidr_row["scope"] == "cidr"
     assert cidr_row["scenario"] == "subnet_escalation"
     assert cidr_row["expires_at"] - cidr_row["created_at"] == 7200
+    assert ("203.0.113.0/24", "subnet_escalation") in notified_targets
 
     # Subnet overlapping an allowlisted IP MUST NOT be escalated to /24
     with db.fairway_tx() as conn:
@@ -168,3 +179,68 @@ def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
         ).fetchone()[0]
         == 0
     )
+
+
+def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    engine = fairway_ctx["engine"]
+    now = int(time.time())
+
+    # Add a host/path-scoped custom 404 scenario (threshold=3)
+    with db.fairway_tx() as conn:
+        conn.execute("UPDATE scenarios SET enabled = 0")
+        conn.execute(
+            """
+            INSERT INTO scenarios(
+                id, name, kind, threshold, window_sec, distinct_paths,
+                ignore_static_assets, include_hosts_json, exclude_hosts_json,
+                exclude_paths_json, ban_duration_sec, enabled, dry_run
+            )
+            VALUES (
+                'sc_scoped_404', 'Scoped 404', '404_probing', 3, 60, 0, 1,
+                '["*.example.com"]', '["noisy.example.com"]', '["/api/webhooks/"]',
+                3600, 1, 0
+            )
+            """
+        )
+        conn.execute("UPDATE url_rules SET dry_run = 1 WHERE id = 'rule_env_probe'")
+    cache.mark_rules_dirty()
+
+    def _ev_host(ip, host, path, status=404, rule_id="", action="allow", ts_off=0):
+        ev = _ev(ip=ip, path=path, status=status, ts=now + ts_off, rule_id=rule_id, action=action)
+        ev["host"] = host
+        return ev
+
+    # Excluded host does NOT trigger
+    engine.process_batch("edge-1", [_ev_host("198.51.100.70", "noisy.example.com", f"/p{i}", ts_off=i) for i in range(5)])
+    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.70'").fetchone()[0] == 0
+
+    # Non-included host does NOT trigger
+    engine.process_batch("edge-1", [_ev_host("198.51.100.71", "other.org", f"/p{i}", ts_off=i) for i in range(5)])
+    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.71'").fetchone()[0] == 0
+
+    # Excluded path prefix does NOT trigger
+    engine.process_batch("edge-1", [_ev_host("198.51.100.72", "app.example.com", f"/api/webhooks/{i}", ts_off=i) for i in range(5)])
+    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.72'").fetchone()[0] == 0
+
+    # Matching host & non-excluded path triggers ban
+    engine.process_batch("edge-1", [_ev_host("198.51.100.73", "app.example.com", f"/probe/{i}", ts_off=i) for i in range(3)])
+    dec = db.get_fairway_conn().execute("SELECT scenario FROM decisions WHERE target = '198.51.100.73'").fetchone()
+    assert dec is not None and dec["scenario"] == "sc_scoped_404"
+
+    # Dry-run URL rule records a single deduplicated alert within 60s and NO ban
+    engine.process_batch(
+        "edge-1",
+        [
+            _ev_host("198.51.100.74", "app.example.com", "/.env", status=200, rule_id="rule_env_probe", action="dry_run_rule", ts_off=1),
+            _ev_host("198.51.100.74", "app.example.com", "/.git/config", status=200, rule_id="rule_env_probe", action="dry_run_rule", ts_off=5),
+        ],
+    )
+    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.74'").fetchone()[0] == 0
+    alert = db.get_fairway_conn().execute(
+        "SELECT events_count, decision_id FROM alerts WHERE ip = '198.51.100.74' AND scenario = 'rule_env_probe'"
+    ).fetchone()
+    assert alert is not None
+    assert alert["decision_id"] is None
+    assert alert["events_count"] == 2

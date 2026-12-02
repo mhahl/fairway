@@ -54,18 +54,22 @@ def create_app(
         pass
 
     heartbeats = HeartbeatTracker()
+    enroll_limiter = EnrollRateLimiter()
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.secret_key = db.get_setting("flask_secret_key", "fairway-fallback-secret")
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = (
+        not cfg.dev_no_auth and cfg.public_url.startswith("https://")
+    )
 
     app.extensions["fairway"] = {
         "config": cfg,
         "db": db,
         "cache": cache,
         "heartbeats": heartbeats,
-        "enroll_limiter": EnrollRateLimiter(),
+        "enroll_limiter": enroll_limiter,
         "geoip": geoip,
         "notifier": notifier,
         "engine": engine,
@@ -114,9 +118,15 @@ def create_app(
 
     @app.context_processor
     def _inject_shell_context():
+        token = session.get("csrf_token", "")
+        if request.path.startswith("/partials/") or request.path.startswith("/api/"):
+            return {
+                "csrf_token": token,
+                "public_url": cfg.public_url,
+            }
+
         from . import __version__
 
-        token = session.get("csrf_token", "")
         admin_user = getattr(g, "admin_user", "admin")
         initials = (admin_user[:2] if admin_user else "AD").upper()
         now = int(__import__("time").time())
@@ -154,7 +164,7 @@ def create_app(
             "admin_user": admin_user,
             "admin_initials": initials,
             "dev_no_auth": cfg.dev_no_auth,
-            "fleet_etag": cache.get_etag(),
+            "fleet_etag": cache.get_etag(rebuild=False),
             "nav_alerts_24h": alerts_24h,
             "nav_decisions_active": active_decisions,
             "nav_online_nodes": online_nodes,
@@ -186,6 +196,7 @@ def create_app(
                 engine=engine,
                 geoip=geoip,
                 notifier=notifier,
+                enroll_limiter=enroll_limiter,
             )
             scheduler.start()
             app.extensions["fairway"]["scheduler"] = scheduler

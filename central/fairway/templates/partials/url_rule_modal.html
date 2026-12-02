@@ -1,0 +1,172 @@
+{% from 'partials/_icons.html' import icon %}
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+  x-data="{
+    mode: '{{ initial_mode or 'form' }}',
+    target: '{{ rule.target }}',
+    action: '{{ rule.action }}',
+    banDur: '{{ rule.ban_duration_sec }}'
+  }"
+  @keydown.escape.window="document.getElementById('rules-modal-slot').innerHTML = ''"
+>
+  <div
+    @click.outside="document.getElementById('rules-modal-slot').innerHTML = ''"
+    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
+      <div>
+        <h3 class="text-base font-semibold">Edit URL / Header Rule</h3>
+        <p class="font-mono text-[11px] text-base-content/50">{{ rule.id }}</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
+          <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
+          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+        </div>
+        <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      </div>
+    </div>
+
+    <!-- Form Mode -->
+    <form
+      x-show="mode === 'form'"
+      hx-post="{{ url_for('ui.edit_url_rule', rule_id=rule.id) }}"
+      hx-target="#rules-content-wrap"
+      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="edit-rule-name" class="font-medium text-base-content/75">Name</label>
+          <input id="edit-rule-name" type="text" name="name" value="{{ rule.name }}" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        </div>
+        <div>
+          <label for="edit-rule-category" class="font-medium text-base-content/75">Category</label>
+          <input id="edit-rule-category" type="text" name="category" value="{{ rule.category }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label for="edit-rule-target" class="font-medium text-base-content/75">Target</label>
+          <select id="edit-rule-target" name="target" x-model="target" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="path">path</option>
+            <option value="query">query</option>
+            <option value="path_and_query">path_and_query</option>
+            <option value="user_agent">user_agent</option>
+            <option value="header">header</option>
+          </select>
+        </div>
+        <div>
+          <label for="edit-rule-match-type" class="font-medium text-base-content/75">Match Type</label>
+          <select id="edit-rule-match-type" name="match_type" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            {% for mt, lbl in [('prefix', 'prefix'), ('contains_ci', 'contains_ci'), ('exact', 'exact'), ('regex', 'regex (RE2)')] %}
+            <option value="{{ mt }}" {{ 'selected' if rule.match_type == mt }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="edit-rule-action" class="font-medium text-base-content/75">Action</label>
+          <select id="edit-rule-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="instant_ban">instant_ban</option>
+            <option value="block_and_count">block_and_count</option>
+            <option value="log_only">log_only</option>
+          </select>
+        </div>
+      </div>
+
+      <div x-show="target === 'header'" x-cloak>
+        <label for="edit-rule-header-name" class="font-medium text-base-content/75">Header Name</label>
+        <input id="edit-rule-header-name" type="text" name="header_name" value="{{ rule.header_name }}" placeholder="Referer or X-Forwarded-Host" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+      </div>
+
+      <div>
+        <label for="edit-rule-patterns" class="font-medium text-base-content/75">Patterns (one per line)</label>
+        <textarea id="edit-rule-patterns" name="patterns" rows="4" required class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">{{ rule.patterns|join('\n') }}</textarea>
+      </div>
+
+      <div>
+        <label for="edit-rule-methods" class="font-medium text-base-content/75">HTTP Methods (optional comma-separated, blank = all)</label>
+        <input id="edit-rule-methods" type="text" name="methods" value="{{ rule.methods|join(', ') }}" placeholder="POST, PUT, TRACE" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="edit-rule-inc-hosts" class="font-medium text-base-content/75">Include Hosts (optional, supports *.example.com)</label>
+          <input id="edit-rule-inc-hosts" type="text" name="include_hosts" value="{{ rule.include_hosts|join(', ') }}" placeholder="wp.example.com, *.blog.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="edit-rule-exc-hosts" class="font-medium text-base-content/75">Exclude Hosts (comma-separated)</label>
+          <input id="edit-rule-exc-hosts" type="text" name="exclude_hosts" value="{{ rule.exclude_hosts|join(', ') }}" placeholder="internal.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div x-show="action === 'block_and_count'" x-cloak class="grid grid-cols-2 gap-3 p-3 rounded-lg bg-base-200/60 border border-base-content/10">
+        <div>
+          <label for="edit-rule-threshold" class="font-medium text-base-content/75">Count Threshold (hits)</label>
+          <input id="edit-rule-threshold" type="number" name="count_threshold" value="{{ rule.count_threshold }}" min="1" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="edit-rule-window" class="font-medium text-base-content/75">Count Window (sec)</label>
+          <input id="edit-rule-window" type="number" name="count_window_sec" value="{{ rule.count_window_sec }}" min="10" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+        <div>
+          <div class="flex items-center justify-between">
+            <label for="edit-rule-ban-dur" class="font-medium text-base-content/75">Ban Duration (sec)</label>
+            <div class="flex gap-1">
+              {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d')] %}
+              <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.2 rounded text-[10px] font-mono border border-base-content/15 hover:border-primary/40" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
+              {% endfor %}
+            </div>
+          </div>
+          <input id="edit-rule-ban-dur" type="number" name="ban_duration_sec" x-model="banDur" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+
+        <label class="label cursor-pointer justify-start gap-2 py-1">
+          <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning" {{ 'checked' if rule.dry_run }}>
+          <span class="font-medium text-warning">Dry-Run (log &amp; alert without blocking)</span>
+        </label>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-3 border-t border-base-content/10">
+        <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save Changes</button>
+      </div>
+    </form>
+
+    <!-- YAML Mode -->
+    <form
+      x-show="mode === 'yaml'"
+      x-cloak
+      hx-post="{{ url_for('ui.edit_url_rule_yaml', rule_id=rule.id) }}"
+      hx-target="#rules-content-wrap"
+      @htmx:after-request="if($event.detail.successful) document.getElementById('rules-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="flex items-center justify-between">
+        <label for="edit-rule-yaml-text" class="font-medium text-base-content/75">Rule YAML Definition</label>
+        <button type="button" @click="copyText($refs.editRuleYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy YAML</button>
+      </div>
+      <textarea
+        id="edit-rule-yaml-text"
+        x-ref="editRuleYaml"
+        name="yaml_text"
+        rows="16"
+        spellcheck="false"
+        @keydown.tab.prevent="handleYamlTab($event)"
+        class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+      >{{ rule_yaml }}</textarea>
+      <div id="edit-rule-yaml-error"></div>
+      <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
+        <span class="text-[11px] text-base-content/50">Validated against Go RE2 &amp; schema before saving. Rule ID stays pinned.</span>
+        <div class="flex gap-2">
+          <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>

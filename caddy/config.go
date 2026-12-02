@@ -23,6 +23,7 @@ type Config struct {
 	BlockStatus       int
 	DryRun            bool
 	AllowInsecureHTTP bool
+	LogStaticAssets   bool
 }
 
 var (
@@ -79,6 +80,7 @@ func LoadConfigFromEnv() Config {
 		BlockStatus:       blockStatus,
 		DryRun:            parseBoolEnv("FAIRWAY_DRY_RUN", false),
 		AllowInsecureHTTP: parseBoolEnv("FAIRWAY_ALLOW_INSECURE_HTTP", false),
+		LogStaticAssets:   parseBoolEnv("FAIRWAY_LOG_STATIC_ASSETS", true),
 	}
 }
 

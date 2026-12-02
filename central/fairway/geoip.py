@@ -23,9 +23,11 @@ class GeoIPIndex:
         self._v4_starts: list[int] = []
         self._v4_ends: list[int] = []
         self._v4_vals: list[tuple[str, str]] = []
+        self._v4_asns: list[int] = []
         self._v6_starts: list[int] = []
         self._v6_ends: list[int] = []
         self._v6_vals: list[tuple[str, str]] = []
+        self._v6_asns: list[int] = []
 
     def load_cached(self) -> bool:
         """Load local cached TSV.gz if present."""
@@ -75,8 +77,8 @@ class GeoIPIndex:
 
     def load_from_lines(self, lines) -> int:
         """Parse TSV lines (`start_ip\\tend_ip\\tasn\\tcc\\torg`) into sorted IPv4/IPv6 arrays."""
-        v4_rows: list[tuple[int, int, tuple[str, str]]] = []
-        v6_rows: list[tuple[int, int, tuple[str, str]]] = []
+        v4_rows: list[tuple[int, int, tuple[str, str], int]] = []
+        v6_rows: list[tuple[int, int, tuple[str, str], int]] = []
 
         for raw in lines:
             line = raw.strip()
@@ -95,12 +97,17 @@ class GeoIPIndex:
                 continue
 
             cc = "" if cc_s in ("None", "ZZ", "-") else cc_s.upper()[:8]
+            asn_num = 0
+            try:
+                asn_num = int(asn_s)
+            except ValueError:
+                asn_num = 0
             asn_org = ""
-            if asn_s and asn_s != "0":
+            if asn_num > 0:
                 org_clean = "" if org_s in ("None", "Not routed") else org_s.strip()
-                asn_org = f"AS{asn_s} {org_clean}".strip()
+                asn_org = f"AS{asn_num} {org_clean}".strip()
 
-            entry = (int(start_ip), int(end_ip), (cc, asn_org))
+            entry = (int(start_ip), int(end_ip), (cc, asn_org), asn_num)
             if start_ip.version == 4:
                 v4_rows.append(entry)
             else:
@@ -113,11 +120,75 @@ class GeoIPIndex:
             self._v4_starts = [r[0] for r in v4_rows]
             self._v4_ends = [r[1] for r in v4_rows]
             self._v4_vals = [r[2] for r in v4_rows]
+            self._v4_asns = [r[3] for r in v4_rows]
             self._v6_starts = [r[0] for r in v6_rows]
             self._v6_ends = [r[1] for r in v6_rows]
             self._v6_vals = [r[2] for r in v6_rows]
+            self._v6_asns = [r[3] for r in v6_rows]
 
         return len(v4_rows) + len(v6_rows)
+
+    def is_loaded(self) -> bool:
+        with self._lock:
+            return bool(self._v4_starts or self._v6_starts)
+
+    def cidrs_for_countries(self, codes: list[str]) -> list[tuple[str, str]]:
+        """Compile IPv4/IPv6 CIDR entries for a set of ISO country codes."""
+        want = {c.strip().upper() for c in codes if c.strip()}
+        if not want:
+            return []
+        v4_nets: list[ipaddress.IPv4Network] = []
+        v6_nets: list[ipaddress.IPv6Network] = []
+        with self._lock:
+            for start, end, (cc, _) in zip(self._v4_starts, self._v4_ends, self._v4_vals):
+                if cc in want:
+                    for net in ipaddress.summarize_address_range(
+                        ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
+                    ):
+                        if net.prefixlen >= 8:
+                            v4_nets.append(net)
+            for start, end, (cc, _) in zip(self._v6_starts, self._v6_ends, self._v6_vals):
+                if cc in want:
+                    for net in ipaddress.summarize_address_range(
+                        ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+                    ):
+                        if net.prefixlen >= 24:
+                            v6_nets.append(net)
+        return _collapse_geo_nets(v4_nets, v6_nets)
+
+    def cidrs_for_asns(self, asns: list[str]) -> list[tuple[str, str]]:
+        """Compile IPv4/IPv6 CIDR entries for a set of ASN numbers (e.g. 'AS14061' or '14061')."""
+        want: set[int] = set()
+        for raw in asns:
+            tok = raw.strip().upper()
+            if tok.startswith("AS"):
+                tok = tok[2:]
+            try:
+                num = int(tok)
+                if num > 0:
+                    want.add(num)
+            except ValueError:
+                continue
+        if not want:
+            return []
+        v4_nets: list[ipaddress.IPv4Network] = []
+        v6_nets: list[ipaddress.IPv6Network] = []
+        with self._lock:
+            for start, end, asn_num in zip(self._v4_starts, self._v4_ends, self._v4_asns):
+                if asn_num in want:
+                    for net in ipaddress.summarize_address_range(
+                        ipaddress.IPv4Address(start), ipaddress.IPv4Address(end)
+                    ):
+                        if net.prefixlen >= 8:
+                            v4_nets.append(net)
+            for start, end, asn_num in zip(self._v6_starts, self._v6_ends, self._v6_asns):
+                if asn_num in want:
+                    for net in ipaddress.summarize_address_range(
+                        ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+                    ):
+                        if net.prefixlen >= 24:
+                            v6_nets.append(net)
+        return _collapse_geo_nets(v4_nets, v6_nets)
 
     def lookup(self, ip_str: str) -> tuple[str, str]:
         """Return (country_code, asn_org) for an IP address, or ('', '') if unknown."""
@@ -142,3 +213,17 @@ class GeoIPIndex:
             if idx >= 0 and starts[idx] <= target <= ends[idx]:
                 return vals[idx]
             return ("", "")
+
+
+def _collapse_geo_nets(
+    v4_nets: list[ipaddress.IPv4Network],
+    v6_nets: list[ipaddress.IPv6Network],
+) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    if v4_nets:
+        for net in ipaddress.collapse_addresses(v4_nets):
+            out.append((str(net), "ip" if net.prefixlen == 32 else "cidr"))
+    if v6_nets:
+        for net in ipaddress.collapse_addresses(v6_nets):
+            out.append((str(net), "ip" if net.prefixlen == 128 else "cidr"))
+    return out

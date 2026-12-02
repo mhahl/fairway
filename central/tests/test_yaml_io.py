@@ -46,3 +46,148 @@ allowlists:
 """
     with pytest.raises(ValueError):
         import_yaml(db, bad_cidr_yaml)
+
+
+def test_re2_regex_compatibility_validation():
+    from fairway.yaml_io import validate_re2_regex
+
+    # Valid RE2 patterns (including non-capturing groups, flags, lazy quantifiers, char classes)
+    valid = [
+        r"(?i)(union\s+(all\s+)?select|sleep\(\d+\)|benchmark\(|<script\b|\$\{jndi:)",
+        r"(?:foo|bar)+?",
+        r"[a-z+?*1-9]+",
+        r"\\1literal",
+        r"\}+",
+    ]
+    for pat in valid:
+        validate_re2_regex(pat)
+
+    # Unsupported PCRE/Python-only constructs rejected for Go RE2 compatibility
+    invalid = [
+        r"(?=admin)",
+        r"(?!healthz)",
+        r"(?<=user=)admin",
+        r"(?<!ok)fail",
+        r"(foo)\1",
+        r"(?P<x>foo)(?P=x)",
+        r"(?>abc)",
+        r"a++",
+        r"a*+",
+        r"a?+",
+        r"a{1,3}+",
+    ]
+    for pat in invalid:
+        with pytest.raises(ValueError):
+            validate_re2_regex(pat)
+
+
+def test_yaml_header_methods_and_preset_packs(fairway_ctx):
+    from fairway.yaml_io import default_presets_dir, install_preset_pack, list_preset_packs
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    # Header target without header_name fails validation
+    with pytest.raises(ValueError):
+        import_yaml(
+            db,
+            """
+version: 1
+url_rules:
+  - id: bad_hdr
+    name: Missing Header Name
+    target: header
+    match_type: contains_ci
+    patterns: ["evil"]
+""",
+        )
+
+    # Invalid HTTP method fails validation
+    with pytest.raises(ValueError):
+        import_yaml(
+            db,
+            """
+version: 1
+url_rules:
+  - id: bad_method
+    name: Bad Method
+    target: path
+    match_type: prefix
+    patterns: ["/admin"]
+    methods: ["BOGUS"]
+""",
+        )
+
+    # Discover and install all curated preset packs cleanly
+    presets_dir = default_presets_dir(fairway_ctx["config"].seed_file)
+    packs = list_preset_packs(presets_dir, db=db)
+    assert len(packs) >= 4
+    for p in packs:
+        assert p["installed"] is False
+        name, counts = install_preset_pack(db, presets_dir, p["id"], cache=cache)
+        assert name
+        assert counts["url_rules"] + counts["scenarios"] >= 1
+
+    packs_after = list_preset_packs(presets_dir, db=db)
+    assert all(p["installed"] for p in packs_after)
+
+    # Round-trip export/import preserves header_name, methods, include_hosts, exclude_paths
+    exported = export_yaml(db)
+    assert "header_name: Referer" in exported
+    assert "methods:" in exported
+    assert "exclude_paths:" in exported
+    import_yaml(db, exported, cache=cache, replace=True)
+    assert export_yaml(db) == exported
+
+
+def test_blocklist_yaml_formats_geo_and_catalog(fairway_ctx):
+    from fairway.yaml_io import (
+        default_catalog_path,
+        export_blocklists_yaml,
+        install_catalog_feed,
+        list_blocklist_catalog,
+        upsert_blocklist_from_yaml,
+    )
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    # Upsert single GeoIP + authenticated JSON feed via YAML
+    upsert_blocklist_from_yaml(
+        db,
+        """
+blocklists:
+  - id: bl_json_auth
+    name: Auth JSON Feed
+    kind: http
+    url: https://feeds.example.test/list.json
+    format: json
+    auth_header: "Key: test-key"
+    enabled: true
+    refresh_minutes: 30
+    min_score: 75
+  - id: bl_geo_ru
+    name: Geo Country Block
+    kind: geo_country
+    url: "ru, kp"
+    enabled: true
+    refresh_minutes: 1440
+""",
+        cache=cache,
+    )
+    bl_yaml = export_blocklists_yaml(db)
+    assert "format: json" in bl_yaml
+    assert "auth_header: 'Key: test-key'" in bl_yaml or 'auth_header: "Key: test-key"' in bl_yaml or "auth_header: Key: test-key" in bl_yaml
+    assert "kind: geo_country" in bl_yaml
+    assert "url: RU,KP" in bl_yaml
+
+    # Curated catalog discovery + install
+    cat_path = default_catalog_path(fairway_ctx["config"].seed_file)
+    items = list_blocklist_catalog(cat_path, db=db)
+    assert len(items) >= 5
+    first = items[0]
+    assert first["installed"] is False
+    fid, fname = install_catalog_feed(db, cat_path, first["id"], cache=cache)
+    assert fid == first["id"] and fname == first["name"]
+    items_after = list_blocklist_catalog(cat_path, db=db)
+    assert next(i for i in items_after if i["id"] == fid)["installed"] is True

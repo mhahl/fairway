@@ -1,0 +1,22 @@
+{% if ok %}
+<div class="p-3 rounded-lg bg-success/15 border border-success/25 text-xs space-y-1">
+  <div class="font-semibold text-success">
+    {{ 'YAML applied and synced to fleet cache.' if applied else 'YAML is valid — ready to apply.' }}
+  </div>
+  {% if diff %}
+  <div class="flex flex-wrap gap-3 font-mono tabular-nums text-[11px] text-base-content/80">
+    {% for sec, d in diff.items() %}
+    <span>
+      {{ sec }}: {{ d.total }}
+      (<span class="text-success">+{{ d.added }}</span> / ~{{ d.updated }}{% if d.removed %} / <span class="text-error">-{{ d.removed }}</span>{% endif %})
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<div class="p-3 rounded-lg bg-error/15 border border-error/25 text-xs space-y-1">
+  <div class="font-semibold text-error">YAML Validation Error</div>
+  <pre class="font-mono text-[11px] text-base-content break-all" style="white-space: pre-wrap">{{ error }}</pre>
+</div>
+{% endif %}

@@ -1,6 +1,7 @@
 package fairway
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -8,16 +9,87 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
 const (
-	maxEnrollBackoff  = 5 * time.Minute
-	forbiddenPollWait = 60 * time.Second
+	maxEnrollBackoff    = 5 * time.Minute
+	forbiddenPollWait   = 60 * time.Second
+	maxSyncPayloadBytes = 64 * 1024 * 1024
 )
 
+func cachedStatePath(dataDir string) string {
+	return filepath.Join(dataDir, "fairway", "state.json.gz")
+}
+
+func (a *App) loadCachedState() bool {
+	if a.dataDir == "" {
+		return false
+	}
+	raw, err := os.ReadFile(cachedStatePath(a.dataDir))
+	if err != nil {
+		return false
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Warn(fmt.Sprintf("ignoring unreadable cached fairway state: %v", err))
+		}
+		return false
+	}
+	defer gz.Close()
+
+	var payload SyncPayload
+	if err := json.NewDecoder(io.LimitReader(gz, maxSyncPayloadBytes)).Decode(&payload); err != nil {
+		if a.logger != nil {
+			a.logger.Warn(fmt.Sprintf("ignoring corrupt cached fairway state: %v", err))
+		}
+		return false
+	}
+
+	nextState := BuildMatcherStateWithLogger(payload, a.logger)
+	a.state.Store(nextState)
+	return true
+}
+
+func saveCachedStateAtomic(dataDir string, gzipBytes []byte) error {
+	if dataDir == "" || len(gzipBytes) == 0 {
+		return nil
+	}
+	p := cachedStatePath(dataDir)
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "state-*.json.gz.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(gzipBytes); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, p)
+}
+
 func (a *App) runSyncLoop(ctx context.Context) {
+	if a.state.Load() == nil {
+		a.loadCachedState()
+	}
 	if a.cfg.CentralURL == "" {
 		if a.logger != nil {
 			a.logger.Warn("fairway running without FAIRWAY_URL; fail-open mode active")
@@ -67,6 +139,7 @@ func (a *App) runSyncLoop(ctx context.Context) {
 				a.logger.Warn(fmt.Sprintf("failed to persist fairway credentials: %v", err))
 			}
 			a.setCredentials(newCreds)
+			a.nodeBlocked.Store(status != "active")
 			if status != "active" && a.logger != nil {
 				a.logger.Warn(fmt.Sprintf("fairway node enrolled with status %q; waiting for admin approval", status))
 			}
@@ -116,61 +189,99 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	curState := a.state.Load()
 	if curState != nil && curState.ETag != "" {
 		req.Header.Set("If-None-Match", `"`+curState.ETag+`"`)
+		req.Header.Set("X-Fairway-ETag", curState.ETag)
 	}
 
 	blockedDelta := a.blockedDelta.Swap(0)
 	requestsDelta := a.requestsDelta.Swap(0)
-	if blockedDelta > 0 {
-		req.Header.Set("X-Fairway-Blocked-Delta", fmt.Sprintf("%d", blockedDelta))
-	}
-	if requestsDelta > 0 {
-		req.Header.Set("X-Fairway-Requests-Delta", fmt.Sprintf("%d", requestsDelta))
-	}
-
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		// Restore unsent heartbeat deltas on transport failure
+	droppedDelta := a.droppedEvents.Swap(0)
+	restoreDeltas := func() {
 		if blockedDelta > 0 {
 			a.blockedDelta.Add(blockedDelta)
 		}
 		if requestsDelta > 0 {
 			a.requestsDelta.Add(requestsDelta)
 		}
+		if droppedDelta > 0 {
+			a.droppedEvents.Add(droppedDelta)
+		}
+	}
+	if blockedDelta > 0 {
+		req.Header.Set("X-Fairway-Blocked-Delta", fmt.Sprintf("%d", blockedDelta))
+	}
+	if requestsDelta > 0 {
+		req.Header.Set("X-Fairway-Requests-Delta", fmt.Sprintf("%d", requestsDelta))
+	}
+	if droppedDelta > 0 {
+		req.Header.Set("X-Fairway-Dropped-Events", fmt.Sprintf("%d", droppedDelta))
+	}
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		restoreDeltas()
 		return 0, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
+		a.nodeBlocked.Store(false)
 		return http.StatusNotModified, nil
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
+		restoreDeltas()
 		return http.StatusUnauthorized, errors.New("node API key rejected (401); will re-enroll")
 	}
 	if resp.StatusCode == http.StatusForbidden {
+		restoreDeltas()
+		a.nodeBlocked.Store(true)
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return http.StatusForbidden, fmt.Errorf("node pending or revoked (403): %s", strings.TrimSpace(string(body)))
 	}
 	if resp.StatusCode != http.StatusOK {
+		restoreDeltas()
 		return resp.StatusCode, fmt.Errorf("unexpected sync HTTP %d", resp.StatusCode)
 	}
 
-	var reader io.Reader = resp.Body
-	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
-		gz, err := gzip.NewReader(resp.Body)
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxSyncPayloadBytes))
+	if err != nil {
+		return resp.StatusCode, fmt.Errorf("read sync payload: %w", err)
+	}
+
+	isGzip := strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip")
+	var jsonReader io.Reader = bytes.NewReader(rawBody)
+	if isGzip {
+		gz, err := gzip.NewReader(bytes.NewReader(rawBody))
 		if err != nil {
 			return resp.StatusCode, fmt.Errorf("gzip reader: %w", err)
 		}
 		defer gz.Close()
-		reader = gz
+		jsonReader = io.LimitReader(gz, maxSyncPayloadBytes)
 	}
 
 	var payload SyncPayload
-	if err := json.NewDecoder(io.LimitReader(reader, 64*1024*1024)).Decode(&payload); err != nil {
+	if err := json.NewDecoder(jsonReader).Decode(&payload); err != nil {
 		return resp.StatusCode, fmt.Errorf("decode sync payload: %w", err)
 	}
 
-	nextState := BuildMatcherState(payload)
+	nextState := BuildMatcherStateWithLogger(payload, a.logger)
 	a.state.Store(nextState)
+	a.nodeBlocked.Store(false)
+
+	// Persist gzipped snapshot atomically for fail-open protection across restarts.
+	gzipToSave := rawBody
+	if !isGzip {
+		var buf bytes.Buffer
+		gzw := gzip.NewWriter(&buf)
+		if _, werr := gzw.Write(rawBody); werr == nil && gzw.Close() == nil {
+			gzipToSave = buf.Bytes()
+		} else {
+			gzipToSave = nil
+		}
+	}
+	if err := saveCachedStateAtomic(a.dataDir, gzipToSave); err != nil && a.logger != nil {
+		a.logger.Warn(fmt.Sprintf("failed to persist cached fairway state: %v", err))
+	}
+
 	return http.StatusOK, nil
 }
 

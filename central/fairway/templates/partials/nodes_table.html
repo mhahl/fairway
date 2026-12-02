@@ -34,6 +34,7 @@
             <th>Status</th>
             <th>Node Name</th>
             <th>Versions</th>
+            <th>Policy Sync</th>
             <th>Last Heartbeat</th>
             <th>Blocked / Requests</th>
             <th class="text-right">Actions</th>
@@ -67,11 +68,35 @@
                 <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">fairway {{ n.plugin_version or '?' }}</span>
               </div>
             </td>
+            <td>
+              {% if n.sync_state == 'synced' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-success/15 text-success border border-success/25" title="Matches fleet ETag {{ fleet_etag }}">
+                  Synced · {{ n.synced_etag }}
+                </span>
+              {% elif n.sync_state == 'lagging' %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-warning/15 text-warning border border-warning/25" title="Fleet ETag is {{ fleet_etag }}">
+                  Lagging · {{ n.synced_etag }}
+                </span>
+              {% else %}
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono bg-base-200 text-base-content/55 border border-base-content/10">
+                  Initial
+                </span>
+              {% endif %}
+            </td>
             <td class="font-mono tabular-nums text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
             <td class="font-mono tabular-nums text-xs">
-              <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
-              <span class="text-base-content/35">/</span>
-              <span>{{ n.total_requests|fmt_num }}</span>
+              <div>
+                <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
+                <span class="text-base-content/35">/</span>
+                <span>{{ n.total_requests|fmt_num }}</span>
+              </div>
+              {% if n.total_dropped > 0 %}
+              <div class="mt-0.5">
+                <span class="text-[10px] px-1.5 py-0.2 rounded bg-warning/15 text-warning border border-warning/25" title="Access events dropped because the edge buffer filled">
+                  {{ n.total_dropped|fmt_num }} dropped
+                </span>
+              </div>
+              {% endif %}
             </td>
             <td class="text-right space-x-1">
               {% if n.status != 'active' %}

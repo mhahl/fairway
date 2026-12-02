@@ -107,5 +107,252 @@ def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
 
     sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats)
     sched.tick(now_wall=now + 10, now_mono=100.0)
+    sched.stop()
     assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.99'").fetchone()[0] == 0
     assert cache.get_etag() != etag_before
+
+
+def test_cloudflare_sync_removes_retired_cidrs_and_preserves_custom_proxies(fairway_ctx, monkeypatch):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    now = int(time.time())
+
+    # Add a custom non-Cloudflare trusted proxy
+    with db.fairway_tx() as conn:
+        conn.execute(
+            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.0/24', 'trusted_proxy', 'Custom LB', ?)",
+            (now,),
+        )
+
+    # First sync has 2 IPv4 ranges
+    monkeypatch.setattr(
+        "fairway.feeds._stream_feed_lines",
+        lambda url: ["173.245.48.0/20", "103.21.244.0/22"] if "ips-v4" in url else ["2400:cb00::/32"],
+    )
+    ok, _ = sync_cloudflare_ips(db, cache)
+    assert ok
+
+    # Second sync retires 103.21.244.0/22 and adds 104.16.0.0/13
+    monkeypatch.setattr(
+        "fairway.feeds._stream_feed_lines",
+        lambda url: ["173.245.48.0/20", "104.16.0.0/13"] if "ips-v4" in url else ["2400:cb00::/32"],
+    )
+    ok, _ = sync_cloudflare_ips(db, cache)
+    assert ok
+
+    tp = {
+        r["cidr"]
+        for r in db.get_fairway_conn().execute(
+            "SELECT cidr FROM allowlists WHERE kind = 'trusted_proxy'"
+        ).fetchall()
+    }
+    assert tp == {"173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32", "198.51.100.0/24"}
+
+
+def test_scheduler_prunes_alerts_and_respects_heartbeat_overlay(fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    heartbeats = fairway_ctx["heartbeats"]
+    notifier = fairway_ctx["notifier"]
+    now = int(time.time())
+
+    db.set_setting("notify_on_node_offline", "true")
+    with db.fairway_tx() as conn:
+        conn.execute("UPDATE blocklists SET enabled = 0")
+        conn.execute(
+            """
+            INSERT INTO nodes(id, name, api_key_hash, status, last_seen, created_at)
+            VALUES ('nd_live', 'edge-live', 'hash1', 'active', ?, ?)
+            """,
+            (now - 200, now - 500),
+        )
+        conn.execute(
+            """
+            INSERT INTO alerts(ip, scenario, created_at) VALUES ('198.51.100.1', 'old_sc', ?), ('198.51.100.2', 'new_sc', ?)
+            """,
+            (now - 40 * 86400, now - 10),
+        )
+        conn.execute(
+            """
+            INSERT INTO offense_history(ip, offense_count, last_ban_at) VALUES ('198.51.100.1', 3, ?), ('198.51.100.2', 1, ?)
+            """,
+            (now - 10 * 86400, now - 60),
+        )
+
+    # Record a fresh RAM heartbeat so node is actually online even before flush
+    heartbeats.record("nd_live", 0, 1, now=now - 5)
+
+    sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats, notifier=notifier)
+    sched._last_heartbeat_flush = 100.0  # Skip flush on this tick to verify overlay check
+    sched.tick(now_wall=now, now_mono=110.0)
+    alerts_del, off_del = sched.prune_old_alerts_and_history(now=now)
+    sched.stop()
+
+    row = db.get_fairway_conn().execute("SELECT offline_notified FROM nodes WHERE id = 'nd_live'").fetchone()
+    assert row["offline_notified"] == 0
+    assert alerts_del == 1
+    assert off_del == 1
+
+
+def test_parse_csv_and_json_formats():
+    from fairway.feeds import parse_feed_content
+
+    csv_text = """# header comment
+ipAddress,abuseConfidenceScore,countryCode
+198.51.100.10,85,US
+198.51.100.11,40,DE
+203.0.113.0/24,95,NL
+"""
+    csv_entries = parse_feed_content(csv_text, fmt="csv", min_score=80)
+    assert csv_entries == [("198.51.100.10/32", "ip"), ("203.0.113.0/24", "cidr")]
+
+    # Spamhaus DROP NDJSON format (with metadata trailer)
+    ndjson_text = """{"cidr":"198.51.100.0/24","sblid":"SBL1"}
+{"cidr":"203.0.113.5/32","sblid":"SBL2"}
+{"type":"metadata","timestamp":1700000000}
+"""
+    ndjson_entries = parse_feed_content(ndjson_text, fmt="json", min_score=0)
+    assert ndjson_entries == [("198.51.100.0/24", "cidr"), ("203.0.113.5/32", "ip")]
+
+    # AbuseIPDB JSON format with score filtering
+    abuse_json = """{"data": [{"ipAddress": "198.51.100.20", "abuseConfidenceScore": 100}, {"ipAddress": "198.51.100.21", "abuseConfidenceScore": 50}]}"""
+    abuse_entries = parse_feed_content(abuse_json, fmt="json", min_score=75)
+    assert abuse_entries == [("198.51.100.20/32", "ip")]
+
+    # Broad prefix still rejected in JSON & CSV
+    with pytest.raises(CircuitBreakerError):
+        parse_feed_content('["0.0.0.0/0"]', fmt="json")
+    with pytest.raises(CircuitBreakerError):
+        parse_feed_content("cidr\n10.0.0.0/7\n", fmt="csv")
+
+
+def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
+    import requests as req_mod
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    with db.fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO blocklists(id, name, kind, url, format, auth_header, enabled, refresh_minutes, min_score)
+            VALUES ('auth_feed', 'Auth Feed', 'http', 'https://feeds.example.test/list.json', 'json', 'Key: secret-token-1', 1, 60, 0)
+            """
+        )
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, body=b"", headers=None):
+            self.status_code = status_code
+            self._body = body
+            self.headers = headers or {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise req_mod.HTTPError(f"HTTP {self.status_code}")
+
+        def iter_content(self, chunk_size=65536):
+            yield self._body
+
+    def fake_get(url, stream=True, timeout=30, headers=None):
+        calls.append(dict(headers or {}))
+        if len(calls) == 1:
+            return FakeResp(
+                200,
+                b'["198.51.100.42"]',
+                {"ETag": '"v1-etag"', "Last-Modified": "Wed, 01 Jan 2026 00:00:00 GMT"},
+            )
+        return FakeResp(304, b"", {"ETag": '"v1-etag"'})
+
+    monkeypatch.setattr("fairway.feeds.requests.get", fake_get)
+
+    ok1, msg1 = refresh_blocklist(db, cache, "auth_feed")
+    assert ok1 and "1" in msg1
+    assert calls[0]["Key"] == "secret-token-1"
+
+    ok2, msg2 = refresh_blocklist(db, cache, "auth_feed")
+    assert ok2 and "304" in msg2
+    assert calls[1]["If-None-Match"] == '"v1-etag"'
+    assert calls[1]["If-Modified-Since"] == "Wed, 01 Jan 2026 00:00:00 GMT"
+
+    cnt = db.get_fairway_conn().execute(
+        "SELECT COUNT(*) FROM blocklist_entries WHERE blocklist_id = 'auth_feed'"
+    ).fetchone()[0]
+    assert cnt == 1
+
+
+def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch):
+    from fairway.feeds import compute_feed_hits_24h, lookup_ip_in_blocklists, preview_feed_impact
+    from fairway.geoip import GeoIPIndex
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    # Seed spike scenario: prev_count = 1001, new feed has 3500 entries (>3x)
+    with db.fairway_tx() as conn:
+        conn.execute("UPDATE blocklists SET entry_count = 1001 WHERE id = 'spamhaus_drop_v4'")
+
+    big_feed = [f"198.18.{i // 256}.{i % 256}" for i in range(3500)]
+    monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: big_feed)
+
+    ok_normal, msg_normal = refresh_blocklist(db, cache, "spamhaus_drop_v4", force=False)
+    assert not ok_normal and ">3x" in msg_normal
+
+    ok_force, msg_force = refresh_blocklist(db, cache, "spamhaus_drop_v4", force=True)
+    assert ok_force and "3,500" in msg_force
+
+    # GeoIP country & ASN blocklists compiled locally from GeoIPIndex
+    geo = GeoIPIndex(fairway_ctx["config"].data_dir)
+    geo.load_from_lines(
+        [
+            "203.0.113.0\t203.0.113.255\t14061\tXX\tTEST-HOSTING",
+            "198.51.100.0\t198.51.100.127\t64500\tYY\tOTHER-NET",
+        ]
+    )
+    with db.fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO blocklists(id, name, kind, url, format, enabled, refresh_minutes, min_score)
+            VALUES
+              ('geo_xx', 'Block XX', 'geo_country', 'XX', 'lines', 1, 1440, 0),
+              ('geo_asn_64500', 'Block AS64500', 'geo_asn', 'AS64500', 'lines', 1, 1440, 0)
+            """
+        )
+
+    ok_cc, _ = refresh_blocklist(db, cache, "geo_xx", geoip=geo)
+    ok_asn, _ = refresh_blocklist(db, cache, "geo_asn_64500", geoip=geo)
+    assert ok_cc and ok_asn
+
+    # True CIDR lookup finds 203.0.113.77 inside 203.0.113.0/24 from geo_xx
+    lookup = lookup_ip_in_blocklists(db, cache, "203.0.113.77")
+    assert lookup["enabled_match_count"] == 1
+    assert lookup["matches"][0]["feed_id"] == "geo_xx"
+    assert lookup["matches"][0]["target"] == "203.0.113.0/24"
+
+    # Log traffic for impact preview & 24h hit attribution
+    now = int(time.time())
+    with db.logs_tx() as conn:
+        conn.executemany(
+            """
+            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
+            VALUES (?, 'n1', 'edge', ?, 'XX', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
+            """,
+            [
+                (now - 60, "203.0.113.77"),
+                (now - 30, "203.0.113.77"),
+                (now - 20, "127.0.0.1"),
+            ],
+        )
+
+    hits = compute_feed_hits_24h(db)
+    assert hits.get("geo_xx") == 2
+
+    # Impact preview against candidate feed covering 203.0.113.0/24 and allowlisted 127.0.0.1/32
+    monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: ["203.0.113.0/24", "127.0.0.1/32"])
+    prev = preview_feed_impact(db, cache, kind="http", url="https://example.test/cand.txt")
+    assert prev["ok"] is True
+    assert prev["entry_count"] == 2
+    assert prev["would_block_ips"] == 1
+    assert prev["would_block_requests"] == 2
+    assert prev["allowlisted_exempt_ips"] == 1

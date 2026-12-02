@@ -7,6 +7,7 @@ import os
 import posixpath
 import re
 import secrets
+import sqlite3
 import tempfile
 import time
 from typing import Any
@@ -25,12 +26,65 @@ from flask import (
     url_for,
 )
 
-from .feeds import refresh_blocklist, sync_cloudflare_ips
-from .yaml_io import export_yaml, import_yaml
+from .engine import host_matches_patterns
+from .feeds import (
+    CF_AUTO_NOTE,
+    VALID_FEED_FORMATS,
+    VALID_FEED_KINDS,
+    compute_feed_hits_24h,
+    lookup_ip_in_blocklists,
+    parse_auth_header,
+    parse_geo_tokens,
+    preview_feed_impact,
+    refresh_blocklist,
+    sync_cloudflare_ips,
+)
+from .yaml_io import (
+    HEADER_NAME_RE,
+    VALID_HTTP_METHODS,
+    VALID_MATCH_TYPES,
+    VALID_RULE_ACTIONS,
+    VALID_SCENARIO_KINDS,
+    VALID_TARGETS,
+    default_catalog_path,
+    default_presets_dir,
+    dump_blocklist_yaml,
+    dump_scenario_yaml,
+    dump_url_rule_yaml,
+    export_blocklists_yaml,
+    export_rules_yaml as dump_rules_only_yaml,
+    export_yaml,
+    import_yaml,
+    install_catalog_feed,
+    install_preset_pack,
+    list_blocklist_catalog,
+    list_preset_packs,
+    upsert_blocklist_from_yaml,
+    upsert_scenario_from_yaml,
+    upsert_url_rule_from_yaml,
+    validate_re2_regex,
+    validate_yaml_diff,
+)
 
 ui_bp = Blueprint("ui", __name__)
 
 RANGE_SECONDS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
+_REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
+
+
+def _normalize_host(raw: str) -> str:
+    """Normalize Host header to lowercase hostname without port (IPv4 and bracketed IPv6 safe)."""
+    h = (raw or "").strip().lower()
+    if not h:
+        return ""
+    if h.startswith("["):
+        end = h.find("]")
+        if end != -1:
+            return h[1:end]
+        return h.strip("[]")
+    if h.count(":") == 1:
+        return h.split(":", 1)[0]
+    return h
 
 
 def _ctx() -> dict[str, Any]:
@@ -95,6 +149,25 @@ def fmt_ttl(expires_at: int | None) -> str:
     if rem >= 60:
         return f"{rem // 60}m {rem % 60}s"
     return f"{rem}s"
+
+
+@ui_bp.app_template_filter("fmt_dur")
+def fmt_dur(sec: int | None) -> str:
+    s = int(sec or 0)
+    if s <= 0:
+        return "Perm"
+    if s >= 86400:
+        d, rem = divmod(s, 86400)
+        h = rem // 3600
+        return f"{d}d {h}h" if h else f"{d}d"
+    if s >= 3600:
+        h, rem = divmod(s, 3600)
+        m = rem // 60
+        return f"{h}h {m}m" if m else f"{h}h"
+    if s >= 60:
+        m, rem = divmod(s, 60)
+        return f"{m}m {rem}s" if rem else f"{m}m"
+    return f"{s}s"
 
 
 @ui_bp.app_template_filter("fmt_num")
@@ -472,6 +545,7 @@ def _query_decisions():
     if tab not in ("active", "blocklists"):
         tab = "active"
     source_filter = request.args.get("source", "all")
+    feed_filter = request.args.get("feed", "").strip()
     q = request.args.get("q", "").strip()
     page_num = max(1, int(request.args.get("p", "1") or "1"))
     per_page = 50
@@ -488,9 +562,18 @@ def _query_decisions():
         WHERE b.enabled = 1
         """
     ).fetchone()[0]
+    all_feeds = [
+        dict(r)
+        for r in s_conn.execute(
+            "SELECT id, name, enabled, entry_count FROM blocklists ORDER BY name ASC"
+        ).fetchall()
+    ]
 
     decisions = []
     bl_entries = []
+    cidr_search_ip = ""
+    has_next = False
+
     if tab == "active":
         where = ["action = 'ban'", "(expires_at = 0 OR expires_at > ?)"]
         params: list[Any] = [now]
@@ -513,37 +596,100 @@ def _query_decisions():
                 [*params, per_page, offset],
             ).fetchall()
         ]
+        has_next = len(decisions) == per_page
     else:
-        where = ["b.enabled = 1"]
-        params = []
+        parsed_ip = None
         if q:
-            where.append("be.target LIKE ?")
-            params.append(f"%{q}%")
-        bl_entries = [
-            dict(r)
+            try:
+                addr = ipaddress.ip_address(q)
+                if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+                    addr = addr.ipv4_mapped
+                parsed_ip = addr
+            except ValueError:
+                parsed_ip = None
+
+        if parsed_ip is not None:
+            # True CIDR containment lookup for valid IP queries
+            cidr_search_ip = str(parsed_ip)
+            host_cidr = f"{cidr_search_ip}/32" if parsed_ip.version == 4 else f"{cidr_search_ip}/128"
+            ip_int = int(parsed_ip)
+            base_where = ["b.id = ?"] if feed_filter else ["b.enabled = 1"]
+            base_params: list[Any] = [feed_filter] if feed_filter else []
+
+            matched: list[dict[str, Any]] = []
+            seen: set[tuple[str, str]] = set()
             for r in s_conn.execute(
                 f"""
                 SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
                 FROM blocklist_entries be
                 JOIN blocklists b ON b.id = be.blocklist_id
-                WHERE {' AND '.join(where)}
+                WHERE {' AND '.join(base_where)} AND be.target IN (?, ?)
                 ORDER BY be.target ASC
-                LIMIT ? OFFSET ?
                 """,
-                [*params, per_page, offset],
-            ).fetchall()
-        ]
+                [*base_params, cidr_search_ip, host_cidr],
+            ).fetchall():
+                key = (r["blocklist_id"], r["target"])
+                if key not in seen:
+                    seen.add(key)
+                    matched.append(dict(r))
+
+            for r in s_conn.execute(
+                f"""
+                SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
+                FROM blocklist_entries be
+                JOIN blocklists b ON b.id = be.blocklist_id
+                WHERE {' AND '.join(base_where)} AND be.scope = 'cidr'
+                ORDER BY be.target ASC
+                """,
+                base_params,
+            ).fetchall():
+                try:
+                    net = ipaddress.ip_network(r["target"], strict=False)
+                except ValueError:
+                    continue
+                if net.version == parsed_ip.version and int(net.network_address) <= ip_int <= int(net.broadcast_address):
+                    key = (r["blocklist_id"], r["target"])
+                    if key not in seen:
+                        seen.add(key)
+                        matched.append(dict(r))
+
+            bl_entries = matched[offset : offset + per_page]
+            has_next = len(matched) > (offset + per_page)
+        else:
+            where = ["b.id = ?"] if feed_filter else ["b.enabled = 1"]
+            params = [feed_filter] if feed_filter else []
+            if q:
+                where.append("be.target LIKE ?")
+                params.append(f"%{q}%")
+            bl_entries = [
+                dict(r)
+                for r in s_conn.execute(
+                    f"""
+                    SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
+                    FROM blocklist_entries be
+                    JOIN blocklists b ON b.id = be.blocklist_id
+                    WHERE {' AND '.join(where)}
+                    ORDER BY be.target ASC
+                    LIMIT ? OFFSET ?
+                    """,
+                    [*params, per_page, offset],
+                ).fetchall()
+            ]
+            has_next = len(bl_entries) == per_page
 
     return {
         "tab": tab,
         "source_filter": source_filter,
+        "feed_filter": feed_filter,
+        "all_feeds": all_feeds,
+        "cidr_search_ip": cidr_search_ip,
         "q": q,
         "page_num": page_num,
         "decisions": decisions,
         "bl_entries": bl_entries,
         "active_total": active_total,
         "bl_total": bl_total,
-        "has_next": (len(decisions) if tab == "active" else len(bl_entries)) == per_page,
+        "has_next": has_next,
     }
 
 
@@ -614,7 +760,7 @@ def create_decision():
             """,
             (target, scope, reason, country, asn_org, now, expires_at),
         )
-    cache.mark_dirty()
+    cache.mark_decisions_dirty()
 
     if request.headers.get("HX-Request"):
         return _render_with_toast(
@@ -636,7 +782,7 @@ def delete_decision(decision_id: int):
             "SELECT target FROM decisions WHERE id = ?", (decision_id,)
         ).fetchone()
         conn.execute("DELETE FROM decisions WHERE id = ?", (decision_id,))
-    cache.mark_dirty()
+    cache.mark_decisions_dirty()
     target = row["target"] if row else f"#{decision_id}"
     if request.args.get("from") == "drawer":
         resp = Response("", status=200)
@@ -653,12 +799,21 @@ def delete_decision(decision_id: int):
 @ui_bp.post("/decisions/unban-ip")
 def unban_ip():
     ctx = _ctx()
-    ip = request.form.get("ip", "").strip()
+    raw_ip = request.form.get("ip", "").strip()
+    target = raw_ip
+    try:
+        net = ipaddress.ip_network(raw_ip, strict=False)
+        if (net.version == 4 and net.prefixlen == 32) or (net.version == 6 and net.prefixlen == 128):
+            target = str(net.network_address)
+        else:
+            target = str(net)
+    except ValueError:
+        pass
     with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
-    ctx["cache"].mark_dirty()
+        conn.execute("DELETE FROM decisions WHERE target = ? OR target = ?", (target, raw_ip))
+    ctx["cache"].mark_decisions_dirty()
     resp = Response("", status=200)
-    resp.headers.update(_toast_headers(f"Unbanned {ip}", "success"))
+    resp.headers.update(_toast_headers(f"Unbanned {target}", "success"))
     return resp
 
 
@@ -667,7 +822,7 @@ def unban_ip():
 # ---------------------------------------------------------------------------
 
 
-def _query_logs():
+def _query_logs(*, include_hosts: bool = True):
     ctx = _ctx()
     s_conn = ctx["db"].get_fairway_conn()
     l_conn = ctx["db"].get_logs_conn()
@@ -682,9 +837,24 @@ def _query_logs():
     where = ["1=1"]
     params: list[Any] = []
     if q:
-        like = f"%{q}%"
-        where.append("(ip LIKE ? OR path LIKE ? OR query LIKE ? OR ref_id LIKE ? OR host LIKE ?)")
-        params.extend([like, like, like, like, like])
+        if _REF_ID_RE.match(q):
+            where.append("ref_id = ?")
+            params.append(q.lower())
+        else:
+            exact_ip = None
+            try:
+                exact_ip = str(ipaddress.ip_address(q))
+            except ValueError:
+                pass
+            if exact_ip is not None:
+                where.append("ip = ?")
+                params.append(exact_ip)
+            else:
+                like = f"%{q}%"
+                where.append(
+                    "(ip LIKE ? OR path LIKE ? OR query LIKE ? OR ref_id LIKE ? OR host LIKE ?)"
+                )
+                params.extend([like, like, like, like, like])
     if host:
         where.append("host = ?")
         params.append(host)
@@ -719,15 +889,24 @@ def _query_logs():
             params,
         ).fetchall()
     ]
-    nodes = [
-        r["name"] for r in s_conn.execute("SELECT name FROM nodes ORDER BY name").fetchall()
-    ]
-    hosts = [
-        r["host"]
-        for r in l_conn.execute(
-            "SELECT DISTINCT host FROM access_logs WHERE host != '' ORDER BY host LIMIT 50"
-        ).fetchall()
-    ]
+    nodes = (
+        [
+            r["name"]
+            for r in s_conn.execute("SELECT name FROM nodes ORDER BY name").fetchall()
+        ]
+        if include_hosts
+        else []
+    )
+    hosts = (
+        [
+            r["host"]
+            for r in l_conn.execute(
+                "SELECT DISTINCT host FROM access_logs WHERE host != '' ORDER BY host LIMIT 50"
+            ).fetchall()
+        ]
+        if include_hosts
+        else []
+    )
     return {
         "logs": logs,
         "nodes": nodes,
@@ -743,13 +922,13 @@ def _query_logs():
 
 @ui_bp.get("/logs")
 def logs():
-    data = _query_logs()
+    data = _query_logs(include_hosts=True)
     return render_template("logs.html", page="logs", page_title="Access Logs", **data)
 
 
 @ui_bp.get("/partials/logs/table")
 def partial_logs_table():
-    data = _query_logs()
+    data = _query_logs(include_hosts=False)
     return render_template("partials/logs_table.html", **data)
 
 
@@ -762,6 +941,7 @@ def _query_nodes():
     ctx = _ctx()
     s_conn = ctx["db"].get_fairway_conn()
     overlay = ctx["heartbeats"].get_overlay()
+    fleet_etag = ctx["cache"].get_etag(rebuild=False)
     now = int(time.time())
 
     rows = s_conn.execute("SELECT * FROM nodes ORDER BY created_at DESC").fetchall()
@@ -769,11 +949,23 @@ def _query_nodes():
     counts = {"online": 0, "stale": 0, "offline": 0, "pending": 0, "revoked": 0}
     for r in rows:
         item = dict(r)
+        item["total_dropped"] = int(item.get("total_dropped") or 0)
+        item["synced_etag"] = str(item.get("synced_etag") or "")
         ov = overlay.get(item["id"])
         if ov:
-            item["last_seen"] = max(int(item["last_seen"]), ov["last_seen"])
-            item["total_blocked"] = int(item["total_blocked"]) + ov["blocked"]
-            item["total_requests"] = int(item["total_requests"]) + ov["requests"]
+            item["last_seen"] = max(int(item["last_seen"]), int(ov["last_seen"]))
+            item["total_blocked"] = int(item["total_blocked"]) + int(ov["blocked"])
+            item["total_requests"] = int(item["total_requests"]) + int(ov["requests"])
+            item["total_dropped"] += int(ov.get("dropped") or 0)
+            if ov.get("synced_etag"):
+                item["synced_etag"] = str(ov["synced_etag"])
+
+        if not item["synced_etag"]:
+            item["sync_state"] = "initial"
+        elif fleet_etag and item["synced_etag"] == fleet_etag:
+            item["sync_state"] = "synced"
+        else:
+            item["sync_state"] = "lagging"
 
         if item["status"] == "pending":
             item["health"] = "pending"
@@ -799,6 +991,7 @@ def _query_nodes():
         "nodes": nodes,
         "counts": counts,
         "enroll_token": enroll_token,
+        "fleet_etag": fleet_etag,
     }
 
 
@@ -849,23 +1042,120 @@ def delete_node(node_id: str):
 # ---------------------------------------------------------------------------
 
 
-def _query_blocklists():
-    ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
-    feeds = [
-        dict(r)
-        for r in s_conn.execute("SELECT * FROM blocklists ORDER BY name ASC").fetchall()
-    ]
-    cf_count = s_conn.execute(
-        "SELECT COUNT(*) FROM allowlists WHERE kind = 'trusted_proxy'"
-    ).fetchone()[0]
-    cf_last = int(ctx["db"].get_setting("cloudflare_last_synced", "0") or "0")
-    cf_auto = ctx["db"].get_setting("cloudflare_auto_sync", "false").lower() == "true"
+STARTER_BLOCKLIST_YAML = """name: Custom Threat Feed
+kind: http
+url: https://example.com/blocklist.txt
+format: lines
+enabled: true
+refresh_minutes: 60
+min_score: 0
+"""
+
+
+def _validate_blocklist_form(form) -> tuple[dict[str, Any] | None, str | None]:
+    name = form.get("name", "").strip()
+    kind = (form.get("kind", "http") or "http").strip().lower()
+    url = form.get("url", "").strip()
+    fmt = (form.get("format", "lines") or "lines").strip().lower()
+    auth_header = form.get("auth_header", "").strip()
+
+    if not name:
+        return None, "Feed name is required"
+    if kind not in VALID_FEED_KINDS:
+        return None, f"Invalid feed kind: {kind}"
+    if fmt not in VALID_FEED_FORMATS:
+        return None, f"Invalid feed format: {fmt}"
+
+    try:
+        refresh_min = max(1, int(form.get("refresh_minutes", "60") or "60"))
+        min_score = max(0, int(form.get("min_score", "0") or "0"))
+    except ValueError:
+        return None, "Refresh interval and min score must be integers"
+
+    if kind == "http":
+        if not url.startswith(("http://", "https://")):
+            return None, "Name and valid HTTP(S) URL are required"
+        if auth_header:
+            try:
+                parse_auth_header(auth_header)
+            except ValueError as exc:
+                return None, str(exc)
+    else:
+        try:
+            tokens = parse_geo_tokens(kind, url)
+        except ValueError as exc:
+            return None, str(exc)
+        url = ",".join(tokens)
+        fmt = "lines"
+        auth_header = ""
+        min_score = 0
+
     return {
+        "name": name,
+        "kind": kind,
+        "url": url,
+        "format": fmt,
+        "auth_header": auth_header,
+        "refresh_minutes": refresh_min,
+        "min_score": min_score,
+    }, None
+
+
+def _query_blocklists(*, tab_override: str | None = None):
+    ctx = _ctx()
+    db = ctx["db"]
+    s_conn = db.get_fairway_conn()
+    tab = tab_override or request.args.get("tab") or request.form.get("tab") or "visual"
+    if tab not in ("visual", "yaml"):
+        tab = "visual"
+
+    hits_map = compute_feed_hits_24h(db)
+    feeds = []
+    for r in s_conn.execute("SELECT * FROM blocklists ORDER BY name ASC").fetchall():
+        item = dict(r)
+        item["kind"] = (item.get("kind") or "http").strip().lower()
+        item["format"] = (item.get("format") or "lines").strip().lower()
+        item["has_auth"] = bool(item.get("auth_header"))
+        item["hits_24h"] = hits_map.get(item["id"], 0)
+        err = item.get("last_error") or ""
+        item["spike_tripped"] = "Circuit breaker:" in err and ">3x" in err
+        feeds.append(item)
+
+    total_feeds = len(feeds)
+    enabled_feeds = sum(1 for f in feeds if f["enabled"])
+    raw_entries = sum(int(f["entry_count"]) for f in feeds if f["enabled"])
+    failing_feeds = sum(1 for f in feeds if f["enabled"] and f["last_error"])
+
+    snap = ctx["cache"].get_snapshot()
+    snapshot_ips = snap.decision_ip_count
+    snapshot_cidrs = snap.decision_cidr_count
+    snapshot_gzip_kb = round(len(snap.gzip_bytes) / 1024.0, 1)
+
+    cf_count = s_conn.execute(
+        "SELECT COUNT(*) FROM allowlists WHERE kind = 'trusted_proxy' AND note = ?",
+        (CF_AUTO_NOTE,),
+    ).fetchone()[0]
+    cf_last = int(db.get_setting("cloudflare_last_synced", "0") or "0")
+    cf_auto = db.get_setting("cloudflare_auto_sync", "false").lower() == "true"
+
+    yaml_doc = export_blocklists_yaml(db) if tab == "yaml" else ""
+    geoip_loaded = bool(ctx.get("geoip") is not None and ctx["geoip"].is_loaded())
+
+    return {
+        "tab": tab,
         "feeds": feeds,
+        "total_feeds": total_feeds,
+        "enabled_feeds": enabled_feeds,
+        "raw_entries": raw_entries,
+        "failing_feeds": failing_feeds,
+        "snapshot_ips": snapshot_ips,
+        "snapshot_cidrs": snapshot_cidrs,
+        "snapshot_gzip_kb": snapshot_gzip_kb,
         "cf_count": cf_count,
         "cf_last": cf_last,
         "cf_auto": cf_auto,
+        "yaml_doc": yaml_doc,
+        "geoip_loaded": geoip_loaded,
     }
 
 
@@ -883,38 +1173,260 @@ def partial_blocklists_grid():
     return render_template("partials/blocklists_grid.html", **data)
 
 
+@ui_bp.get("/partials/blocklists/new")
+def partial_new_blocklist_modal():
+    ctx = _ctx()
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    geoip_loaded = bool(ctx.get("geoip") is not None and ctx["geoip"].is_loaded())
+    return render_template(
+        "partials/blocklist_modal.html",
+        feed=None,
+        feed_yaml=STARTER_BLOCKLIST_YAML,
+        initial_mode=mode,
+        geoip_loaded=geoip_loaded,
+    )
+
+
+@ui_bp.get("/partials/blocklists/<feed_id>/edit")
+def partial_edit_blocklist_modal(feed_id: str):
+    ctx = _ctx()
+    row = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM blocklists WHERE id = ?", (feed_id,)
+    ).fetchone()
+    if row is None:
+        return Response("Blocklist not found", status=404)
+    feed = dict(row)
+    feed["kind"] = (feed.get("kind") or "http").strip().lower()
+    feed["format"] = (feed.get("format") or "lines").strip().lower()
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    geoip_loaded = bool(ctx.get("geoip") is not None and ctx["geoip"].is_loaded())
+    return render_template(
+        "partials/blocklist_modal.html",
+        feed=feed,
+        feed_yaml=dump_blocklist_yaml(row),
+        initial_mode=mode,
+        geoip_loaded=geoip_loaded,
+    )
+
+
 @ui_bp.post("/blocklists")
 def create_blocklist():
     ctx = _ctx()
-    name = request.form.get("name", "").strip()
-    url = request.form.get("url", "").strip()
-    refresh_min = max(5, int(request.form.get("refresh_minutes", "60") or "60"))
-    min_score = max(0, int(request.form.get("min_score", "0") or "0"))
-
-    if not name or not url.startswith(("http://", "https://")):
+    data, err = _validate_blocklist_form(request.form)
+    if err:
         return _render_with_toast(
             "partials/blocklists_grid.html",
-            "Name and valid HTTP(S) URL are required",
+            err,
             "error",
-            **_query_blocklists(),
+            **_query_blocklists(tab_override="visual"),
         ), 400
 
-    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "custom"
+    slug = re.sub(r"[^a-z0-9]+", "_", data["name"].lower()).strip("_") or "custom"
     feed_id = f"custom_{slug}_{secrets.token_hex(3)}"
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO blocklists(id, name, url, enabled, refresh_minutes, min_score)
-            VALUES (?, ?, ?, 1, ?, ?)
-            """,
-            (feed_id, name, url, refresh_min, min_score),
+    try:
+        with ctx["db"].fairway_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO blocklists(
+                    id, name, kind, url, format, auth_header,
+                    enabled, refresh_minutes, min_score
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    feed_id,
+                    data["name"],
+                    data["kind"],
+                    data["url"],
+                    data["format"],
+                    data["auth_header"],
+                    data["refresh_minutes"],
+                    data["min_score"],
+                ),
+            )
+    except sqlite3.IntegrityError:
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            f"A blocklist named '{data['name']}' already exists",
+            "error",
+            **_query_blocklists(tab_override="visual"),
+        ), 400
+
+    sync_now = request.form.get("sync_now", "") in ("1", "true", "on")
+    if sync_now:
+        ok, sync_msg = refresh_blocklist(
+            ctx["db"],
+            ctx["cache"],
+            feed_id,
+            notifier=ctx.get("notifier"),
+            geoip=ctx.get("geoip"),
         )
+        msg = (
+            f"Added '{data['name']}' — {sync_msg}"
+            if ok
+            else f"Added '{data['name']}', sync failed: {sync_msg}"
+        )
+        level = "success" if ok else "warning"
+    else:
+        msg = f"Added blocklist '{data['name']}'"
+        level = "success"
+
     return _render_with_toast(
         "partials/blocklists_grid.html",
-        f"Added blocklist '{name}'",
-        "success",
-        **_query_blocklists(),
+        msg,
+        level,
+        **_query_blocklists(tab_override="visual"),
     )
+
+
+@ui_bp.post("/blocklists/<feed_id>/edit")
+def edit_blocklist(feed_id: str):
+    ctx = _ctx()
+    existing = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM blocklists WHERE id = ?", (feed_id,)
+    ).fetchone()
+    if existing is None:
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            "Blocklist not found",
+            "error",
+            **_query_blocklists(tab_override="visual"),
+        ), 404
+
+    data, err = _validate_blocklist_form(request.form)
+    if err:
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            err,
+            "error",
+            **_query_blocklists(tab_override="visual"),
+        ), 400
+
+    source_changed = (
+        data["url"] != existing["url"]
+        or data["kind"] != (existing["kind"] or "http")
+        or data["format"] != (existing["format"] or "lines")
+        or data["min_score"] != int(existing["min_score"])
+    )
+    try:
+        with ctx["db"].fairway_tx() as conn:
+            conn.execute(
+                """
+                UPDATE blocklists
+                SET name = ?, kind = ?, url = ?, format = ?, auth_header = ?,
+                    refresh_minutes = ?, min_score = ?,
+                    etag = CASE WHEN ? THEN '' ELSE etag END,
+                    last_modified = CASE WHEN ? THEN '' ELSE last_modified END
+                WHERE id = ?
+                """,
+                (
+                    data["name"],
+                    data["kind"],
+                    data["url"],
+                    data["format"],
+                    data["auth_header"],
+                    data["refresh_minutes"],
+                    data["min_score"],
+                    1 if source_changed else 0,
+                    1 if source_changed else 0,
+                    feed_id,
+                ),
+            )
+    except sqlite3.IntegrityError:
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            f"A blocklist named '{data['name']}' already exists",
+            "error",
+            **_query_blocklists(tab_override="visual"),
+        ), 400
+
+    sync_now = request.form.get("sync_now", "") in ("1", "true", "on")
+    if sync_now:
+        ok, sync_msg = refresh_blocklist(
+            ctx["db"],
+            ctx["cache"],
+            feed_id,
+            notifier=ctx.get("notifier"),
+            geoip=ctx.get("geoip"),
+            force=source_changed,
+        )
+        msg = (
+            f"Updated '{data['name']}' — {sync_msg}"
+            if ok
+            else f"Updated '{data['name']}', sync failed: {sync_msg}"
+        )
+        level = "success" if ok else "warning"
+    else:
+        msg = f"Updated blocklist '{data['name']}'"
+        level = "success"
+
+    return _render_with_toast(
+        "partials/blocklists_grid.html",
+        msg,
+        level,
+        **_query_blocklists(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/blocklists/yaml")
+def create_blocklist_yaml():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        items = upsert_blocklist_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+        label = items[0][1] if len(items) == 1 else f"{len(items)} feeds"
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            f"Saved blocklist YAML ({label})",
+            "success",
+            **_query_blocklists(tab_override="visual"),
+        )
+    except (ValueError, sqlite3.IntegrityError, Exception) as exc:
+        err_msg = (
+            "A blocklist with that name already exists"
+            if isinstance(exc, sqlite3.IntegrityError)
+            else str(exc)
+        )
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=err_msg), 400
+        )
+        resp.headers["HX-Retarget"] = "#blocklist-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        resp.headers.update(_toast_headers(f"Invalid YAML: {err_msg}", "error"))
+        return resp
+
+
+@ui_bp.post("/blocklists/<feed_id>/edit-yaml")
+def edit_blocklist_yaml(feed_id: str):
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        items = upsert_blocklist_from_yaml(
+            ctx["db"], yaml_text, expected_id=feed_id, cache=ctx["cache"]
+        )
+        return _render_with_toast(
+            "partials/blocklists_grid.html",
+            f"Updated '{items[0][1]}' via YAML",
+            "success",
+            **_query_blocklists(tab_override="visual"),
+        )
+    except (ValueError, sqlite3.IntegrityError, Exception) as exc:
+        err_msg = (
+            "A blocklist with that name already exists"
+            if isinstance(exc, sqlite3.IntegrityError)
+            else str(exc)
+        )
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=err_msg), 400
+        )
+        resp.headers["HX-Retarget"] = "#blocklist-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        resp.headers.update(_toast_headers(f"Invalid YAML: {err_msg}", "error"))
+        return resp
 
 
 @ui_bp.post("/blocklists/<feed_id>/toggle")
@@ -925,24 +1437,72 @@ def toggle_blocklist(feed_id: str):
             "UPDATE blocklists SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
             (feed_id,),
         )
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_blocklists_dirty()
     return _render_with_toast(
         "partials/blocklists_grid.html",
         "Blocklist updated",
         "success",
-        **_query_blocklists(),
+        **_query_blocklists(tab_override="visual"),
     )
 
 
 @ui_bp.post("/blocklists/<feed_id>/sync")
 def sync_blocklist_now(feed_id: str):
     ctx = _ctx()
+    force = (
+        request.form.get("force", "") in ("1", "true", "on")
+        or request.args.get("force", "") in ("1", "true", "on")
+    )
     ok, msg = refresh_blocklist(
-        ctx["db"], ctx["cache"], feed_id, notifier=ctx.get("notifier")
+        ctx["db"],
+        ctx["cache"],
+        feed_id,
+        notifier=ctx.get("notifier"),
+        geoip=ctx.get("geoip"),
+        force=force,
     )
     level = "success" if ok else "error"
     return _render_with_toast(
-        "partials/blocklists_grid.html", msg, level, **_query_blocklists()
+        "partials/blocklists_grid.html",
+        msg,
+        level,
+        **_query_blocklists(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/blocklists/sync-all")
+def sync_all_blocklists():
+    ctx = _ctx()
+    rows = ctx["db"].get_fairway_conn().execute(
+        "SELECT id FROM blocklists WHERE enabled = 1 ORDER BY name ASC"
+    ).fetchall()
+    ok_count = 0
+    fail_count = 0
+    for r in rows:
+        ok, _ = refresh_blocklist(
+            ctx["db"],
+            ctx["cache"],
+            r["id"],
+            notifier=ctx.get("notifier"),
+            geoip=ctx.get("geoip"),
+        )
+        if ok:
+            ok_count += 1
+        else:
+            fail_count += 1
+
+    if not rows:
+        msg, level = "No enabled feeds to sync", "info"
+    elif fail_count == 0:
+        msg, level = f"Synced {ok_count} enabled feed{'s' if ok_count != 1 else ''}", "success"
+    else:
+        msg, level = f"Synced {ok_count} feeds ({fail_count} failed)", "warning"
+
+    return _render_with_toast(
+        "partials/blocklists_grid.html",
+        msg,
+        level,
+        **_query_blocklists(tab_override="visual"),
     )
 
 
@@ -951,13 +1511,177 @@ def delete_blocklist(feed_id: str):
     ctx = _ctx()
     with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM blocklists WHERE id = ?", (feed_id,))
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_blocklists_dirty()
     return _render_with_toast(
         "partials/blocklists_grid.html",
         "Blocklist removed",
         "success",
-        **_query_blocklists(),
+        **_query_blocklists(tab_override="visual"),
     )
+
+
+@ui_bp.post("/partials/blocklists/preview")
+def preview_blocklist_impact_route():
+    ctx = _ctx()
+    kind = (request.form.get("kind", "http") or "http").strip().lower()
+    url = request.form.get("url", "").strip()
+    fmt = (request.form.get("format", "lines") or "lines").strip().lower()
+    auth_header = request.form.get("auth_header", "").strip()
+    try:
+        min_score = max(0, int(request.form.get("min_score", "0") or "0"))
+    except ValueError:
+        min_score = 0
+
+    result = preview_feed_impact(
+        ctx["db"],
+        ctx["cache"],
+        kind=kind,
+        url=url,
+        fmt=fmt,
+        min_score=min_score,
+        auth_header=auth_header,
+        geoip=ctx.get("geoip"),
+    )
+    return render_template("partials/blocklist_preview.html", result=result)
+
+
+@ui_bp.post("/partials/blocklists/check-ip")
+def check_ip_in_blocklists_route():
+    ctx = _ctx()
+    ip_str = request.form.get("ip", "").strip()
+    if not ip_str:
+        return render_template(
+            "partials/blocklist_ip_check.html",
+            error="Enter an IPv4 or IPv6 address to check",
+            result=None,
+        )
+    try:
+        result = lookup_ip_in_blocklists(ctx["db"], ctx["cache"], ip_str)
+    except ValueError:
+        return render_template(
+            "partials/blocklist_ip_check.html",
+            error=f"Invalid IP address: {ip_str}",
+            result=None,
+        )
+    return render_template("partials/blocklist_ip_check.html", error=None, result=result)
+
+
+@ui_bp.get("/partials/blocklists/catalog")
+def partial_blocklist_catalog_modal():
+    ctx = _ctx()
+    catalog_path = default_catalog_path(ctx["config"].seed_file)
+    items = list_blocklist_catalog(catalog_path, db=ctx["db"])
+    return render_template("partials/blocklist_catalog_modal.html", items=items)
+
+
+@ui_bp.post("/blocklists/catalog/<feed_id>/install")
+def install_catalog_feed_route(feed_id: str):
+    ctx = _ctx()
+    catalog_path = default_catalog_path(ctx["config"].seed_file)
+    try:
+        installed_id, feed_name = install_catalog_feed(
+            ctx["db"], catalog_path, feed_id, cache=ctx["cache"]
+        )
+        sync_now = request.form.get("sync_now", "") in ("1", "true", "on")
+        if sync_now:
+            ok, sync_msg = refresh_blocklist(
+                ctx["db"],
+                ctx["cache"],
+                installed_id,
+                notifier=ctx.get("notifier"),
+                geoip=ctx.get("geoip"),
+            )
+            msg = (
+                f"Installed '{feed_name}' — {sync_msg}"
+                if ok
+                else f"Installed '{feed_name}', sync failed: {sync_msg}"
+            )
+            level = "success" if ok else "warning"
+        else:
+            msg = f"Installed '{feed_name}'"
+            level = "success"
+        status_code = 200
+    except Exception as exc:
+        msg = f"Failed to install feed: {exc}"
+        level = "error"
+        status_code = 400
+
+    return _render_with_toast(
+        "partials/blocklists_grid.html",
+        msg,
+        level,
+        **_query_blocklists(tab_override="visual"),
+    ), status_code
+
+
+@ui_bp.get("/blocklists/export")
+def export_blocklists_yaml_route():
+    yaml_text = export_blocklists_yaml(_ctx()["db"])
+    return Response(
+        yaml_text,
+        status=200,
+        mimetype="application/x-yaml",
+        headers={"Content-Disposition": 'attachment; filename="fairway-blocklists.yaml"'},
+    )
+
+
+@ui_bp.post("/blocklists/yaml/validate")
+def validate_blocklists_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    try:
+        diff = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections={"blocklists"}
+        )
+        return render_template(
+            "partials/yaml_validate_result.html", ok=True, diff=diff, applied=False
+        )
+    except Exception as exc:
+        return (
+            render_template(
+                "partials/yaml_validate_result.html", ok=False, error=str(exc)
+            ),
+            400,
+        )
+
+
+@ui_bp.post("/blocklists/yaml/apply")
+def apply_blocklists_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    try:
+        diff = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections={"blocklists"}
+        )
+        counts = import_yaml(
+            ctx["db"],
+            yaml_text,
+            cache=ctx["cache"],
+            replace=replace,
+            sections={"blocklists"},
+        )
+        msg = f"Applied blocklists YAML ({counts['blocklists']} feeds)"
+        return _render_with_toast(
+            "partials/yaml_validate_result.html",
+            msg,
+            "success",
+            ok=True,
+            diff=diff,
+            applied=True,
+        )
+    except Exception as exc:
+        return (
+            _render_with_toast(
+                "partials/yaml_validate_result.html",
+                f"YAML validation failed: {exc}",
+                "error",
+                ok=False,
+                error=str(exc),
+            ),
+            400,
+        )
 
 
 @ui_bp.post("/blocklists/cloudflare/sync")
@@ -968,7 +1692,7 @@ def sync_cloudflare_now():
         "partials/blocklists_grid.html",
         msg,
         "success" if ok else "error",
-        **_query_blocklists(),
+        **_query_blocklists(tab_override="visual"),
     )
 
 
@@ -982,7 +1706,7 @@ def toggle_cloudflare_auto():
         "partials/blocklists_grid.html",
         f"Cloudflare auto-sync {'enabled' if nxt == 'true' else 'disabled'}",
         "success",
-        **_query_blocklists(),
+        **_query_blocklists(tab_override="visual"),
     )
 
 
@@ -991,33 +1715,305 @@ def toggle_cloudflare_auto():
 # ---------------------------------------------------------------------------
 
 
-def _query_rules():
+def _parse_token_list(raw: str, *, lower: bool = False, upper: bool = False) -> list[str]:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,\n\r]+", raw or ""):
+        tok = part.strip()
+        if not tok:
+            continue
+        if lower:
+            tok = tok.lower()
+        elif upper:
+            tok = tok.upper()
+        if tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return tokens
+
+
+def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
+    name = form.get("name", "").strip()
+    category = form.get("category", "custom").strip() or "custom"
+    target = form.get("target", "path").strip()
+    header_name = form.get("header_name", "").strip() if target == "header" else ""
+    match_type = form.get("match_type", "prefix").strip()
+    patterns = [p.strip() for p in form.get("patterns", "").splitlines() if p.strip()]
+    methods = _parse_token_list(form.get("methods", ""), upper=True)
+    # Also accept checkbox multi-values if submitted as method_opt
+    for m in form.getlist("method_opt"):
+        mu = m.strip().upper()
+        if mu and mu not in methods:
+            methods.append(mu)
+    include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
+    exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
+    action = form.get("action", "instant_ban").strip()
+    dry_run = 1 if form.get("dry_run", "") in ("1", "true", "on") else 0
+
+    try:
+        count_threshold = max(1, int(form.get("count_threshold", "3") or "3"))
+        count_window_sec = max(10, int(form.get("count_window_sec", "300") or "300"))
+        ban_duration_sec = max(60, int(form.get("ban_duration_sec", "86400") or "86400"))
+    except ValueError:
+        return None, "Threshold, window, and ban duration must be integers"
+
+    if not name or not patterns:
+        return None, "Rule name and at least one pattern are required"
+    if target not in VALID_TARGETS:
+        return None, f"Invalid target: {target}"
+    if target == "header" and (not header_name or not HEADER_NAME_RE.match(header_name)):
+        return None, "Header target requires a valid HTTP header name (e.g. Referer)"
+    if match_type not in VALID_MATCH_TYPES:
+        return None, f"Invalid match type: {match_type}"
+    if action not in VALID_RULE_ACTIONS:
+        return None, f"Invalid action: {action}"
+    for m in methods:
+        if m not in VALID_HTTP_METHODS:
+            return None, f"Unsupported HTTP method: {m}"
+    if match_type == "regex":
+        try:
+            for p in patterns:
+                validate_re2_regex(p)
+        except (re.error, ValueError) as exc:
+            return None, f"Invalid regex: {exc}"
+
+    return {
+        "name": name,
+        "category": category,
+        "target": target,
+        "header_name": header_name,
+        "match_type": match_type,
+        "patterns": patterns,
+        "methods": methods,
+        "include_hosts": include_hosts,
+        "exclude_hosts": exclude_hosts,
+        "action": action,
+        "count_threshold": count_threshold,
+        "count_window_sec": count_window_sec,
+        "ban_duration_sec": ban_duration_sec,
+        "dry_run": dry_run,
+    }, None
+
+
+def _validate_scenario_form(form) -> tuple[dict[str, Any] | None, str | None]:
+    name = form.get("name", "").strip()
+    kind = form.get("kind", "404_probing").strip()
+    if not name:
+        return None, "Scenario name is required"
+    if kind not in VALID_SCENARIO_KINDS:
+        return None, f"Invalid scenario kind: {kind}"
+    try:
+        threshold = max(1, int(form.get("threshold", "10") or "10"))
+        window_sec = max(10, int(form.get("window_sec", "60") or "60"))
+        ban_duration_sec = max(60, int(form.get("ban_duration_sec", "14400") or "14400"))
+    except ValueError:
+        return None, "Threshold, window, and ban duration must be integers"
+
+    distinct_paths = 1 if form.get("distinct_paths", "") in ("1", "true", "on") else 0
+    ignore_static_assets = 1 if form.get("ignore_static_assets", "") in ("1", "true", "on") else 0
+    dry_run = 1 if form.get("dry_run", "") in ("1", "true", "on") else 0
+    include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
+    exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
+    exclude_paths = _parse_token_list(form.get("exclude_paths", ""))
+
+    return {
+        "name": name,
+        "kind": kind,
+        "threshold": threshold,
+        "window_sec": window_sec,
+        "distinct_paths": distinct_paths,
+        "ignore_static_assets": ignore_static_assets,
+        "include_hosts": include_hosts,
+        "exclude_hosts": exclude_hosts,
+        "exclude_paths": exclude_paths,
+        "ban_duration_sec": ban_duration_sec,
+        "dry_run": dry_run,
+    }, None
+
+
+STARTER_URL_RULE_YAML = """name: Custom URL Trap
+category: exploit_trap
+target: path
+header_name: ""
+match_type: prefix
+patterns:
+  - /xmlrpc.php
+  - /wp-login.php
+methods: []
+include_hosts: []
+exclude_hosts: []
+action: instant_ban
+count_threshold: 3
+count_window_sec: 300
+ban_duration_sec: 86400
+enabled: true
+dry_run: false
+"""
+
+STARTER_SCENARIO_YAML = """name: Custom Scoped 404 Probing
+kind: 404_probing
+threshold: 15
+window_sec: 60
+distinct_paths: true
+ignore_static_assets: true
+include_hosts: []
+exclude_hosts: []
+exclude_paths:
+  - /healthz
+ban_duration_sec: 14400
+enabled: true
+dry_run: true
+"""
+
+
+def _query_rules(*, tab_override: str | None = None):
     ctx = _ctx()
     s_conn = ctx["db"].get_fairway_conn()
-    tab = request.args.get("tab", "url_rules")
-    if tab not in ("url_rules", "scenarios"):
+    l_conn = ctx["db"].get_logs_conn()
+    tab = tab_override or request.args.get("tab") or request.form.get("tab") or "url_rules"
+    if tab not in ("url_rules", "scenarios", "yaml"):
         tab = "url_rules"
 
-    url_rules = []
+    yaml_scope = (request.args.get("scope") or request.form.get("scope") or "rules").strip()
+    if yaml_scope not in ("rules", "full"):
+        yaml_scope = "rules"
+    from_tab = (request.args.get("from") or "url_rules").strip()
+    if from_tab not in ("url_rules", "scenarios"):
+        from_tab = "url_rules"
+
+    q = (request.args.get("q") or "").strip()
+    category_filter = (request.args.get("category") or "").strip()
+    status_filter = (request.args.get("status") or "all").strip()
+    since_24h = int(time.time()) - 86400
+
+    rule_hits_map = {
+        r["rule_id"]: int(r["cnt"])
+        for r in l_conn.execute(
+            """
+            SELECT rule_id, COUNT(*) AS cnt
+            FROM access_logs
+            WHERE ts >= ? AND rule_id != ''
+            GROUP BY rule_id
+            """,
+            (since_24h,),
+        ).fetchall()
+    }
+    alert_counts_map = {
+        r["scenario"]: int(r["cnt"])
+        for r in s_conn.execute(
+            """
+            SELECT scenario, COUNT(*) AS cnt
+            FROM alerts
+            WHERE created_at >= ?
+            GROUP BY scenario
+            """,
+            (since_24h,),
+        ).fetchall()
+    }
+
+    all_url_rules = []
+    categories_set: set[str] = set()
     for r in s_conn.execute("SELECT * FROM url_rules ORDER BY category, id").fetchall():
         item = dict(r)
+        item["header_name"] = item.get("header_name") or ""
         item["patterns"] = json.loads(item["patterns_json"] or "[]")
+        item["methods"] = json.loads(item.get("methods_json") or "[]")
+        item["include_hosts"] = json.loads(item.get("include_hosts_json") or "[]")
         item["exclude_hosts"] = json.loads(item["exclude_hosts_json"] or "[]")
+        item["hits_24h"] = rule_hits_map.get(item["id"], 0)
+        item["alerts_24h"] = alert_counts_map.get(item["id"], 0)
+        categories_set.add(item["category"])
+        all_url_rules.append(item)
+
+    all_scenarios = []
+    for r in s_conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall():
+        sc = dict(r)
+        sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
+        sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
+        sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
+        sc["alerts_24h"] = alert_counts_map.get(sc["id"], 0)
+        all_scenarios.append(sc)
+
+    def _matches_status(obj: dict) -> bool:
+        if status_filter == "enabled":
+            return bool(obj["enabled"]) and not bool(obj["dry_run"])
+        if status_filter == "dry_run":
+            return bool(obj["enabled"]) and bool(obj["dry_run"])
+        if status_filter == "disabled":
+            return not bool(obj["enabled"])
+        return True
+
+    q_low = q.lower()
+    url_rules = []
+    for item in all_url_rules:
+        if category_filter and item["category"] != category_filter:
+            continue
+        if not _matches_status(item):
+            continue
+        if q_low:
+            hay = " ".join(
+                [
+                    item["id"],
+                    item["name"],
+                    item["category"],
+                    item["target"],
+                    item["header_name"],
+                    *item["patterns"],
+                    *item["methods"],
+                    *item["include_hosts"],
+                    *item["exclude_hosts"],
+                ]
+            ).lower()
+            if q_low not in hay:
+                continue
         url_rules.append(item)
 
-    scenarios = [
-        dict(r) for r in s_conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall()
-    ]
+    scenarios = []
+    for sc in all_scenarios:
+        if not _matches_status(sc):
+            continue
+        if q_low:
+            hay = " ".join(
+                [
+                    sc["id"],
+                    sc["name"],
+                    sc["kind"],
+                    *sc["include_hosts"],
+                    *sc["exclude_hosts"],
+                    *sc["exclude_paths"],
+                ]
+            ).lower()
+            if q_low not in hay:
+                continue
+        scenarios.append(sc)
+
     progressive = ctx["db"].get_setting("progressive_bans", "true").lower() == "true"
     subnet_esc = (
         ctx["db"].get_setting("subnet_escalation_enabled", "false").lower() == "true"
     )
+    yaml_doc = ""
+    if tab == "yaml":
+        yaml_doc = (
+            export_yaml(ctx["db"])
+            if yaml_scope == "full"
+            else dump_rules_only_yaml(ctx["db"])
+        )
     return {
         "tab": tab,
         "url_rules": url_rules,
         "scenarios": scenarios,
+        "total_url_rules": len(all_url_rules),
+        "total_scenarios": len(all_scenarios),
+        "categories": sorted(categories_set),
+        "q": q,
+        "category_filter": category_filter,
+        "status_filter": status_filter,
         "progressive_bans": progressive,
         "subnet_escalation_enabled": subnet_esc,
+        "yaml_scope": yaml_scope,
+        "yaml_doc": yaml_doc,
+        "from_tab": from_tab,
+        "starter_url_rule_yaml": STARTER_URL_RULE_YAML,
     }
 
 
@@ -1035,68 +2031,241 @@ def partial_rules_content():
     return render_template("partials/rules_content.html", **data)
 
 
+@ui_bp.get("/partials/rules/url/<rule_id>/edit")
+def partial_edit_url_rule_modal(rule_id: str):
+    ctx = _ctx()
+    row = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM url_rules WHERE id = ?", (rule_id,)
+    ).fetchone()
+    if row is None:
+        return Response("Rule not found", status=404)
+    rule = dict(row)
+    rule["header_name"] = rule.get("header_name") or ""
+    rule["patterns"] = json.loads(rule["patterns_json"] or "[]")
+    rule["methods"] = json.loads(rule.get("methods_json") or "[]")
+    rule["include_hosts"] = json.loads(rule.get("include_hosts_json") or "[]")
+    rule["exclude_hosts"] = json.loads(rule["exclude_hosts_json"] or "[]")
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    return render_template(
+        "partials/url_rule_modal.html",
+        rule=rule,
+        rule_yaml=dump_url_rule_yaml(row),
+        initial_mode=mode,
+    )
+
+
+@ui_bp.post("/rules/url/yaml")
+def create_url_rule_yaml():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_url_rule_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+        label = names[0] if len(names) == 1 else f"{len(names)} rules"
+        return _render_with_toast(
+            "partials/rules_content.html",
+            f"Saved URL rule YAML ({label})",
+            "success",
+            **_query_rules(tab_override="url_rules"),
+        )
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers.update(_toast_headers(f"Invalid rule YAML: {exc}", "error"))
+        resp.headers["HX-Retarget"] = "#add-rule-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        return resp, 400
+
+
+@ui_bp.post("/rules/url/<rule_id>/edit-yaml")
+def edit_url_rule_yaml(rule_id: str):
+    ctx = _ctx()
+    exists = ctx["db"].get_fairway_conn().execute(
+        "SELECT 1 FROM url_rules WHERE id = ?", (rule_id,)
+    ).fetchone()
+    if exists is None:
+        return Response("Rule not found", status=404)
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_url_rule_from_yaml(
+            ctx["db"], yaml_text, expected_id=rule_id, cache=ctx["cache"]
+        )
+        return _render_with_toast(
+            "partials/rules_content.html",
+            f"Saved YAML for '{names[0]}'",
+            "success",
+            **_query_rules(tab_override="url_rules"),
+        )
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers.update(_toast_headers(f"Invalid rule YAML: {exc}", "error"))
+        resp.headers["HX-Retarget"] = "#edit-rule-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        return resp, 400
+
+
 @ui_bp.post("/rules/url")
 def create_url_rule():
     ctx = _ctx()
-    name = request.form.get("name", "").strip()
-    category = request.form.get("category", "custom").strip() or "custom"
-    target = request.form.get("target", "path").strip()
-    match_type = request.form.get("match_type", "prefix").strip()
-    patterns_raw = request.form.get("patterns", "").strip()
-    exclude_raw = request.form.get("exclude_hosts", "").strip()
-    action = request.form.get("action", "instant_ban").strip()
-    ban_dur = max(60, int(request.form.get("ban_duration_sec", "86400") or "86400"))
-
-    patterns = [p.strip() for p in patterns_raw.splitlines() if p.strip()]
-    excludes = [h.strip().lower() for h in exclude_raw.split(",") if h.strip()]
-    if not name or not patterns:
+    parsed, err = _validate_url_rule_form(request.form)
+    if err or parsed is None:
         return _render_with_toast(
             "partials/rules_content.html",
-            "Rule name and at least one pattern are required",
+            err or "Invalid URL rule",
             "error",
-            **_query_rules(),
+            **_query_rules(tab_override="url_rules"),
         ), 400
-    if match_type == "regex":
-        try:
-            for p in patterns:
-                re.compile(p)
-        except re.error as exc:
-            return _render_with_toast(
-                "partials/rules_content.html",
-                f"Invalid regex: {exc}",
-                "error",
-                **_query_rules(),
-            ), 400
 
-    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "rule"
+    slug = re.sub(r"[^a-z0-9]+", "_", parsed["name"].lower()).strip("_") or "rule"
     rule_id = f"rule_{slug}_{secrets.token_hex(2)}"
     with ctx["db"].fairway_tx() as conn:
         conn.execute(
             """
             INSERT INTO url_rules(
-                id, name, category, target, match_type, patterns_json,
-                exclude_hosts_json, action, ban_duration_sec, enabled, dry_run
+                id, name, category, target, header_name, match_type, patterns_json,
+                methods_json, include_hosts_json, exclude_hosts_json, action,
+                count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 rule_id,
-                name,
-                category,
-                target,
-                match_type,
-                json.dumps(patterns),
-                json.dumps(excludes),
-                action,
-                ban_dur,
+                parsed["name"],
+                parsed["category"],
+                parsed["target"],
+                parsed["header_name"],
+                parsed["match_type"],
+                json.dumps(parsed["patterns"]),
+                json.dumps(parsed["methods"]),
+                json.dumps(parsed["include_hosts"]),
+                json.dumps(parsed["exclude_hosts"]),
+                parsed["action"],
+                parsed["count_threshold"],
+                parsed["count_window_sec"],
+                parsed["ban_duration_sec"],
+                parsed["dry_run"],
             ),
         )
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
         "partials/rules_content.html",
-        f"Created rule '{name}'",
+        f"Created rule '{parsed['name']}'",
         "success",
-        **_query_rules(),
+        **_query_rules(tab_override="url_rules"),
+    )
+
+
+@ui_bp.post("/rules/url/<rule_id>/edit")
+def edit_url_rule(rule_id: str):
+    ctx = _ctx()
+    parsed, err = _validate_url_rule_form(request.form)
+    if err or parsed is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            err or "Invalid URL rule",
+            "error",
+            **_query_rules(tab_override="url_rules"),
+        ), 400
+
+    with ctx["db"].fairway_tx() as conn:
+        cur = conn.execute(
+            """
+            UPDATE url_rules
+            SET name = ?, category = ?, target = ?, header_name = ?,
+                match_type = ?, patterns_json = ?, methods_json = ?,
+                include_hosts_json = ?, exclude_hosts_json = ?,
+                action = ?, count_threshold = ?, count_window_sec = ?,
+                ban_duration_sec = ?, dry_run = ?
+            WHERE id = ?
+            """,
+            (
+                parsed["name"],
+                parsed["category"],
+                parsed["target"],
+                parsed["header_name"],
+                parsed["match_type"],
+                json.dumps(parsed["patterns"]),
+                json.dumps(parsed["methods"]),
+                json.dumps(parsed["include_hosts"]),
+                json.dumps(parsed["exclude_hosts"]),
+                parsed["action"],
+                parsed["count_threshold"],
+                parsed["count_window_sec"],
+                parsed["ban_duration_sec"],
+                parsed["dry_run"],
+                rule_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            return _render_with_toast(
+                "partials/rules_content.html",
+                "URL rule not found",
+                "error",
+                **_query_rules(tab_override="url_rules"),
+            ), 404
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        f"Saved changes to '{parsed['name']}'",
+        "success",
+        **_query_rules(tab_override="url_rules"),
+    )
+
+
+@ui_bp.post("/rules/url/<rule_id>/clone")
+def clone_url_rule(rule_id: str):
+    ctx = _ctx()
+    row = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM url_rules WHERE id = ?", (rule_id,)
+    ).fetchone()
+    if row is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "URL rule not found",
+            "error",
+            **_query_rules(tab_override="url_rules"),
+        ), 404
+
+    copy_name = f"{row['name']} (Copy)"
+    slug = re.sub(r"[^a-z0-9]+", "_", copy_name.lower()).strip("_") or "rule"
+    new_id = f"rule_{slug}_{secrets.token_hex(2)}"
+    with ctx["db"].fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO url_rules(
+                id, name, category, target, header_name, match_type, patterns_json,
+                methods_json, include_hosts_json, exclude_hosts_json, action,
+                count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
+            """,
+            (
+                new_id,
+                copy_name,
+                row["category"],
+                row["target"],
+                row["header_name"],
+                row["match_type"],
+                row["patterns_json"],
+                row["methods_json"],
+                row["include_hosts_json"],
+                row["exclude_hosts_json"],
+                row["action"],
+                row["count_threshold"],
+                row["count_window_sec"],
+                row["ban_duration_sec"],
+            ),
+        )
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        f"Cloned '{row['name']}' in Dry-Run mode",
+        "success",
+        **_query_rules(tab_override="url_rules"),
     )
 
 
@@ -1120,12 +2289,12 @@ def update_url_rule(rule_id: str):
             conn.execute(
                 "UPDATE url_rules SET action = ? WHERE id = ?", (action, rule_id)
             )
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
         "partials/rules_content.html",
         "URL rule updated",
         "success",
-        **_query_rules(),
+        **_query_rules(tab_override="url_rules"),
     )
 
 
@@ -1134,12 +2303,251 @@ def delete_url_rule(rule_id: str):
     ctx = _ctx()
     with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM url_rules WHERE id = ?", (rule_id,))
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
         "partials/rules_content.html",
         "URL rule deleted",
         "success",
-        **_query_rules(),
+        **_query_rules(tab_override="url_rules"),
+    )
+
+
+@ui_bp.get("/partials/rules/scenarios/new")
+def partial_new_scenario_modal():
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    return render_template(
+        "partials/scenario_modal.html",
+        sc=None,
+        scenario_yaml=STARTER_SCENARIO_YAML,
+        initial_mode=mode,
+    )
+
+
+@ui_bp.get("/partials/rules/scenarios/<scenario_id>/edit")
+def partial_edit_scenario_modal(scenario_id: str):
+    ctx = _ctx()
+    row = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM scenarios WHERE id = ?", (scenario_id,)
+    ).fetchone()
+    if row is None:
+        return Response("Scenario not found", status=404)
+    sc = dict(row)
+    sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
+    sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
+    sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    return render_template(
+        "partials/scenario_modal.html",
+        sc=sc,
+        scenario_yaml=dump_scenario_yaml(row),
+        initial_mode=mode,
+    )
+
+
+@ui_bp.post("/rules/scenarios/yaml")
+def create_scenario_yaml():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_scenario_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+        label = names[0] if len(names) == 1 else f"{len(names)} scenarios"
+        return _render_with_toast(
+            "partials/rules_content.html",
+            f"Saved scenario YAML ({label})",
+            "success",
+            **_query_rules(tab_override="scenarios"),
+        )
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers.update(_toast_headers(f"Invalid scenario YAML: {exc}", "error"))
+        resp.headers["HX-Retarget"] = "#scenario-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        return resp, 400
+
+
+@ui_bp.post("/rules/scenarios/<scenario_id>/edit-yaml")
+def edit_scenario_yaml(scenario_id: str):
+    ctx = _ctx()
+    exists = ctx["db"].get_fairway_conn().execute(
+        "SELECT 1 FROM scenarios WHERE id = ?", (scenario_id,)
+    ).fetchone()
+    if exists is None:
+        return Response("Scenario not found", status=404)
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_scenario_from_yaml(
+            ctx["db"], yaml_text, expected_id=scenario_id, cache=ctx["cache"]
+        )
+        return _render_with_toast(
+            "partials/rules_content.html",
+            f"Saved YAML for '{names[0]}'",
+            "success",
+            **_query_rules(tab_override="scenarios"),
+        )
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers.update(_toast_headers(f"Invalid scenario YAML: {exc}", "error"))
+        resp.headers["HX-Retarget"] = "#scenario-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        return resp, 400
+
+
+@ui_bp.post("/rules/scenarios")
+def create_scenario():
+    ctx = _ctx()
+    parsed, err = _validate_scenario_form(request.form)
+    if err or parsed is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            err or "Invalid scenario",
+            "error",
+            **_query_rules(tab_override="scenarios"),
+        ), 400
+
+    slug = re.sub(r"[^a-z0-9]+", "_", parsed["name"].lower()).strip("_") or "scenario"
+    sc_id = f"sc_{slug}_{secrets.token_hex(2)}"
+    with ctx["db"].fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO scenarios(
+                id, name, kind, threshold, window_sec, distinct_paths,
+                ignore_static_assets, include_hosts_json, exclude_hosts_json,
+                exclude_paths_json, ban_duration_sec, enabled, dry_run
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (
+                sc_id,
+                parsed["name"],
+                parsed["kind"],
+                parsed["threshold"],
+                parsed["window_sec"],
+                parsed["distinct_paths"],
+                parsed["ignore_static_assets"],
+                json.dumps(parsed["include_hosts"]),
+                json.dumps(parsed["exclude_hosts"]),
+                json.dumps(parsed["exclude_paths"]),
+                parsed["ban_duration_sec"],
+                parsed["dry_run"],
+            ),
+        )
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        f"Created scenario '{parsed['name']}'",
+        "success",
+        **_query_rules(tab_override="scenarios"),
+    )
+
+
+@ui_bp.post("/rules/scenarios/<scenario_id>/edit")
+def edit_scenario(scenario_id: str):
+    ctx = _ctx()
+    parsed, err = _validate_scenario_form(request.form)
+    if err or parsed is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            err or "Invalid scenario",
+            "error",
+            **_query_rules(tab_override="scenarios"),
+        ), 400
+
+    with ctx["db"].fairway_tx() as conn:
+        cur = conn.execute(
+            """
+            UPDATE scenarios
+            SET name = ?, kind = ?, threshold = ?, window_sec = ?,
+                distinct_paths = ?, ignore_static_assets = ?,
+                include_hosts_json = ?, exclude_hosts_json = ?,
+                exclude_paths_json = ?, ban_duration_sec = ?, dry_run = ?
+            WHERE id = ?
+            """,
+            (
+                parsed["name"],
+                parsed["kind"],
+                parsed["threshold"],
+                parsed["window_sec"],
+                parsed["distinct_paths"],
+                parsed["ignore_static_assets"],
+                json.dumps(parsed["include_hosts"]),
+                json.dumps(parsed["exclude_hosts"]),
+                json.dumps(parsed["exclude_paths"]),
+                parsed["ban_duration_sec"],
+                parsed["dry_run"],
+                scenario_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            return _render_with_toast(
+                "partials/rules_content.html",
+                "Scenario not found",
+                "error",
+                **_query_rules(tab_override="scenarios"),
+            ), 404
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        f"Saved scenario '{parsed['name']}'",
+        "success",
+        **_query_rules(tab_override="scenarios"),
+    )
+
+
+@ui_bp.post("/rules/scenarios/<scenario_id>/clone")
+def clone_scenario(scenario_id: str):
+    ctx = _ctx()
+    row = ctx["db"].get_fairway_conn().execute(
+        "SELECT * FROM scenarios WHERE id = ?", (scenario_id,)
+    ).fetchone()
+    if row is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Scenario not found",
+            "error",
+            **_query_rules(tab_override="scenarios"),
+        ), 404
+
+    copy_name = f"{row['name']} (Copy)"
+    slug = re.sub(r"[^a-z0-9]+", "_", copy_name.lower()).strip("_") or "scenario"
+    new_id = f"sc_{slug}_{secrets.token_hex(2)}"
+    with ctx["db"].fairway_tx() as conn:
+        conn.execute(
+            """
+            INSERT INTO scenarios(
+                id, name, kind, threshold, window_sec, distinct_paths,
+                ignore_static_assets, include_hosts_json, exclude_hosts_json,
+                exclude_paths_json, ban_duration_sec, enabled, dry_run
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
+            """,
+            (
+                new_id,
+                copy_name,
+                row["kind"],
+                row["threshold"],
+                row["window_sec"],
+                row["distinct_paths"],
+                row["ignore_static_assets"],
+                row["include_hosts_json"],
+                row["exclude_hosts_json"],
+                row["exclude_paths_json"],
+                row["ban_duration_sec"],
+            ),
+        )
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        f"Cloned '{row['name']}' in Dry-Run mode",
+        "success",
+        **_query_rules(tab_override="scenarios"),
     )
 
 
@@ -1163,6 +2571,11 @@ def update_scenario(scenario_id: str):
                 "UPDATE scenarios SET ignore_static_assets = CASE WHEN ignore_static_assets = 1 THEN 0 ELSE 1 END WHERE id = ?",
                 (scenario_id,),
             )
+        elif toggle == "distinct_paths":
+            conn.execute(
+                "UPDATE scenarios SET distinct_paths = CASE WHEN distinct_paths = 1 THEN 0 ELSE 1 END WHERE id = ?",
+                (scenario_id,),
+            )
         else:
             threshold = max(1, int(request.form.get("threshold", "10") or "10"))
             window_sec = max(10, int(request.form.get("window_sec", "60") or "60"))
@@ -1175,12 +2588,63 @@ def update_scenario(scenario_id: str):
                 """,
                 (threshold, window_sec, ban_dur, scenario_id),
             )
-    ctx["cache"].mark_dirty()
-    data = _query_rules()
-    data["tab"] = "scenarios"
+    ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
-        "partials/rules_content.html", "Scenario updated", "success", **data
+        "partials/rules_content.html",
+        "Scenario updated",
+        "success",
+        **_query_rules(tab_override="scenarios"),
     )
+
+
+@ui_bp.delete("/rules/scenarios/<scenario_id>")
+def delete_scenario(scenario_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as conn:
+        conn.execute("DELETE FROM scenarios WHERE id = ?", (scenario_id,))
+    ctx["cache"].mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        "Scenario deleted",
+        "success",
+        **_query_rules(tab_override="scenarios"),
+    )
+
+
+@ui_bp.get("/partials/rules/presets")
+def partial_presets_modal():
+    ctx = _ctx()
+    presets_dir = default_presets_dir(ctx["config"].seed_file)
+    packs = list_preset_packs(presets_dir, db=ctx["db"])
+    return render_template("partials/presets_modal.html", packs=packs)
+
+
+@ui_bp.post("/rules/presets/<pack_id>/install")
+def install_preset(pack_id: str):
+    ctx = _ctx()
+    presets_dir = default_presets_dir(ctx["config"].seed_file)
+    try:
+        pack_name, counts = install_preset_pack(
+            ctx["db"], presets_dir, pack_id, cache=ctx["cache"]
+        )
+        msg = (
+            f"Installed '{pack_name}' "
+            f"({counts['url_rules']} rules, {counts['scenarios']} scenarios)"
+        )
+        level = "success"
+        status_code = 200
+    except Exception as exc:
+        msg = f"Failed to install preset: {exc}"
+        level = "error"
+        status_code = 400
+
+    tab = request.form.get("tab") or request.args.get("tab") or "url_rules"
+    return _render_with_toast(
+        "partials/rules_content.html",
+        msg,
+        level,
+        **_query_rules(tab_override=tab),
+    ), status_code
 
 
 @ui_bp.post("/rules/escalation")
@@ -1192,13 +2656,11 @@ def toggle_escalation_setting():
     cur = ctx["db"].get_setting(key, "false").lower() == "true"
     nxt = "false" if cur else "true"
     ctx["db"].set_setting(key, nxt)
-    data = _query_rules()
-    data["tab"] = "scenarios"
     return _render_with_toast(
         "partials/rules_content.html",
         f"Updated {key.replace('_', ' ')}",
         "success",
-        **data,
+        **_query_rules(tab_override="scenarios"),
     )
 
 
@@ -1222,9 +2684,12 @@ def _lenient_decode_pass(s: str, plus_as_space: bool = False) -> str:
 @ui_bp.post("/partials/rules/test")
 def test_url_rule_match():
     ctx = _ctx()
-    host = request.form.get("host", "app.example.com").strip().lower().split(":")[0]
+    method = (request.form.get("method", "GET") or "GET").strip().upper()
+    host = _normalize_host(request.form.get("host", "app.example.com"))
     raw_url = request.form.get("url", "/").strip() or "/"
     ua = request.form.get("ua", "Mozilla/5.0").strip()
+    test_header_name = request.form.get("header_name", "").strip().lower()
+    test_header_value = request.form.get("header_value", "").strip()
 
     if "?" in raw_url:
         raw_path, raw_query = raw_url.split("?", 1)
@@ -1235,7 +2700,7 @@ def test_url_rule_match():
 
     p1 = _lenient_decode_pass(raw_path, False)
     p2 = _lenient_decode_pass(p1, False)
-    clean_p2 = posixpath.normpath(p2)
+    clean_p2 = posixpath.normpath(p2.replace("\\", "/"))
     if not clean_p2.startswith("/"):
         clean_p2 = "/" + clean_p2
     path_candidates = list(dict.fromkeys([raw_path, p1, p2, clean_p2]))
@@ -1252,11 +2717,18 @@ def test_url_rule_match():
     rows = ctx["db"].get_fairway_conn().execute(
         "SELECT * FROM url_rules WHERE enabled = 1 ORDER BY id"
     ).fetchall()
-    matched_rule = None
+    matches: list[dict[str, Any]] = []
     for r in rows:
-        excludes = {h.lower().split(":")[0] for h in json.loads(r["exclude_hosts_json"] or "[]")}
-        if host in excludes:
+        methods = [m.upper() for m in json.loads(r["methods_json"] or "[]")]
+        if methods and method not in methods:
             continue
+        inc_hosts = json.loads(r["include_hosts_json"] or "[]")
+        if inc_hosts and not host_matches_patterns(host, inc_hosts):
+            continue
+        exc_hosts = json.loads(r["exclude_hosts_json"] or "[]")
+        if exc_hosts and host_matches_patterns(host, exc_hosts):
+            continue
+
         target = r["target"]
         if target == "path":
             targets = path_candidates
@@ -1266,46 +2738,136 @@ def test_url_rule_match():
             targets = combined_candidates
         elif target == "user_agent":
             targets = [ua]
+        elif target == "header":
+            rule_hdr = (r["header_name"] or "").strip().lower()
+            if not rule_hdr or rule_hdr != test_header_name or not test_header_value:
+                continue
+            targets = [test_header_value]
         else:
             continue
 
         patterns = json.loads(r["patterns_json"] or "[]")
         mtype = r["match_type"]
-        hit = False
+        matched_pat = None
+        matched_cand = None
         for t in targets:
             lt = t.lower()
-            if mtype == "prefix" and any(lt.startswith(p.lower()) for p in patterns):
-                hit = True
-            elif mtype == "contains_ci" and any(p.lower() in lt for p in patterns):
-                hit = True
-            elif mtype == "exact" and any(t == p for p in patterns):
-                hit = True
-            elif mtype == "regex" and any(re.search(p, t) for p in patterns):
-                hit = True
-            if hit:
+            for p in patterns:
+                hit = False
+                if mtype == "prefix":
+                    hit = lt.startswith(p.lower())
+                elif mtype == "contains_ci":
+                    hit = p.lower() in lt
+                elif mtype == "exact":
+                    hit = t == p
+                elif mtype == "regex":
+                    hit = bool(re.search(p, t))
+                if hit:
+                    matched_pat = p
+                    matched_cand = t
+                    break
+            if matched_pat is not None:
                 break
-        if hit:
-            matched_rule = dict(r)
-            break
+        if matched_pat is not None:
+            rule_dict = dict(r)
+            rule_dict["matched_pattern"] = matched_pat
+            rule_dict["matched_candidate"] = matched_cand
+            matches.append(rule_dict)
 
     return render_template(
         "partials/rule_test_result.html",
+        method=method,
+        host=host,
         normalized_path=clean_p2,
         decoded_path=p2,
         decoded_query=q2,
-        matched_rule=matched_rule,
+        matched_rule=matches[0] if matches else None,
+        matches=matches,
     )
 
 
 @ui_bp.get("/rules/export")
 def export_rules_yaml():
-    yaml_text = export_yaml(_ctx()["db"])
+    scope = request.args.get("scope", "full")
+    if scope == "rules":
+        yaml_text = dump_rules_only_yaml(_ctx()["db"])
+        filename = "fairway-rules.yaml"
+    else:
+        yaml_text = export_yaml(_ctx()["db"])
+        filename = "fairway-config.yaml"
     return Response(
         yaml_text,
         status=200,
         mimetype="application/x-yaml",
-        headers={"Content-Disposition": 'attachment; filename="fairway-config.yaml"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@ui_bp.post("/rules/yaml/validate")
+def validate_rules_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    scope = request.form.get("scope", "rules")
+    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    sections = {"url_rules", "scenarios"} if scope == "rules" else None
+    try:
+        diff = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections=sections
+        )
+        return render_template(
+            "partials/yaml_validate_result.html", ok=True, diff=diff, applied=False
+        )
+    except Exception as exc:
+        return (
+            render_template(
+                "partials/yaml_validate_result.html", ok=False, error=str(exc)
+            ),
+            400,
+        )
+
+
+@ui_bp.post("/rules/yaml/apply")
+def apply_rules_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    scope = request.form.get("scope", "rules")
+    replace = request.form.get("replace", "1") in ("1", "true", "on")
+    sections = {"url_rules", "scenarios"} if scope == "rules" else None
+    try:
+        diff = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections=sections
+        )
+        counts = import_yaml(
+            ctx["db"],
+            yaml_text,
+            cache=ctx["cache"],
+            replace=replace,
+            sections=sections,
+        )
+        msg = (
+            f"Applied YAML ({counts['url_rules']} URL rules, {counts['scenarios']} scenarios)"
+            if scope == "rules"
+            else f"Applied full YAML ({counts['url_rules']} rules, {counts['scenarios']} scenarios, {counts['blocklists']} feeds, {counts['allowlists']} allowlists)"
+        )
+        return _render_with_toast(
+            "partials/yaml_validate_result.html",
+            msg,
+            "success",
+            ok=True,
+            diff=diff,
+            applied=True,
+        )
+    except Exception as exc:
+        return (
+            _render_with_toast(
+                "partials/yaml_validate_result.html",
+                f"YAML validation failed: {exc}",
+                "error",
+                ok=False,
+                error=str(exc),
+            ),
+            400,
+        )
 
 
 @ui_bp.post("/rules/import")
@@ -1318,6 +2880,7 @@ def import_rules_yaml():
         yaml_text = request.form.get("yaml_text", "")
     replace = request.form.get("replace", "") in ("1", "true", "on")
 
+    status_code = 200
     try:
         counts = import_yaml(ctx["db"], yaml_text, cache=ctx["cache"], replace=replace)
         msg = (
@@ -1328,11 +2891,12 @@ def import_rules_yaml():
     except Exception as exc:
         msg = f"YAML import failed: {exc}"
         level = "error"
+        status_code = 400
 
     if request.headers.get("HX-Request"):
         return _render_with_toast(
             "partials/rules_content.html", msg, level, **_query_rules()
-        )
+        ), status_code
     return redirect(url_for("ui.rules"))
 
 
@@ -1398,7 +2962,7 @@ def add_allowlist():
             """,
             (norm, kind, note, now),
         )
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_allowlists_dirty()
     if request.args.get("quick") == "1":
         resp = Response("", status=200)
         resp.headers.update(_toast_headers(f"Allowlisted {norm}", "success"))
@@ -1416,7 +2980,7 @@ def delete_allowlist(entry_id: int):
     ctx = _ctx()
     with ctx["db"].fairway_tx() as conn:
         conn.execute("DELETE FROM allowlists WHERE id = ?", (entry_id,))
-    ctx["cache"].mark_dirty()
+    ctx["cache"].mark_allowlists_dirty()
     return _render_with_toast(
         "partials/allowlists_table.html",
         "Allowlist entry removed",
@@ -1448,8 +3012,26 @@ def update_retention():
     db.set_setting("log_retention_days", str(days))
     if action == "prune":
         cutoff = int(time.time()) - days * 86400
-        with db.logs_tx() as conn:
-            conn.execute("DELETE FROM access_logs WHERE ts < ?", (cutoff,))
+        deleted_any = False
+        while True:
+            with db.logs_tx() as conn:
+                cur = conn.execute(
+                    """
+                    DELETE FROM access_logs
+                    WHERE id IN (
+                        SELECT id FROM access_logs WHERE ts < ? LIMIT 5000
+                    )
+                    """,
+                    (cutoff,),
+                )
+                deleted = cur.rowcount
+            if deleted > 0:
+                deleted_any = True
+            if deleted < 5000:
+                break
+        if deleted_any:
+            with db.logs_tx() as conn:
+                conn.execute("PRAGMA incremental_vacuum(200);")
     return redirect(url_for("ui.settings"))
 
 

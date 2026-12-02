@@ -16,8 +16,8 @@ import (
 )
 
 func init() {
-	caddy.RegisterModule(App{})
-	caddy.RegisterModule(Middleware{})
+	caddy.RegisterModule(new(App))
+	caddy.RegisterModule(new(Middleware))
 	httpcaddyfile.RegisterHandlerDirective("fairway", parseCaddyfile)
 	httpcaddyfile.RegisterDirectiveOrder("fairway", httpcaddyfile.Before, "header")
 }
@@ -34,6 +34,8 @@ type App struct {
 	creds   *Credentials
 
 	state         atomic.Pointer[MatcherState]
+	localBans     *localBanCache
+	nodeBlocked   atomic.Bool
 	blockedDelta  atomic.Int64
 	requestsDelta atomic.Int64
 	droppedEvents atomic.Int64
@@ -47,7 +49,7 @@ type App struct {
 }
 
 // CaddyModule returns the Caddy module information.
-func (App) CaddyModule() caddy.ModuleInfo {
+func (*App) CaddyModule() caddy.ModuleInfo {
 	return caddy.ModuleInfo{
 		ID:  "fairway",
 		New: func() caddy.Module { return new(App) },
@@ -61,8 +63,12 @@ func (a *App) Provision(ctx caddy.Context) error {
 	a.dataDir = caddy.AppDataDir()
 	_, a.caddyVersion = caddy.Version()
 	a.httpClient = &http.Client{Timeout: 15 * time.Second}
+	a.localBans = newLocalBanCache(localInstantBanTTL)
 	a.eventsCh = make(chan AccessEvent, eventQueueCapacity)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
+
+	// Load last persisted policy snapshot immediately so restarts stay protected even if central is down.
+	a.loadCachedState()
 
 	if a.cfg.CentralURL != "" {
 		if err := ValidateCentralURL(a.cfg.CentralURL, a.cfg.AllowInsecureHTTP); err != nil {
@@ -198,8 +204,10 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	host := normalizeHost(r.Host)
 	ua := r.UserAgent()
 
-	if !allowlisted && state != nil {
-		if clientIP.IsValid() && state.IsBanned(clientIP) {
+	if !allowlisted && (state != nil || a.localBans != nil) {
+		isBanned := (state != nil && clientIP.IsValid() && state.IsBanned(clientIP)) ||
+			(clientIP.IsValid() && a.localBans != nil && a.localBans.IsBanned(clientIP, nowUnix))
+		if isBanned {
 			if !effectiveDryRun {
 				refID := newRefID()
 				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
@@ -221,31 +229,36 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				return nil
 			}
 			action = "dry_run_block"
-		} else if rule, matched := state.MatchURLRule(r); matched {
-			shouldBlock := (rule.Action == "instant_ban" || rule.Action == "block_and_count") &&
-				!rule.DryRun && !effectiveDryRun
-			if shouldBlock {
-				refID := newRefID()
-				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
-				a.blockedDelta.Add(1)
-				a.enqueueEvent(AccessEvent{
-					Ts:        nowUnix,
-					IP:        clientIPStr,
-					Host:      host,
-					Method:    r.Method,
-					Path:      r.URL.Path,
-					Query:     r.URL.RawQuery,
-					Status:    a.cfg.BlockStatus,
-					LatencyMs: 0,
-					UA:        ua,
-					RuleID:    rule.ID,
-					Action:    "blocked",
-					RefID:     refID,
-				})
-				return nil
+		} else if state != nil {
+			if rule, matched := state.MatchURLRule(r); matched {
+				shouldBlock := (rule.Action == "instant_ban" || rule.Action == "block_and_count") &&
+					!rule.DryRun && !effectiveDryRun
+				if shouldBlock {
+					if rule.Action == "instant_ban" && clientIP.IsValid() && a.localBans != nil {
+						a.localBans.Add(clientIP, nowUnix)
+					}
+					refID := newRefID()
+					writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+					a.blockedDelta.Add(1)
+					a.enqueueEvent(AccessEvent{
+						Ts:        nowUnix,
+						IP:        clientIPStr,
+						Host:      host,
+						Method:    r.Method,
+						Path:      r.URL.Path,
+						Query:     r.URL.RawQuery,
+						Status:    a.cfg.BlockStatus,
+						LatencyMs: 0,
+						UA:        ua,
+						RuleID:    rule.ID,
+						Action:    "blocked",
+						RefID:     refID,
+					})
+					return nil
+				}
+				matchedRuleID = rule.ID
+				action = "dry_run_rule"
 			}
-			matchedRuleID = rule.ID
-			action = "dry_run_rule"
 		}
 	}
 
@@ -254,20 +267,27 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	err := next.ServeHTTP(rec, r)
 	latencyMs := time.Since(start).Milliseconds()
 
-	a.enqueueEvent(AccessEvent{
-		Ts:        nowUnix,
-		IP:        clientIPStr,
-		Host:      host,
-		Method:    r.Method,
-		Path:      r.URL.Path,
-		Query:     r.URL.RawQuery,
-		Status:    rec.status,
-		LatencyMs: latencyMs,
-		UA:        ua,
-		RuleID:    matchedRuleID,
-		Action:    action,
-		RefID:     "",
-	})
+	shouldLog := a.cfg.LogStaticAssets ||
+		action != "allow" ||
+		matchedRuleID != "" ||
+		rec.status >= 400 ||
+		!isStaticAssetPath(r.URL.Path)
+	if shouldLog {
+		a.enqueueEvent(AccessEvent{
+			Ts:        nowUnix,
+			IP:        clientIPStr,
+			Host:      host,
+			Method:    r.Method,
+			Path:      r.URL.Path,
+			Query:     r.URL.RawQuery,
+			Status:    rec.status,
+			LatencyMs: latencyMs,
+			UA:        ua,
+			RuleID:    matchedRuleID,
+			Action:    action,
+			RefID:     "",
+		})
+	}
 	return err
 }
 

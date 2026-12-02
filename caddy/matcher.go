@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gaissmai/bart"
+	"go.uber.org/zap"
 )
 
 // URLRulePayload mirrors the JSON url_rule object returned by GET /api/v1/sync.
@@ -16,8 +17,11 @@ type URLRulePayload struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Target       string   `json:"target"`
+	HeaderName   string   `json:"header_name,omitempty"`
 	MatchType    string   `json:"match_type"`
 	Patterns     []string `json:"patterns"`
+	Methods      []string `json:"methods,omitempty"`
+	IncludeHosts []string `json:"include_hosts,omitempty"`
 	ExcludeHosts []string `json:"exclude_hosts"`
 	Action       string   `json:"action"`
 	DryRun       bool     `json:"dry_run"`
@@ -37,32 +41,87 @@ type DecisionsPayload struct {
 	CIDRs []string `json:"cidrs"`
 }
 
+type hostMatcher struct {
+	exact    map[string]struct{}
+	suffixes []string // leading-dot suffixes from "*.example.com" -> ".example.com"
+}
+
+func compileHostMatcher(raw []string) hostMatcher {
+	var hm hostMatcher
+	for _, h := range raw {
+		clean := normalizeHost(h)
+		if clean == "" {
+			continue
+		}
+		if strings.HasPrefix(clean, "*.") && len(clean) > 2 {
+			hm.suffixes = append(hm.suffixes, clean[1:])
+			continue
+		}
+		if hm.exact == nil {
+			hm.exact = make(map[string]struct{}, len(raw))
+		}
+		hm.exact[clean] = struct{}{}
+	}
+	return hm
+}
+
+func (hm hostMatcher) isEmpty() bool {
+	return len(hm.exact) == 0 && len(hm.suffixes) == 0
+}
+
+func (hm hostMatcher) matches(host string) bool {
+	if host == "" {
+		return false
+	}
+	if _, ok := hm.exact[host]; ok {
+		return true
+	}
+	for _, sfx := range hm.suffixes {
+		if len(host) > len(sfx) && strings.HasSuffix(host, sfx) {
+			return true
+		}
+	}
+	return false
+}
+
 // CompiledURLRule is an immutable pre-compiled URL/header rule.
 type CompiledURLRule struct {
 	ID           string
 	Name         string
 	Target       string
+	HeaderName   string
 	MatchType    string
 	Patterns     []string
 	LowerPats    []string
 	Regexes      []*regexp.Regexp
-	ExcludeHosts map[string]struct{}
+	Methods      map[string]struct{}
+	IncludeHosts hostMatcher
+	ExcludeHosts hostMatcher
 	Action       string
 	DryRun       bool
 }
 
 // MatcherState is an immutable snapshot swapped atomically via atomic.Pointer.
 type MatcherState struct {
-	ETag           string
-	trustedProxies *bart.Lite
-	allowlist      *bart.Lite
-	bannedIPs      map[netip.Addr]struct{}
-	bannedCIDRs    *bart.Lite
-	urlRules       []CompiledURLRule
+	ETag            string
+	trustedProxies  *bart.Lite
+	allowlist       *bart.Lite
+	bannedIPs       map[netip.Addr]struct{}
+	bannedCIDRs     *bart.Lite
+	urlRules        []CompiledURLRule
+	hasPathRule     bool
+	hasQueryRule    bool
+	hasCombinedRule bool
+	hasUARule       bool
 }
 
 // BuildMatcherState compiles a SyncPayload into an immutable MatcherState.
 func BuildMatcherState(p SyncPayload) *MatcherState {
+	return BuildMatcherStateWithLogger(p, nil)
+}
+
+// BuildMatcherStateWithLogger compiles a SyncPayload and logs any invalid RE2 patterns.
+func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherState {
 	tp := &bart.Lite{}
 	for _, s := range p.TrustedProxies {
 		if pfx, err := parsePrefixClean(s); err == nil {
@@ -91,23 +150,44 @@ func BuildMatcherState(p SyncPayload) *MatcherState {
 		}
 	}
 
+	var hasPathRule, hasQueryRule, hasCombinedRule, hasUARule bool
 	rules := make([]CompiledURLRule, 0, len(p.URLRules))
 	for _, r := range p.URLRules {
-		ex := make(map[string]struct{}, len(r.ExcludeHosts))
-		for _, h := range r.ExcludeHosts {
-			clean := normalizeHost(h)
-			if clean != "" {
-				ex[clean] = struct{}{}
+		switch r.Target {
+		case "path":
+			hasPathRule = true
+		case "query":
+			hasQueryRule = true
+		case "path_and_query":
+			hasCombinedRule = true
+		case "user_agent":
+			hasUARule = true
+		}
+		var methods map[string]struct{}
+		if len(r.Methods) > 0 {
+			methods = make(map[string]struct{}, len(r.Methods))
+			for _, m := range r.Methods {
+				up := strings.ToUpper(strings.TrimSpace(m))
+				if up != "" {
+					methods[up] = struct{}{}
+				}
 			}
+		}
+		headerName := ""
+		if r.Target == "header" {
+			headerName = http.CanonicalHeaderKey(strings.TrimSpace(r.HeaderName))
 		}
 		compiled := CompiledURLRule{
 			ID:           r.ID,
 			Name:         r.Name,
 			Target:       r.Target,
+			HeaderName:   headerName,
 			MatchType:    r.MatchType,
 			Patterns:     append([]string(nil), r.Patterns...),
 			LowerPats:    make([]string, len(r.Patterns)),
-			ExcludeHosts: ex,
+			Methods:      methods,
+			IncludeHosts: compileHostMatcher(r.IncludeHosts),
+			ExcludeHosts: compileHostMatcher(r.ExcludeHosts),
 			Action:       r.Action,
 			DryRun:       r.DryRun,
 		}
@@ -116,6 +196,13 @@ func BuildMatcherState(p SyncPayload) *MatcherState {
 			if r.MatchType == "regex" {
 				if re, err := regexp.Compile(pat); err == nil {
 					compiled.Regexes = append(compiled.Regexes, re)
+				} else if logger != nil {
+					logger.Warn(
+						"skipping invalid RE2 regex pattern in url_rule",
+						zap.String("rule_id", r.ID),
+						zap.String("pattern", pat),
+						zap.Error(err),
+					)
 				}
 			}
 		}
@@ -123,12 +210,16 @@ func BuildMatcherState(p SyncPayload) *MatcherState {
 	}
 
 	return &MatcherState{
-		ETag:           p.ETag,
-		trustedProxies: tp,
-		allowlist:      al,
-		bannedIPs:      bannedIPs,
-		bannedCIDRs:    bannedCIDRs,
-		urlRules:       rules,
+		ETag:            p.ETag,
+		trustedProxies:  tp,
+		allowlist:       al,
+		bannedIPs:       bannedIPs,
+		bannedCIDRs:     bannedCIDRs,
+		urlRules:        rules,
+		hasPathRule:     hasPathRule,
+		hasQueryRule:    hasQueryRule,
+		hasCombinedRule: hasCombinedRule,
+		hasUARule:       hasUARule,
 	}
 }
 
@@ -188,39 +279,113 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 	}
 
 	host := normalizeHost(r.Host)
-	ua := r.UserAgent()
-	pathCandidates, queryCandidates, combinedCandidates := normalizedRequestCandidates(r)
+
+	var (
+		pathCandidates     []string
+		lowerPaths         []string
+		queryCandidates    []string
+		lowerQueries       []string
+		combinedCandidates []string
+		lowerCombined      []string
+		uaTargets          [1]string
+		lowerUATargets     [1]string
+		uaReady            bool
+	)
+
+	if m.hasPathRule || m.hasCombinedRule {
+		pathCandidates = normalizedPathCandidates(r)
+	}
+	if m.hasQueryRule || m.hasCombinedRule {
+		queryCandidates = normalizedQueryCandidates(r)
+	}
+	if m.hasCombinedRule {
+		combinedCandidates = buildCombinedCandidates(pathCandidates, queryCandidates)
+	}
 
 	for _, rule := range m.urlRules {
-		if _, excluded := rule.ExcludeHosts[host]; excluded {
+		if len(rule.Methods) > 0 {
+			if _, ok := rule.Methods[strings.ToUpper(r.Method)]; !ok {
+				continue
+			}
+		}
+		if !rule.IncludeHosts.isEmpty() && !rule.IncludeHosts.matches(host) {
+			continue
+		}
+		if !rule.ExcludeHosts.isEmpty() && rule.ExcludeHosts.matches(host) {
 			continue
 		}
 		var targets []string
+		var lowerTargets []string
+		needLower := rule.MatchType == "prefix" || rule.MatchType == "contains_ci"
+
 		switch rule.Target {
 		case "path":
 			targets = pathCandidates
+			if needLower {
+				if lowerPaths == nil {
+					lowerPaths = lowerSlice(pathCandidates)
+				}
+				lowerTargets = lowerPaths
+			}
 		case "query":
 			targets = queryCandidates
+			if needLower {
+				if lowerQueries == nil {
+					lowerQueries = lowerSlice(queryCandidates)
+				}
+				lowerTargets = lowerQueries
+			}
 		case "path_and_query":
 			targets = combinedCandidates
+			if needLower {
+				if lowerCombined == nil {
+					lowerCombined = lowerSlice(combinedCandidates)
+				}
+				lowerTargets = lowerCombined
+			}
 		case "user_agent":
-			targets = []string{ua}
+			if !uaReady {
+				uaTargets[0] = r.UserAgent()
+				lowerUATargets[0] = strings.ToLower(uaTargets[0])
+				uaReady = true
+			}
+			targets = uaTargets[:]
+			lowerTargets = lowerUATargets[:]
+		case "header":
+			if rule.HeaderName == "" {
+				continue
+			}
+			vals := r.Header.Values(rule.HeaderName)
+			if len(vals) == 0 {
+				continue
+			}
+			targets = vals
+			if needLower {
+				lowerTargets = lowerSlice(vals)
+			}
 		default:
 			continue
 		}
 
-		if matchTargets(rule, targets) {
+		if matchTargets(rule, targets, lowerTargets) {
 			return rule, true
 		}
 	}
 	return CompiledURLRule{}, false
 }
 
-func matchTargets(rule CompiledURLRule, targets []string) bool {
+func lowerSlice(vals []string) []string {
+	out := make([]string, len(vals))
+	for i, v := range vals {
+		out[i] = strings.ToLower(v)
+	}
+	return out
+}
+
+func matchTargets(rule CompiledURLRule, targets []string, lowerTargets []string) bool {
 	switch rule.MatchType {
 	case "prefix":
-		for _, t := range targets {
-			lt := strings.ToLower(t)
+		for _, lt := range lowerTargets {
 			for _, pat := range rule.LowerPats {
 				if strings.HasPrefix(lt, pat) {
 					return true
@@ -228,8 +393,7 @@ func matchTargets(rule CompiledURLRule, targets []string) bool {
 			}
 		}
 	case "contains_ci":
-		for _, t := range targets {
-			lt := strings.ToLower(t)
+		for _, lt := range lowerTargets {
 			for _, pat := range rule.LowerPats {
 				if strings.Contains(lt, pat) {
 					return true
@@ -256,30 +420,61 @@ func matchTargets(rule CompiledURLRule, targets []string) bool {
 	return false
 }
 
-func normalizedRequestCandidates(r *http.Request) (paths []string, queries []string, combined []string) {
+func isSimpleCleanPath(p string) bool {
+	if p == "" || p[0] != '/' {
+		return false
+	}
+	return !strings.ContainsAny(p, "%\\") &&
+		!strings.Contains(p, "//") &&
+		!strings.Contains(p, "/.")
+}
+
+func normalizedPathCandidates(r *http.Request) []string {
 	rawPath := r.URL.RawPath
 	if rawPath == "" {
 		rawPath = r.URL.Path
 	}
+	if rawPath == "" {
+		return []string{"/"}
+	}
+	// Fast path: clean ASCII/UTF-8 path with no percent-encoding, backslashes, or dot segments.
+	if rawPath == r.URL.Path && isSimpleCleanPath(rawPath) {
+		return []string{rawPath}
+	}
+
 	decoded1 := decodePercentPass(rawPath, false)
 	decoded2 := decodePercentPass(decoded1, false)
 	cleanDecoded2 := cleanURLPath(decoded2)
 	cleanOrig := cleanURLPath(r.URL.Path)
 
-	paths = uniqueNonEmpty(rawPath, r.URL.Path, decoded1, decoded2, cleanOrig, cleanDecoded2)
+	paths := uniqueNonEmpty(rawPath, r.URL.Path, decoded1, decoded2, cleanOrig, cleanDecoded2)
 	if len(paths) == 0 {
-		paths = []string{"/"}
+		return []string{"/"}
 	}
+	return paths
+}
 
+func normalizedQueryCandidates(r *http.Request) []string {
 	rawQuery := r.URL.RawQuery
 	if rawQuery == "" {
-		queries = []string{""}
-	} else {
-		q1 := decodePercentPass(rawQuery, true)
-		q2 := decodePercentPass(q1, true)
-		queries = uniqueNonEmpty(rawQuery, q1, q2)
+		return []string{""}
 	}
+	if !strings.ContainsAny(rawQuery, "%+") {
+		return []string{rawQuery}
+	}
+	q1 := decodePercentPass(rawQuery, true)
+	q2 := decodePercentPass(q1, true)
+	return uniqueNonEmpty(rawQuery, q1, q2)
+}
 
+func buildCombinedCandidates(paths, queries []string) []string {
+	if len(queries) == 1 && queries[0] == "" {
+		return paths
+	}
+	if len(paths) == 1 && len(queries) == 1 {
+		return []string{paths[0] + "?" + queries[0]}
+	}
+	combined := make([]string, 0, len(paths)*len(queries))
 	seen := make(map[string]struct{}, len(paths)*len(queries))
 	for _, p := range paths {
 		for _, q := range queries {
@@ -293,14 +488,17 @@ func normalizedRequestCandidates(r *http.Request) (paths []string, queries []str
 			}
 		}
 	}
-	return paths, queries, combined
+	return combined
 }
 
 func cleanURLPath(p string) string {
 	if p == "" {
 		return "/"
 	}
-	// Replace backslashes before path.Clean so Windows-style traversal collapses too if needed
+	// Replace backslashes before path.Clean so Windows-style traversal collapses too
+	if strings.ContainsRune(p, '\\') {
+		p = strings.ReplaceAll(p, "\\", "/")
+	}
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
@@ -371,5 +569,5 @@ func normalizeHost(raw string) string {
 	if host, _, err := net.SplitHostPort(h); err == nil {
 		return host
 	}
-	return h
+	return strings.Trim(h, "[]")
 }

@@ -1,0 +1,179 @@
+{% from 'partials/_icons.html' import icon %}
+{% set is_edit = feed is not none %}
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+  x-data="{
+    mode: '{{ initial_mode or 'form' }}',
+    kind: '{{ feed.kind if is_edit else 'http' }}'
+  }"
+  @keydown.escape.window="document.getElementById('blocklists-modal-slot').innerHTML = ''"
+>
+  <div
+    @click.outside="document.getElementById('blocklists-modal-slot').innerHTML = ''"
+    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
+      <div>
+        <h3 class="text-base font-semibold">{{ 'Edit Blocklist Feed' if is_edit else 'Add Blocklist Feed' }}</h3>
+        {% if is_edit %}
+        <p class="font-mono text-[11px] text-base-content/50">{{ feed.id }}</p>
+        {% else %}
+        <p class="text-xs text-base-content/55">Add an HTTP threat feed (lines, CSV, JSON) or a local GeoIP Country / ASN blocklist.</p>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
+          <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
+          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+        </div>
+        <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      </div>
+    </div>
+
+    <!-- Form Mode -->
+    <form
+      x-show="mode === 'form'"
+      hx-post="{{ url_for('ui.edit_blocklist', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist') }}"
+      hx-target="#blocklists-grid-wrap"
+      @htmx:after-request="if($event.detail.successful) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="bl-modal-name" class="font-medium text-base-content/75">Feed Name</label>
+          <input id="bl-modal-name" type="text" name="name" value="{{ feed.name if is_edit else '' }}" required placeholder="My Threat Feed" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        </div>
+        <div>
+          <label for="bl-modal-kind" class="font-medium text-base-content/75">Feed Type</label>
+          <select id="bl-modal-kind" name="kind" x-model="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="http">HTTP Feed (URL)</option>
+            <option value="geo_country">GeoIP Country Codes (IPtoASN)</option>
+            <option value="geo_asn">GeoIP ASN Numbers (IPtoASN)</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label for="bl-modal-url" class="font-medium text-base-content/75">
+          <span x-show="kind === 'http'">Feed URL</span>
+          <span x-show="kind === 'geo_country'" x-cloak>ISO Country Codes (comma-separated, e.g. RU, KP, CN)</span>
+          <span x-show="kind === 'geo_asn'" x-cloak>ASN Numbers (comma-separated, e.g. AS14061, AS4134)</span>
+        </label>
+        <input
+          id="bl-modal-url"
+          type="text"
+          name="url"
+          value="{{ feed.url if is_edit else '' }}"
+          required
+          :placeholder="kind === 'http' ? 'https://example.com/blocklist.txt' : (kind === 'geo_country' ? 'RU, KP' : 'AS14061, AS4134')"
+          class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs"
+        >
+        <p x-show="kind !== 'http'" x-cloak class="mt-1 text-[11px] text-base-content/55">
+          Compiled directly from Central's local IPtoASN index into edge CIDRs with zero edge latency.
+          {% if not geoip_loaded %}
+          <span class="text-warning">Note: GeoIP database is still initializing in the background.</span>
+          {% endif %}
+        </p>
+      </div>
+
+      <div x-show="kind === 'http'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="bl-modal-format" class="font-medium text-base-content/75">Parser Format</label>
+          <select id="bl-modal-format" name="format" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            {% set cur_fmt = feed.format if is_edit else 'lines' %}
+            <option value="lines" {{ 'selected' if cur_fmt == 'lines' }}>Plain Text Lines (IP/CIDR + optional score)</option>
+            <option value="csv" {{ 'selected' if cur_fmt == 'csv' }}>CSV (auto-detects IP &amp; score columns)</option>
+            <option value="json" {{ 'selected' if cur_fmt == 'json' }}>JSON / NDJSON (Spamhaus, AbuseIPDB, arrays)</option>
+          </select>
+        </div>
+        <div>
+          <label for="bl-modal-auth" class="font-medium text-base-content/75">Auth Header (optional)</label>
+          <input
+            id="bl-modal-auth"
+            type="text"
+            name="auth_header"
+            value="{{ feed.auth_header if is_edit else '' }}"
+            placeholder="Key: your-api-key or Authorization: Bearer ..."
+            class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs"
+          >
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="bl-modal-refresh" class="font-medium text-base-content/75">Refresh Interval (minutes)</label>
+          <input id="bl-modal-refresh" type="number" name="refresh_minutes" value="{{ feed.refresh_minutes if is_edit else 60 }}" min="1" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div x-show="kind === 'http'">
+          <label for="bl-modal-score" class="font-medium text-base-content/75">Min Score Filter (0 = off)</label>
+          <input id="bl-modal-score" type="number" name="min_score" value="{{ feed.min_score if is_edit else 0 }}" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <!-- Pre-Enable 24h Impact Preview -->
+      <div class="p-3 rounded-lg bg-base-200/50 border border-base-content/10 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="font-semibold text-xs">Dry-Run Impact Check</span>
+            <p class="text-[11px] text-base-content/55">Fetch &amp; parse without saving, then simulate against the last 24h of client traffic.</p>
+          </div>
+          <button
+            type="button"
+            hx-post="{{ url_for('ui.preview_blocklist_impact_route') }}"
+            hx-include="closest form"
+            hx-target="#blocklist-preview-result"
+            hx-disabled-elt="this"
+            class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+          >
+            <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+            Test &amp; 24h Impact
+          </button>
+        </div>
+        <div id="blocklist-preview-result"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="sync_now" value="1" class="checkbox checkbox-xs checkbox-primary" {{ '' if is_edit else 'checked' }}>
+          <span class="text-xs text-base-content/75">Sync immediately on save</span>
+        </label>
+        <div class="flex gap-2">
+          <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">{{ 'Save Changes' if is_edit else 'Add Feed' }}</button>
+        </div>
+      </div>
+    </form>
+
+    <!-- YAML Mode -->
+    <form
+      x-show="mode === 'yaml'"
+      x-cloak
+      hx-post="{{ url_for('ui.edit_blocklist_yaml', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist_yaml') }}"
+      hx-target="#blocklists-grid-wrap"
+      @htmx:after-request="if($event.detail.successful) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="flex items-center justify-between">
+        <label for="bl-modal-yaml" class="font-medium text-base-content/75">Blocklist YAML {{ '(ID pinned to ' ~ feed.id ~ ')' if is_edit else '(single mapping or blocklists: list)' }}</label>
+        <button type="button" @click="copyText($refs.blModalYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+      </div>
+      <textarea
+        id="bl-modal-yaml"
+        x-ref="blModalYaml"
+        name="yaml_text"
+        rows="14"
+        spellcheck="false"
+        @keydown.tab.prevent="handleYamlTab($event)"
+        class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+      >{{ feed_yaml }}</textarea>
+      <div id="blocklist-yaml-error"></div>
+      <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
+        <span class="text-[11px] text-base-content/50">Supports <code class="font-mono">kind: http | geo_country | geo_asn</code> and <code class="font-mono">format: lines | csv | json</code>.</span>
+        <div class="flex gap-2">
+          <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>

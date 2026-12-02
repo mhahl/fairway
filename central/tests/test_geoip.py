@@ -38,3 +38,9 @@ def test_notifier_cooldown_and_burst_suppression(fairway_ctx):
         assert notifier.notify_ban(f"198.51.100.{i}", "http_404_probing", 3600) is True
     assert notifier.notify_ban("198.51.100.50", "http_404_probing", 3600) is True  # summary
     assert notifier.notify_ban("198.51.100.51", "http_404_probing", 3600) is False  # suppressed
+
+    # Pruning expired cooldowns clears stale entries
+    assert len(notifier._ban_cooldowns) > 0
+    removed = notifier.prune_cooldowns(now=9999999999.0)
+    assert removed > 0
+    assert len(notifier._ban_cooldowns) == 0
