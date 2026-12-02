@@ -131,19 +131,19 @@
               <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Monitoring</div>
               <ul class="space-y-0.5">
                 <li>
-                  <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'overview' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'overview' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     {{ icon('activity') }}
                     <span x-show="!collapsed" class="truncate">Overview</span>
                   </a>
                 </li>
                 <li>
-                  <a href="{{ url_for('ui.alerts') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'alerts' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.alerts') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'alerts' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     <span class="flex items-center gap-3 min-w-0">{{ icon('alert') }}<span x-show="!collapsed" class="truncate">Alerts</span></span>
                     <span x-show="!collapsed" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded-full bg-warning/15 text-warning border border-warning/25">{{ nav_alerts_24h }}</span>
                   </a>
                 </li>
                 <li>
-                  <a href="{{ url_for('ui.logs') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'logs' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.logs') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'logs' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     {{ icon('terminal') }}
                     <span x-show="!collapsed" class="truncate">Access Logs</span>
                   </a>
@@ -155,19 +155,19 @@
               <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Protection</div>
               <ul class="space-y-0.5">
                 <li>
-                  <a href="{{ url_for('ui.decisions') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'decisions' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.decisions') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'decisions' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     <span class="flex items-center gap-3 min-w-0">{{ icon('ban') }}<span x-show="!collapsed" class="truncate">Decisions</span></span>
                     <span x-show="!collapsed" class="tabular-mono text-[11px] px-1.5 py-0.5 rounded-full bg-error/15 text-error border border-error/25">{{ nav_decisions_active }}</span>
                   </a>
                 </li>
                 <li>
-                  <a href="{{ url_for('ui.blocklists') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'blocklists' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.blocklists') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'blocklists' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     {{ icon('layers') }}
                     <span x-show="!collapsed" class="truncate">Blocklists</span>
                   </a>
                 </li>
                 <li>
-                  <a href="{{ url_for('ui.rules') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'rules' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.rules') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'rules' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     {{ icon('sliders') }}
                     <span x-show="!collapsed" class="truncate">Rules &amp; Scenarios</span>
                   </a>
@@ -179,7 +179,7 @@
               <div x-show="!collapsed" class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Infrastructure</div>
               <ul class="space-y-0.5">
                 <li>
-                  <a href="{{ url_for('ui.nodes') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'nodes' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.nodes') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'nodes' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     <span class="flex items-center gap-3 min-w-0">{{ icon('server') }}<span x-show="!collapsed" class="truncate">Security Engines</span></span>
                     <span x-show="!collapsed" class="flex items-center gap-1.5 text-[11px] tabular-mono px-1.5 py-0.5 rounded-full bg-success/15 text-success border border-success/25">
                       <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span>
@@ -188,7 +188,7 @@
                   </a>
                 </li>
                 <li>
-                  <a href="{{ url_for('ui.settings') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary border-l-2 border-primary font-medium' if page == 'settings' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                  <a href="{{ url_for('ui.settings') }}" class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'settings' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
                     {{ icon('settings') }}
                     <span x-show="!collapsed" class="truncate">Settings</span>
                   </a>
