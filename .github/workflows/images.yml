@@ -19,8 +19,8 @@ jobs:
   test-python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: |
@@ -28,11 +28,39 @@ jobs:
           pip install -r central/requirements.txt pytest
           pytest -v central/tests/
 
+  test-python-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: fairway_test
+          POSTGRES_USER: fairway
+          POSTGRES_PASSWORD: fairway_test_pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U fairway -d fairway_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - env:
+          FAIRWAY_TEST_DATABASE_URL: postgresql+psycopg://fairway:fairway_test_pw@127.0.0.1:5432/fairway_test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r central/requirements.txt pytest
+          pytest -v central/tests/
+
   test-caddy-go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.24"
           cache-dependency-path: caddy/go.sum
@@ -42,22 +70,22 @@ jobs:
           go test -race -v ./...
 
   build-central:
-    needs: [test-python]
+    needs: [test-python, test-python-postgres]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/fairway-central
@@ -66,7 +94,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ./central
           platforms: linux/amd64,linux/arm64
@@ -94,18 +122,20 @@ jobs:
             extra_plugins: "github.com/caddy-dns/cloudflare@v0.2.1"
           - variant: desec
             tag_suffix: "-desec"
-            extra_plugins: "github.com/caddy-dns/desec@v1.0.1"
+            # Pinned to last Caddy 2.9 / Go 1.23 / libdns v0.2 compatible commit
+            # (v1.0.0+ requires Go 1.24 + Caddy 2.10 / libdns v1)
+            extra_plugins: "github.com/caddy-dns/desec@v0.0.0-20240526070323-822a6a2014b2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/fairway-caddy
@@ -116,7 +146,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ./caddy
           platforms: linux/amd64,linux/arm64
