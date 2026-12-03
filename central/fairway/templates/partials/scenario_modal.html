@@ -51,9 +51,31 @@
               ('auth_bruteforce', 'auth_bruteforce (401/403 logins)'),
               ('crawl_non_statics', 'crawl_non_statics (dynamic crawl)'),
               ('rate_flood', 'rate_flood (global req/window)'),
-              ('5xx_abuse', '5xx_abuse (repeated 5xx)')
+              ('5xx_abuse', '5xx_abuse (repeated 5xx)'),
+              ('pow_abuse', 'pow_abuse (repeated PoW verify failures)')
             ] %}
             <option value="{{ k }}" {{ 'selected' if sc and sc.kind == k }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="sc-modal-action" class="font-medium text-base-content/75">Decision Action on Trigger</label>
+          {% set sc_act = (sc.action if sc and sc.action else 'ban') %}
+          <select id="sc-modal-action" name="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <option value="ban" {{ 'selected' if sc_act == 'ban' }}>ban (Hard IP block)</option>
+            <option value="challenge" {{ 'selected' if sc_act == 'challenge' }}>challenge (Proof of Work)</option>
+          </select>
+        </div>
+        <div>
+          <label for="sc-modal-chal-diff" class="font-medium text-base-content/75">PoW Difficulty (if challenge; 0 = default)</label>
+          {% set sc_cd = (sc.challenge_difficulty if sc else 0) or 0 %}
+          <select id="sc-modal-chal-diff" name="challenge_difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <option value="0" {{ 'selected' if sc_cd == 0 }}>0 (Global Default)</option>
+            {% for d in range(1, 9) %}
+            <option value="{{ d }}" {{ 'selected' if sc_cd == d }}>D{{ d }}</option>
             {% endfor %}
           </select>
         </div>

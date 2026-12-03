@@ -1,0 +1,182 @@
+version: 1
+# OWASP Top 10 & modern injection classes (Go RE2-compatible patterns).
+# Fairway automatically normalizes and 2-pass percent-decodes paths & queries
+# before matching, catching double-encoded traversal and obfuscated payloads.
+url_rules:
+  - id: rule_path_traversal
+    name: Path Traversal, LFI & Stream Wrapper Probe
+    category: traversal
+    target: path_and_query
+    match_type: contains_ci
+    patterns:
+      - "../"
+      - "..\\"
+      - "/etc/passwd"
+      - "/etc/shadow"
+      - "/etc/hosts"
+      - "/proc/self/"
+      - "/proc/version"
+      - "/windows/win.ini"
+      - "c:\\windows\\"
+      - "php://filter"
+      - "php://input"
+      - "phar://"
+      - "expect://"
+      - "data://text/plain"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: instant_ban
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 86400
+    enabled: true
+    dry_run: false
+
+  - id: rule_sqli_xss_query
+    name: SQLi / Blind SQLi / JNDI in Query String
+    category: injection
+    target: query
+    match_type: regex
+    patterns:
+      - "(?i)\\bunion\\s+(?:all\\s+)?select\\b"
+      - "(?i)\\b(?:sleep|benchmark|pg_sleep)\\s*\\(\\s*\\d"
+      - "(?i)\\bwaitfor\\s+delay\\b"
+      - "(?i)\\bdbms_pipe\\.receive_message\\s*\\("
+      - "(?i)\\b(?:extractvalue|updatexml|load_file)\\s*\\("
+      - "(?i)\\binto\\s+(?:out|dump)file\\b"
+      - "(?i)\\binformation_schema\\.(?:tables|columns|schemata)\\b"
+      - "(?i)(?:'|%27)\\s*(?:or|and)\\s+(?:'?\\d+'?\\s*=\\s*'?\\d+'?|true\\b)"
+      - "(?i)(?:<script\\b|\\$\\{jndi:)"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: false
+
+  - id: rule_xss_dom_injection
+    name: Reflected XSS & DOM Event Handler Injection
+    category: injection
+    target: path_and_query
+    match_type: regex
+    patterns:
+      - "(?i)<\\s*/?\\s*script\\b"
+      - "(?i)<\\s*iframe\\b"
+      - "(?i)<\\s*svg\\b[^>]*\\bon[a-z]+\\s*="
+      - "(?i)\\b(?:javascript|vbscript):"
+      - "(?i)\\bon(?:error|load|mouseover|focus|click|toggle|animationstart)\\s*="
+      - "(?i)\\bdocument\\.(?:cookie|domain)\\b"
+      - "(?i)\\bString\\.fromCharCode\\s*\\("
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: false
+
+  - id: rule_cmd_injection_query
+    name: OS Command Injection & Shell Chaining in Query
+    category: injection
+    target: query
+    match_type: regex
+    patterns:
+      - "(?i)(?:;|\\|\\||\\||&&|`|\\$\\()\\s*(?:cat\\s+/|id(?:\\s|$|[;&|])|whoami\\b|uname\\s+-|wget\\s+http|curl\\s+http|nc\\s+-|ncat\\s+|bash\\s+-[ci]|/bin/(?:ba)?sh\\b|python3?\\s+-c|perl\\s+-e|php\\s+-r|powershell\\b|cmd\\.exe\\b)"
+      - "(?i)\\$\\{ifs\\}"
+      - "(?i)/bin/(?:ba)?sh\\b"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 2
+    count_window_sec: 300
+    ban_duration_sec: 28800
+    enabled: true
+    dry_run: false
+
+  - id: rule_ssti_el_jndi
+    name: SSTI, Expression Language & JNDI Probes
+    category: injection
+    target: path_and_query
+    match_type: contains_ci
+    patterns:
+      - "${jndi:"
+      - "${lower:"
+      - "${upper:"
+      - "${env:"
+      - "${sys:"
+      - "t(java.lang.runtime)"
+      - "getruntime().exec"
+      - "__subclasses__"
+      - "__globals__"
+      - "__mro__"
+      - "lipsum.__globals__"
+      - "freemarker.template.utility"
+      - "{{7*7}}"
+      - "${7*7}"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: instant_ban
+    count_threshold: 1
+    count_window_sec: 300
+    ban_duration_sec: 86400
+    enabled: true
+    dry_run: false
+
+  - id: rule_nosql_injection
+    name: NoSQL / MongoDB Operator Injection in Query
+    category: injection
+    target: query
+    match_type: contains_ci
+    patterns:
+      - "[$ne]"
+      - "[$gt]"
+      - "[$gte]"
+      - "[$lt]"
+      - "[$lte]"
+      - "[$regex]"
+      - "[$where]"
+      - "[$exists]"
+      - "{\"$ne\""
+      - "{\"$gt\""
+      - "{\"$where\""
+      - "{\"$regex\""
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: block_and_count
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: false
+
+  - id: rule_xxe_crlf_injection
+    name: XXE Entity & CRLF Response Splitting Probes
+    category: injection
+    target: path_and_query
+    match_type: contains_ci
+    patterns:
+      - "<!entity"
+      - "<!doctype"
+      - "%0d%0aset-cookie:"
+      - "%0d%0alocation:"
+      - "%0d%0ax-forwarded-"
+      - "\r\nset-cookie:"
+      - "\r\nlocation:"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: instant_ban
+    count_threshold: 1
+    count_window_sec: 300
+    ban_duration_sec: 86400
+    enabled: true
+    dry_run: false

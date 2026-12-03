@@ -69,7 +69,7 @@
                 aria-label="Action for {{ r.name }}"
                 class="select select-xs bg-base-200 border border-base-content/10 font-mono"
               >
-                {% for act in ('instant_ban', 'block_and_count', 'log_only') %}
+                {% for act in ('instant_ban', 'block_and_count', 'challenge', 'log_only') %}
                 <option value="{{ act }}" {{ 'selected' if r.action == act }}>{{ act }}</option>
                 {% endfor %}
               </select>
@@ -78,6 +78,8 @@
                   {{ r.count_threshold }}/{{ r.count_window_sec|fmt_dur }} &rarr; ban {{ r.ban_duration_sec|fmt_dur }}
                 {% elif r.action == 'instant_ban' %}
                   ban {{ r.ban_duration_sec|fmt_dur }}
+                {% elif r.action == 'challenge' %}
+                  <span class="text-info">PoW {{ 'D' ~ r.challenge_difficulty if r.challenge_difficulty else '(default D)' }}</span>
                 {% else %}
                   log only
                 {% endif %}
@@ -212,7 +214,10 @@
             </div>
             <div class="flex flex-wrap items-center gap-1.5 mt-1">
               <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25">{{ sc.kind }}</span>
-              <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} ban</span>
+              {% if sc.action == 'challenge' %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">challenge</span>
+              {% endif %}
+              <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} {{ 'challenge' if sc.action == 'challenge' else 'ban' }}</span>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">

@@ -12,9 +12,11 @@ import urllib.parse
 
 from flask import current_app, has_app_context
 import requests
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from .cache import BlocklistCIDRIndex, CF_AUTO_NOTE
 from .config import allow_private_feeds_enabled
+from .models import AccessLog, Allowlist, Blocklist, BlocklistEntry, Decision
 
 MAX_FEED_BYTES = 25 * 1024 * 1024  # 25 MB
 FEED_TIMEOUT_SEC = 30
@@ -569,76 +571,79 @@ def refresh_blocklist(
     force: bool = False,
 ) -> tuple[bool, str]:
     """Fetch/compile, validate, and atomically update a single blocklist feed."""
-    row = db.get_fairway_conn().execute(
-        """
-        SELECT id, name, kind, url, format, auth_header, min_score,
-               entry_count, etag, last_modified
-        FROM blocklists WHERE id = ?
-        """,
-        (feed_id,),
-    ).fetchone()
-    if row is None:
+    with db.fairway_session() as session:
+        bl = session.get(Blocklist, feed_id)
+    if bl is None:
         return False, "Blocklist not found"
 
     now = int(time.time())
-    kind = (row["kind"] or "http").strip().lower()
-    fmt = (row["format"] or "lines").strip().lower()
-    prev_count = int(row["entry_count"])
-    new_etag = row["etag"] or ""
-    new_lm = row["last_modified"] or ""
+    kind = (bl.kind or "http").strip().lower()
+    fmt = (bl.format or "lines").strip().lower()
+    prev_count = int(bl.entry_count)
+    new_etag = bl.etag or ""
+    new_lm = bl.last_modified or ""
 
     try:
         if kind in ("geo_country", "geo_asn"):
-            entries = compile_geo_entries(kind, row["url"], geoip)
+            entries = compile_geo_entries(kind, bl.url, geoip)
         else:
-            not_modified, text, new_etag, new_lm = _fetch_feed_raw(
-                row["url"],
-                etag=row["etag"] or "",
-                last_modified=row["last_modified"] or "",
-                auth_header=row["auth_header"] or "",
+            not_modified, text_body, new_etag, new_lm = _fetch_feed_raw(
+                bl.url,
+                etag=bl.etag or "",
+                last_modified=bl.last_modified or "",
+                auth_header=bl.auth_header or "",
                 force=force,
             )
             if not_modified:
-                with db.fairway_tx() as conn:
-                    conn.execute(
-                        """
-                        UPDATE blocklists
-                        SET last_fetched = ?, last_error = '', etag = ?, last_modified = ?
-                        WHERE id = ?
-                        """,
-                        (now, new_etag, new_lm, feed_id),
+                with db.fairway_tx() as session:
+                    session.execute(
+                        update(Blocklist)
+                        .where(Blocklist.id == feed_id)
+                        .values(
+                            last_fetched=now,
+                            last_error="",
+                            etag=new_etag,
+                            last_modified=new_lm,
+                        )
                     )
                 if notifier is not None:
                     notifier.clear_feed_error(feed_id)
                 return True, f"Not modified (304) — {prev_count:,} entries unchanged"
 
-            entries = parse_feed_content(text, fmt=fmt, min_score=int(row["min_score"]))
+            entries = parse_feed_content(text_body, fmt=fmt, min_score=int(bl.min_score))
 
         validate_feed_delta(entries, prev_count, allow_spike=force)
     except Exception as exc:
         err_msg = str(exc)[:500]
-        with db.fairway_tx() as conn:
-            conn.execute(
-                "UPDATE blocklists SET last_fetched = ?, last_error = ? WHERE id = ?",
-                (now, err_msg, feed_id),
+        with db.fairway_tx() as session:
+            session.execute(
+                update(Blocklist)
+                .where(Blocklist.id == feed_id)
+                .values(last_fetched=now, last_error=err_msg)
             )
         if notifier is not None:
-            notifier.notify_feed_error(feed_id, row["name"], err_msg)
+            notifier.notify_feed_error(feed_id, bl.name, err_msg)
         return False, err_msg
 
-    with db.fairway_tx() as conn:
-        conn.execute("DELETE FROM blocklist_entries WHERE blocklist_id = ?", (feed_id,))
-        conn.executemany(
-            "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES (?, ?, ?)",
-            [(feed_id, target, scope) for target, scope in entries],
-        )
-        conn.execute(
-            """
-            UPDATE blocklists
-            SET entry_count = ?, last_fetched = ?, last_error = '', etag = ?, last_modified = ?
-            WHERE id = ?
-            """,
-            (len(entries), now, new_etag, new_lm, feed_id),
+    with db.fairway_tx() as session:
+        session.execute(delete(BlocklistEntry).where(BlocklistEntry.blocklist_id == feed_id))
+        if entries:
+            payload = [
+                {"blocklist_id": feed_id, "target": target, "scope": scope}
+                for target, scope in entries
+            ]
+            for i in range(0, len(payload), 5000):
+                session.execute(insert(BlocklistEntry), payload[i : i + 5000])
+        session.execute(
+            update(Blocklist)
+            .where(Blocklist.id == feed_id)
+            .values(
+                entry_count=len(entries),
+                last_fetched=now,
+                last_error="",
+                etag=new_etag,
+                last_modified=new_lm,
+            )
         )
 
     if notifier is not None:
@@ -701,17 +706,15 @@ def preview_feed_impact(
 
     matcher = _build_entry_matcher(entries)
     since = int(time.time()) - 86400
-    recent_rows = db.get_logs_conn().execute(
-        """
-        SELECT ip, COUNT(*) AS hits
-        FROM access_logs
-        WHERE ts >= ?
-        GROUP BY ip
-        ORDER BY hits DESC
-        LIMIT 5000
-        """,
-        (since,),
-    ).fetchall()
+    hits_col = func.count().label("hits")
+    with db.logs_session() as session:
+        recent_rows = session.execute(
+            select(AccessLog.ip, hits_col)
+            .where(AccessLog.ts >= since)
+            .group_by(AccessLog.ip)
+            .order_by(hits_col.desc())
+            .limit(5000)
+        ).mappings().all()
 
     would_block_ips = 0
     would_block_requests = 0
@@ -755,11 +758,10 @@ def preview_feed_impact(
 def _get_cidr_index(db, cache) -> BlocklistCIDRIndex:
     if cache is not None and hasattr(cache, "get_blocklist_cidr_index"):
         return cache.get_blocklist_cidr_index()
-    rows = (
-        db.get_fairway_conn()
-        .execute("SELECT blocklist_id, target, scope FROM blocklist_entries")
-        .fetchall()
-    )
+    with db.fairway_session() as session:
+        rows = session.execute(
+            select(BlocklistEntry.blocklist_id, BlocklistEntry.target, BlocklistEntry.scope)
+        ).mappings().all()
     return BlocklistCIDRIndex.from_rows(rows)
 
 
@@ -772,11 +774,28 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
     norm_ip = str(addr)
     ip_int = int(addr)
 
-    conn = db.get_fairway_conn()
-    feed_meta = {
-        r["id"]: (r["name"], bool(r["enabled"]))
-        for r in conn.execute("SELECT id, name, enabled FROM blocklists").fetchall()
-    }
+    now = int(time.time())
+    with db.fairway_session() as session:
+        feed_meta = {
+            r["id"]: (r["name"], bool(r["enabled"]), (r["action"] or "ban"))
+            for r in session.execute(
+                select(Blocklist.id, Blocklist.name, Blocklist.enabled, Blocklist.action)
+            ).mappings().all()
+        }
+        allow_rows = session.execute(
+            select(Allowlist.cidr, Allowlist.kind, Allowlist.note)
+        ).mappings().all()
+        dec_rows = session.execute(
+            select(
+                Decision.id,
+                Decision.target,
+                Decision.scope,
+                Decision.action,
+                Decision.reason,
+                Decision.source,
+                Decision.expires_at,
+            ).where(or_(Decision.expires_at == 0, Decision.expires_at > now))
+        ).mappings().all()
 
     cidr_index = _get_cidr_index(db, cache)
     matches: list[dict[str, Any]] = []
@@ -789,12 +808,13 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
         if key in seen_pairs:
             continue
         seen_pairs.add(key)
-        feed_name, enabled = meta
+        feed_name, enabled, feed_action = meta
         matches.append(
             {
                 "feed_id": feed_id,
                 "feed_name": feed_name,
                 "enabled": enabled,
+                "action": feed_action,
                 "target": target,
                 "scope": scope,
             }
@@ -803,7 +823,7 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
 
     # Check allowlists
     allowlist_matches: list[dict[str, Any]] = []
-    for r in conn.execute("SELECT cidr, kind, note FROM allowlists").fetchall():
+    for r in allow_rows:
         try:
             net = ipaddress.ip_network(r["cidr"], strict=False)
         except ValueError:
@@ -814,16 +834,8 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
             )
 
     # Check active decisions
-    now = int(time.time())
     decision_matches: list[dict[str, Any]] = []
-    for r in conn.execute(
-        """
-        SELECT id, target, scope, action, reason, source, expires_at
-        FROM decisions
-        WHERE expires_at = 0 OR expires_at > ?
-        """,
-        (now,),
-    ).fetchall():
+    for r in dec_rows:
         try:
             net = ipaddress.ip_network(r["target"], strict=False)
         except ValueError:
@@ -871,28 +883,27 @@ def compute_feed_hits_24h(db, cache=None) -> dict[str, int]:
             return cached
         bl_gen = cache.get_blocklist_gen()
 
-    enabled_ids = {
-        r["id"]
-        for r in db.get_fairway_conn()
-        .execute("SELECT id FROM blocklists WHERE enabled = 1")
-        .fetchall()
-    }
+    with db.fairway_session() as session:
+        enabled_ids = set(
+            session.scalars(select(Blocklist.id).where(Blocklist.enabled == 1)).all()
+        )
     if not enabled_ids:
         if cache is not None and hasattr(cache, "set_cached_feed_hits"):
             cache.set_cached_feed_hits(bl_gen, bucket, {})
         return {}
 
     since = now - 86400
-    blocked_rows = db.get_logs_conn().execute(
-        """
-        SELECT ip, COUNT(*) AS hits
-        FROM access_logs
-        WHERE ts >= ? AND action = 'blocked' AND rule_id = ''
-        GROUP BY ip
-        LIMIT 5000
-        """,
-        (since,),
-    ).fetchall()
+    with db.logs_session() as session:
+        blocked_rows = session.execute(
+            select(AccessLog.ip, func.count().label("hits"))
+            .where(
+                AccessLog.ts >= since,
+                AccessLog.action == "blocked",
+                AccessLog.rule_id == "",
+            )
+            .group_by(AccessLog.ip)
+            .limit(5000)
+        ).mappings().all()
     if not blocked_rows:
         if cache is not None and hasattr(cache, "set_cached_feed_hits"):
             cache.set_cached_feed_hits(bl_gen, bucket, {})
@@ -935,30 +946,33 @@ def sync_cloudflare_ips(db, cache) -> tuple[bool, str]:
         return False, str(exc)
 
     fresh_set = set(cidrs)
-    with db.fairway_tx() as conn:
-        existing_cf = conn.execute(
-            """
-            SELECT id, cidr FROM allowlists
-            WHERE kind = 'trusted_proxy' AND note = ?
-            """,
-            (CF_AUTO_NOTE,),
-        ).fetchall()
+    with db.fairway_tx() as session:
+        existing_cf = session.execute(
+            select(Allowlist.id, Allowlist.cidr).where(
+                Allowlist.kind == "trusted_proxy",
+                Allowlist.note == CF_AUTO_NOTE,
+            )
+        ).mappings().all()
         stale_ids = [r["id"] for r in existing_cf if r["cidr"] not in fresh_set]
         if stale_ids:
-            conn.executemany(
-                "DELETE FROM allowlists WHERE id = ?",
-                [(sid,) for sid in stale_ids],
+            session.execute(delete(Allowlist).where(Allowlist.id.in_(stale_ids)))
+        if cidrs:
+            stmt = db.upsert(Allowlist).values(
+                [
+                    {
+                        "cidr": cidr,
+                        "kind": "trusted_proxy",
+                        "note": CF_AUTO_NOTE,
+                        "created_at": now,
+                    }
+                    for cidr in cidrs
+                ]
             )
-        for cidr in cidrs:
-            conn.execute(
-                """
-                INSERT INTO allowlists(cidr, kind, note, created_at)
-                VALUES (?, 'trusted_proxy', ?, ?)
-                ON CONFLICT(cidr) DO UPDATE SET
-                    kind = 'trusted_proxy',
-                    note = excluded.note
-                """,
-                (cidr, CF_AUTO_NOTE, now),
+            session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=[Allowlist.cidr],
+                    set_={"kind": "trusted_proxy", "note": stmt.excluded.note},
+                )
             )
     db.set_setting("cloudflare_last_synced", str(now))
     if cache is not None:

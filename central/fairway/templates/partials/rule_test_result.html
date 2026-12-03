@@ -44,8 +44,8 @@
           <span class="ml-1">candidate:</span> <code class="text-primary">{{ m.matched_candidate }}</code>
         </div>
       </div>
-      <span class="px-2 py-0.5 rounded-full text-[11px] font-mono {{ 'bg-warning/15 text-warning border border-warning/25' if m.dry_run or m.action == 'log_only' else 'bg-error/15 text-error border border-error/25' }}">
-        {{ 'dry_run (' ~ m.action ~ ')' if m.dry_run else m.action }}
+      <span class="px-2 py-0.5 rounded-full text-[11px] font-mono {{ 'bg-warning/15 text-warning border border-warning/25' if m.dry_run or m.action == 'log_only' else ('bg-info/15 text-info border border-info/25' if m.action == 'challenge' else 'bg-error/15 text-error border border-error/25') }}">
+        {{ 'dry_run (' ~ m.action ~ ')' if m.dry_run else (m.action ~ (' D' ~ m.challenge_difficulty if m.action == 'challenge' and m.challenge_difficulty else '')) }}
       </span>
     </div>
     {% endfor %}

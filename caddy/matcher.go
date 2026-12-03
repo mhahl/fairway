@@ -15,32 +15,36 @@ import (
 
 // URLRulePayload mirrors the JSON url_rule object returned by GET /api/v1/sync.
 type URLRulePayload struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Target       string   `json:"target"`
-	HeaderName   string   `json:"header_name,omitempty"`
-	MatchType    string   `json:"match_type"`
-	Patterns     []string `json:"patterns"`
-	Methods      []string `json:"methods,omitempty"`
-	IncludeHosts []string `json:"include_hosts,omitempty"`
-	ExcludeHosts []string `json:"exclude_hosts"`
-	Action       string   `json:"action"`
-	DryRun       bool     `json:"dry_run"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Target              string   `json:"target"`
+	HeaderName          string   `json:"header_name,omitempty"`
+	MatchType           string   `json:"match_type"`
+	Patterns            []string `json:"patterns"`
+	Methods             []string `json:"methods,omitempty"`
+	IncludeHosts        []string `json:"include_hosts,omitempty"`
+	ExcludeHosts        []string `json:"exclude_hosts"`
+	Action              string   `json:"action"`
+	ChallengeDifficulty int      `json:"challenge_difficulty,omitempty"`
+	DryRun              bool     `json:"dry_run"`
 }
 
 // SyncPayload mirrors the JSON payload returned by GET /api/v1/sync.
 type SyncPayload struct {
-	ETag              string           `json:"etag"`
-	TrustedProxies    []string         `json:"trusted_proxies"`
-	CloudflareProxies []string         `json:"cloudflare_proxies"`
-	Allowlist         []string         `json:"allowlist"`
-	Decisions         DecisionsPayload `json:"decisions"`
-	URLRules          []URLRulePayload `json:"url_rules"`
+	ETag              string            `json:"etag"`
+	TrustedProxies    []string          `json:"trusted_proxies"`
+	CloudflareProxies []string          `json:"cloudflare_proxies"`
+	Allowlist         []string          `json:"allowlist"`
+	Decisions         DecisionsPayload  `json:"decisions"`
+	URLRules          []URLRulePayload  `json:"url_rules"`
+	Pow               *PowConfigPayload `json:"pow,omitempty"`
 }
 
 type DecisionsPayload struct {
-	IPs   []string `json:"ips"`
-	CIDRs []string `json:"cidrs"`
+	IPs            []string `json:"ips"`
+	CIDRs          []string `json:"cidrs"`
+	ChallengeIPs   []string `json:"challenge_ips,omitempty"`
+	ChallengeCIDRs []string `json:"challenge_cidrs,omitempty"`
 }
 
 type hostMatcher struct {
@@ -72,35 +76,41 @@ func (hm hostMatcher) isEmpty() bool {
 }
 
 func (hm hostMatcher) matches(host string) bool {
+	return hm.matchSpecificity(host) > 0
+}
+
+// matchSpecificity returns 2 for exact host match, 1 for wildcard suffix match, or 0 for no match.
+func (hm hostMatcher) matchSpecificity(host string) int {
 	if host == "" {
-		return false
+		return 0
 	}
 	if _, ok := hm.exact[host]; ok {
-		return true
+		return 2
 	}
 	for _, sfx := range hm.suffixes {
 		if len(host) > len(sfx) && strings.HasSuffix(host, sfx) {
-			return true
+			return 1
 		}
 	}
-	return false
+	return 0
 }
 
 // CompiledURLRule is an immutable pre-compiled URL/header rule.
 type CompiledURLRule struct {
-	ID           string
-	Name         string
-	Target       string
-	HeaderName   string
-	MatchType    string
-	Patterns     []string
-	LowerPats    []string
-	Regexes      []*regexp.Regexp
-	Methods      map[string]struct{}
-	IncludeHosts hostMatcher
-	ExcludeHosts hostMatcher
-	Action       string
-	DryRun       bool
+	ID                  string
+	Name                string
+	Target              string
+	HeaderName          string
+	MatchType           string
+	Patterns            []string
+	LowerPats           []string
+	Regexes             []*regexp.Regexp
+	Methods             map[string]struct{}
+	IncludeHosts        hostMatcher
+	ExcludeHosts        hostMatcher
+	Action              string
+	ChallengeDifficulty int
+	DryRun              bool
 }
 
 // MatcherState is an immutable snapshot swapped atomically via atomic.Pointer.
@@ -111,7 +121,10 @@ type MatcherState struct {
 	allowlist       *bart.Lite
 	bannedIPs       map[netip.Addr]struct{}
 	bannedCIDRs     *bart.Lite
+	challengedIPs   map[netip.Addr]struct{}
+	challengedCIDRs *bart.Lite
 	urlRules        []CompiledURLRule
+	pow             CompiledPowConfig
 	hasPathRule     bool
 	hasQueryRule    bool
 	hasCombinedRule bool
@@ -120,17 +133,19 @@ type MatcherState struct {
 
 func rulePrecedence(r CompiledURLRule) int {
 	if r.DryRun {
-		return 3
+		return 4
 	}
 	switch r.Action {
 	case "instant_ban":
 		return 0
 	case "block_and_count":
 		return 1
-	case "log_only":
+	case "challenge":
 		return 2
+	case "log_only":
+		return 3
 	default:
-		return 4
+		return 5
 	}
 }
 
@@ -176,6 +191,22 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		}
 	}
 
+	challengedIPs := make(map[netip.Addr]struct{}, len(p.Decisions.ChallengeIPs))
+	for _, s := range p.Decisions.ChallengeIPs {
+		if addr, err := parseAddrClean(s); err == nil {
+			challengedIPs[addr] = struct{}{}
+		}
+	}
+
+	challengedCIDRs := &bart.Lite{}
+	for _, s := range p.Decisions.ChallengeCIDRs {
+		if pfx, err := parsePrefixClean(s); err == nil {
+			challengedCIDRs.Insert(pfx)
+		}
+	}
+
+	powCfg := compilePowConfig(p.Pow)
+
 	var hasPathRule, hasQueryRule, hasCombinedRule, hasUARule bool
 	rules := make([]CompiledURLRule, 0, len(p.URLRules))
 	for _, r := range p.URLRules {
@@ -194,16 +225,17 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 			headerName = http.CanonicalHeaderKey(strings.TrimSpace(r.HeaderName))
 		}
 		compiled := CompiledURLRule{
-			ID:           r.ID,
-			Name:         r.Name,
-			Target:       r.Target,
-			HeaderName:   headerName,
-			MatchType:    r.MatchType,
-			Methods:      methods,
-			IncludeHosts: compileHostMatcher(r.IncludeHosts),
-			ExcludeHosts: compileHostMatcher(r.ExcludeHosts),
-			Action:       r.Action,
-			DryRun:       r.DryRun,
+			ID:                  r.ID,
+			Name:                r.Name,
+			Target:              r.Target,
+			HeaderName:          headerName,
+			MatchType:           r.MatchType,
+			Methods:             methods,
+			IncludeHosts:        compileHostMatcher(r.IncludeHosts),
+			ExcludeHosts:        compileHostMatcher(r.ExcludeHosts),
+			Action:              r.Action,
+			ChallengeDifficulty: r.ChallengeDifficulty,
+			DryRun:              r.DryRun,
 		}
 		for _, pat := range r.Patterns {
 			if pat == "" && (r.MatchType == "prefix" || r.MatchType == "contains_ci" || r.MatchType == "regex") {
@@ -265,7 +297,10 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		allowlist:       al,
 		bannedIPs:       bannedIPs,
 		bannedCIDRs:     bannedCIDRs,
+		challengedIPs:   challengedIPs,
+		challengedCIDRs: challengedCIDRs,
 		urlRules:        rules,
+		pow:             powCfg,
 		hasPathRule:     hasPathRule,
 		hasQueryRule:    hasQueryRule,
 		hasCombinedRule: hasCombinedRule,
@@ -322,6 +357,98 @@ func (m *MatcherState) IsBanned(ip netip.Addr) bool {
 		return true
 	}
 	return false
+}
+
+func (m *MatcherState) IsChallenged(ip netip.Addr) bool {
+	if m == nil || !ip.IsValid() {
+		return false
+	}
+	u := ip.Unmap().WithZone("")
+	if _, ok := m.challengedIPs[u]; ok {
+		return true
+	}
+	if m.challengedCIDRs != nil && m.challengedCIDRs.Contains(u) {
+		return true
+	}
+	return false
+}
+
+// canonicalCleanPath normalizes a request path with 2-pass percent-decoding and path cleaning
+// so path-traversal tricks like /robots.txt/../admin cannot falsely match exempt prefixes.
+func canonicalCleanPath(r *http.Request) string {
+	rawPath := r.URL.RawPath
+	if rawPath == "" {
+		rawPath = r.URL.Path
+	}
+	if rawPath == "" {
+		return "/"
+	}
+	if rawPath == r.URL.Path && isSimpleCleanPath(rawPath) {
+		return rawPath
+	}
+	d1 := decodePercentPass(rawPath, false)
+	d2 := decodePercentPass(d1, false)
+	return cleanURLPath(d2)
+}
+
+func isPowExemptByLists(r *http.Request, exemptStatic bool, exemptPaths []string, exemptUAs []string) bool {
+	cleanPath := canonicalCleanPath(r)
+	if exemptStatic && isStaticAssetPath(cleanPath) {
+		return true
+	}
+	if len(exemptPaths) > 0 {
+		lowerPath := strings.ToLower(cleanPath)
+		for _, ep := range exemptPaths {
+			if ep != "" && strings.HasPrefix(lowerPath, ep) {
+				return true
+			}
+		}
+	}
+	if len(exemptUAs) > 0 {
+		lowerUA := strings.ToLower(r.UserAgent())
+		for _, eua := range exemptUAs {
+			if eua != "" && strings.Contains(lowerUA, eua) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MatchPowPolicy selects the most-specific enabled PoW Shield policy for host:
+// exact host (2) > wildcard *.example.com (1) > catch-all (0), tie-broken by difficulty DESC then ID ASC.
+func (m *MatcherState) MatchPowPolicy(r *http.Request, host string) (matched bool, exempt bool, dryRun bool, difficulty int, policyID string) {
+	if m == nil || len(m.pow.Policies) == 0 {
+		return false, false, false, 0, ""
+	}
+	bestIdx := -1
+	bestSpec := -1
+	for i := range m.pow.Policies {
+		pol := &m.pow.Policies[i]
+		if !pol.ExcludeHosts.isEmpty() && pol.ExcludeHosts.matches(host) {
+			continue
+		}
+		spec := 0
+		if !pol.IncludeHosts.isEmpty() {
+			spec = pol.IncludeHosts.matchSpecificity(host)
+			if spec == 0 {
+				continue
+			}
+		}
+		if bestIdx == -1 ||
+			spec > bestSpec ||
+			(spec == bestSpec && pol.Difficulty > m.pow.Policies[bestIdx].Difficulty) ||
+			(spec == bestSpec && pol.Difficulty == m.pow.Policies[bestIdx].Difficulty && pol.ID < m.pow.Policies[bestIdx].ID) {
+			bestIdx = i
+			bestSpec = spec
+		}
+	}
+	if bestIdx == -1 {
+		return false, false, false, 0, ""
+	}
+	win := &m.pow.Policies[bestIdx]
+	isExempt := isPowExemptByLists(r, win.ExemptStatic, win.ExemptPaths, win.ExemptUserAgents)
+	return true, isExempt, win.DryRun, win.Difficulty, win.ID
 }
 
 // MatchURLRule evaluates all compiled URL/header rules against normalized request fields.

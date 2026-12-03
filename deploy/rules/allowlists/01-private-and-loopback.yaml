@@ -1,0 +1,25 @@
+version: 1
+# Loopback and RFC1918 private networks are allowlisted so internal health checks
+# and private LAN administration never trigger bans or PoW challenges.
+#
+# To trust an upstream reverse proxy (e.g. Traefik, HAProxy, nginx) so Fairway
+# extracts the real client IP from X-Forwarded-For, add entries with kind: trusted_proxy:
+#   - cidr: 10.20.0.5/32
+#     kind: trusted_proxy
+#     note: Internal Edge Load Balancer
+allowlists:
+  - cidr: 127.0.0.1/32
+    kind: allow
+    note: Loopback IPv4
+  - cidr: "::1/128"
+    kind: allow
+    note: Loopback IPv6
+  - cidr: 10.0.0.0/8
+    kind: allow
+    note: RFC1918 Private
+  - cidr: 172.16.0.0/12
+    kind: allow
+    note: RFC1918 Private
+  - cidr: 192.168.0.0/16
+    kind: allow
+    note: RFC1918 Private

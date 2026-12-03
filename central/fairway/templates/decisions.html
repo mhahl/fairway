@@ -2,12 +2,12 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block content %}
-<div class="space-y-4" x-data="{ banModal: false, duration: '86400' }">
+<div class="space-y-4" x-data="{ banModal: false, duration: '86400', decAction: 'ban' }">
   <!-- Header Controls -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
       <a href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'active' else '' }}">
-        Active Bans <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ active_total|fmt_num }})</span>
+        Active Decisions <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ active_total|fmt_num }})</span>
       </a>
       <a href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'blocklists' else '' }}">
         Blocklist Entries <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ bl_total|fmt_num }})</span>
@@ -15,7 +15,7 @@
     </div>
 
     <button type="button" @click="banModal = true" class="btn btn-sm btn-primary gap-1.5">
-      {{ icon('plus', 'w-4 h-4') }} Add Manual Ban
+      {{ icon('plus', 'w-4 h-4') }} Add Manual Decision
     </button>
   </div>
 
@@ -33,13 +33,23 @@
     </div>
 
     {% if tab == 'active' %}
-    <div class="flex flex-wrap items-center gap-1.5">
-      {% for src, lbl in [('all', 'All'), ('manual', 'Manual'), ('url_rule', 'URL Rule'), ('scenario', 'Scenario')] %}
-      <label class="cursor-pointer">
-        <input type="radio" name="source" value="{{ src }}" class="hidden peer" {{ 'checked' if source_filter == src }}>
-        <span class="px-2.5 py-1 rounded-lg text-xs border border-base-content/10 bg-base-200 peer-checked:bg-primary/15 peer-checked:text-primary peer-checked:border-primary/30">{{ lbl }}</span>
-      </label>
-      {% endfor %}
+    <div class="flex flex-wrap items-center gap-3">
+      <div class="flex flex-wrap items-center gap-1.5">
+        {% for act, lbl in [('all', 'All Actions'), ('ban', 'Bans'), ('challenge', 'PoW Challenges')] %}
+        <label class="cursor-pointer">
+          <input type="radio" name="action" value="{{ act }}" class="hidden peer" {{ 'checked' if action_filter == act }}>
+          <span class="px-2.5 py-1 rounded-lg text-xs border border-base-content/10 bg-base-200 peer-checked:bg-primary/15 peer-checked:text-primary peer-checked:border-primary/30">{{ lbl }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        {% for src, lbl in [('all', 'All'), ('manual', 'Manual'), ('url_rule', 'URL Rule'), ('scenario', 'Scenario')] %}
+        <label class="cursor-pointer">
+          <input type="radio" name="source" value="{{ src }}" class="hidden peer" {{ 'checked' if source_filter == src }}>
+          <span class="px-2.5 py-1 rounded-lg text-xs border border-base-content/10 bg-base-200 peer-checked:bg-primary/15 peer-checked:text-primary peer-checked:border-primary/30">{{ lbl }}</span>
+        </label>
+        {% endfor %}
+      </div>
     </div>
     {% else %}
     <select name="feed" aria-label="Filter by blocklist feed" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
@@ -59,7 +69,7 @@
   <div x-show="banModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
     <div @click.outside="banModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-semibold">Add Manual Ban</h3>
+        <h3 class="text-base font-semibold">Add Manual Decision</h3>
         <button type="button" @click="banModal = false" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
       <form
@@ -68,6 +78,14 @@
         @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) banModal = false"
         class="space-y-4"
       >
+        <div>
+          <span class="text-xs font-medium text-base-content/75">Enforcement Action</span>
+          <input type="hidden" name="action" :value="decAction">
+          <div class="grid grid-cols-2 gap-2 mt-1">
+            <button type="button" @click="decAction = 'ban'" class="btn btn-xs border border-base-content/10" :class="decAction === 'ban' ? 'btn-error' : 'btn-ghost'">Hard Ban (403)</button>
+            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border" :class="decAction === 'challenge' ? 'bg-info/15 text-info border-info/25' : 'btn-ghost border-base-content/10'">PoW Challenge</button>
+          </div>
+        </div>
         <div>
           <label for="ban-target" class="text-xs font-medium text-base-content/75">Target IP or CIDR</label>
           <input id="ban-target" type="text" name="target" required placeholder="203.0.113.45 or 198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
@@ -87,7 +105,7 @@
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" @click="banModal = false" class="btn btn-sm btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-sm btn-error">Ban Target</button>
+          <button type="submit" class="btn btn-sm" :class="decAction === 'challenge' ? 'btn-primary' : 'btn-error'" x-text="decAction === 'challenge' ? 'Challenge Target' : 'Ban Target'"></button>
         </div>
       </form>
     </div>

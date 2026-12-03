@@ -1,5 +1,6 @@
 """YAML configuration seed loader, exporter, and importer."""
 
+from collections.abc import Mapping
 import ipaddress
 import json
 import logging
@@ -9,6 +10,7 @@ import secrets
 import time
 from typing import Any
 
+from sqlalchemy import case, delete, or_, select
 import yaml
 
 logger = logging.getLogger(__name__)
@@ -19,10 +21,19 @@ from .feeds import (
     parse_auth_header,
     parse_geo_tokens,
 )
+from .models import Allowlist, Blocklist, PowPolicy, Scenario, Setting, URLRule
+
+
+def _val(obj: Any, key: str, default: Any = None) -> Any:
+    if isinstance(obj, Mapping):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
 
 VALID_TARGETS = {"path", "query", "path_and_query", "user_agent", "header"}
 VALID_MATCH_TYPES = {"prefix", "contains_ci", "exact", "regex"}
-VALID_RULE_ACTIONS = {"instant_ban", "block_and_count", "log_only"}
+VALID_RULE_ACTIONS = {"instant_ban", "block_and_count", "challenge", "log_only"}
+VALID_BLOCKLIST_ACTIONS = {"ban", "challenge"}
+VALID_SCENARIO_ACTIONS = {"ban", "challenge"}
 VALID_HTTP_METHODS = {
     "GET",
     "HEAD",
@@ -34,15 +45,17 @@ VALID_HTTP_METHODS = {
     "TRACE",
     "CONNECT",
 }
-HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 VALID_SCENARIO_KINDS = {
     "404_probing",
     "auth_bruteforce",
     "crawl_non_statics",
     "rate_flood",
     "5xx_abuse",
+    "pow_abuse",
 }
 VALID_ALLOWLIST_KINDS = {"allow", "trusted_proxy"}
+DEFAULT_POW_EXEMPT_PATHS = ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]
 
 
 def validate_re2_regex(pattern: str) -> None:
@@ -143,6 +156,9 @@ def _validate_data(data: Any) -> dict:
         auth_hdr = str(bl.get("auth_header", "")).strip()
         if auth_hdr:
             parse_auth_header(auth_hdr)
+        bl_action = str(bl.get("action", "ban")).strip().lower()
+        if bl_action not in VALID_BLOCKLIST_ACTIONS:
+            raise ValueError(f"Invalid blocklist action for {bl.get('id')}: {bl_action}")
         if int(bl.get("refresh_minutes", 60)) < 1:
             raise ValueError(f"Blocklist {bl.get('id')} refresh_minutes must be >= 1")
         if int(bl.get("min_score", 0)) < 0:
@@ -163,6 +179,9 @@ def _validate_data(data: Any) -> dict:
             raise ValueError(f"Invalid url_rule match_type: {rule.get('match_type')}")
         if rule.get("action", "instant_ban") not in VALID_RULE_ACTIONS:
             raise ValueError(f"Invalid url_rule action: {rule.get('action')}")
+        chal_diff = int(rule.get("challenge_difficulty", 0) or 0)
+        if chal_diff < 0 or chal_diff > 8:
+            raise ValueError(f"url_rule {rule.get('id')} challenge_difficulty must be 0..8")
         methods = rule.get("methods", [])
         if not isinstance(methods, list):
             raise ValueError(f"url_rule {rule.get('id')} methods must be a list")
@@ -181,6 +200,40 @@ def _validate_data(data: Any) -> dict:
             raise ValueError("Each scenario must include id and name")
         if sc.get("kind") not in VALID_SCENARIO_KINDS:
             raise ValueError(f"Invalid scenario kind: {sc.get('kind')}")
+        sc_action = str(sc.get("action", "ban")).strip().lower()
+        if sc_action not in VALID_SCENARIO_ACTIONS:
+            raise ValueError(f"Invalid scenario action for {sc.get('id')}: {sc_action}")
+        sc_diff = int(sc.get("challenge_difficulty", 0) or 0)
+        if sc_diff < 0 or sc_diff > 8:
+            raise ValueError(f"scenario {sc.get('id')} challenge_difficulty must be 0..8")
+
+    for pol in data.get("pow_policies", []):
+        if not isinstance(pol, dict) or not pol.get("id") or not pol.get("name"):
+            raise ValueError("Each pow_policy must include id and name")
+        p_diff = int(pol.get("difficulty", 4))
+        if p_diff < 1 or p_diff > 8:
+            raise ValueError(f"pow_policy {pol.get('id')} difficulty must be 1..8")
+        for list_field in ("include_hosts", "exclude_hosts", "exempt_paths", "exempt_user_agents"):
+            val = pol.get(list_field, [])
+            if val is not None and not isinstance(val, list):
+                raise ValueError(f"pow_policy {pol.get('id')} {list_field} must be a list")
+
+    pow_cfg = data.get("pow")
+    if pow_cfg is not None:
+        if not isinstance(pow_cfg, dict):
+            raise ValueError("pow settings must be a mapping")
+        if "default_difficulty" in pow_cfg:
+            dd = int(pow_cfg["default_difficulty"])
+            if dd < 1 or dd > 8:
+                raise ValueError("pow.default_difficulty must be 1..8")
+        if "cookie_ttl_sec" in pow_cfg:
+            ct = int(pow_cfg["cookie_ttl_sec"])
+            if ct < 60 or ct > 30 * 86400:
+                raise ValueError("pow.cookie_ttl_sec must be between 60 and 2592000")
+        if "challenge_ttl_sec" in pow_cfg:
+            cht = int(pow_cfg["challenge_ttl_sec"])
+            if cht < 30 or cht > 3600:
+                raise ValueError("pow.challenge_ttl_sec must be between 30 and 3600")
 
     for al in data.get("allowlists", []):
         if not isinstance(al, dict) or not al.get("cidr"):
@@ -190,6 +243,274 @@ def _validate_data(data: Any) -> dict:
             raise ValueError(f"Invalid allowlist kind: {al.get('kind')}")
 
     return data
+
+
+def _apply_validated_data(
+    db,
+    session,
+    data: dict,
+    active: set[str],
+    now: int,
+    counts: dict[str, int],
+) -> None:
+    """Apply a single validated YAML config mapping inside an open SQLAlchemy transaction."""
+    for bl in (data.get("blocklists", []) if "blocklists" in active else []):
+        kind = str(bl.get("kind", "http")).strip().lower()
+        fmt = str(bl.get("format", "lines")).strip().lower() if kind == "http" else "lines"
+        auth_hdr = str(bl.get("auth_header", "")).strip() if kind == "http" else ""
+        bl_action = str(bl.get("action", "ban")).strip().lower()
+        url_val = str(bl["url"]).strip()
+        if kind in ("geo_country", "geo_asn"):
+            url_val = ",".join(parse_geo_tokens(kind, url_val))
+        stmt = db.upsert(Blocklist).values(
+            id=str(bl["id"]),
+            name=str(bl["name"]).strip(),
+            kind=kind,
+            url=url_val,
+            format=fmt,
+            auth_header=auth_hdr,
+            action=bl_action,
+            enabled=1 if bl.get("enabled", True) else 0,
+            refresh_minutes=max(1, int(bl.get("refresh_minutes", 60))),
+            min_score=max(0, int(bl.get("min_score", 0))),
+        )
+        changed = or_(
+            Blocklist.url != stmt.excluded.url,
+            Blocklist.format != stmt.excluded.format,
+            Blocklist.kind != stmt.excluded.kind,
+            Blocklist.min_score != stmt.excluded.min_score,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Blocklist.id],
+                set_={
+                    "name": stmt.excluded.name,
+                    "kind": stmt.excluded.kind,
+                    "url": stmt.excluded.url,
+                    "format": stmt.excluded.format,
+                    "auth_header": stmt.excluded.auth_header,
+                    "action": stmt.excluded.action,
+                    "enabled": stmt.excluded.enabled,
+                    "refresh_minutes": stmt.excluded.refresh_minutes,
+                    "min_score": stmt.excluded.min_score,
+                    "etag": case((changed, ""), else_=Blocklist.etag),
+                    "last_modified": case((changed, ""), else_=Blocklist.last_modified),
+                },
+            )
+        )
+        counts["blocklists"] += 1
+
+    for rule in (data.get("url_rules", []) if "url_rules" in active else []):
+        header_name = (
+            str(rule.get("header_name", "")).strip()
+            if rule.get("target") == "header"
+            else ""
+        )
+        methods = [
+            str(m).strip().upper()
+            for m in rule.get("methods", [])
+            if str(m).strip()
+        ]
+        include_hosts = [
+            str(h).strip().lower()
+            for h in rule.get("include_hosts", [])
+            if str(h).strip()
+        ]
+        exclude_hosts = [
+            str(h).strip().lower()
+            for h in rule.get("exclude_hosts", [])
+            if str(h).strip()
+        ]
+        stmt = db.upsert(URLRule).values(
+            id=str(rule["id"]),
+            name=str(rule["name"]),
+            category=str(rule.get("category", "custom")),
+            target=str(rule["target"]),
+            header_name=header_name,
+            match_type=str(rule["match_type"]),
+            patterns_json=json.dumps([str(p) for p in rule.get("patterns", [])]),
+            methods_json=json.dumps(methods),
+            include_hosts_json=json.dumps(include_hosts),
+            exclude_hosts_json=json.dumps(exclude_hosts),
+            action=str(rule.get("action", "instant_ban")),
+            challenge_difficulty=max(0, min(8, int(rule.get("challenge_difficulty", 0) or 0))),
+            count_threshold=int(rule.get("count_threshold", 3)),
+            count_window_sec=int(rule.get("count_window_sec", 300)),
+            ban_duration_sec=int(rule.get("ban_duration_sec", 86400)),
+            enabled=1 if rule.get("enabled", True) else 0,
+            dry_run=1 if rule.get("dry_run", False) else 0,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[URLRule.id],
+                set_={
+                    "name": stmt.excluded.name,
+                    "category": stmt.excluded.category,
+                    "target": stmt.excluded.target,
+                    "header_name": stmt.excluded.header_name,
+                    "match_type": stmt.excluded.match_type,
+                    "patterns_json": stmt.excluded.patterns_json,
+                    "methods_json": stmt.excluded.methods_json,
+                    "include_hosts_json": stmt.excluded.include_hosts_json,
+                    "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
+                    "action": stmt.excluded.action,
+                    "challenge_difficulty": stmt.excluded.challenge_difficulty,
+                    "count_threshold": stmt.excluded.count_threshold,
+                    "count_window_sec": stmt.excluded.count_window_sec,
+                    "ban_duration_sec": stmt.excluded.ban_duration_sec,
+                    "enabled": stmt.excluded.enabled,
+                    "dry_run": stmt.excluded.dry_run,
+                },
+            )
+        )
+        counts["url_rules"] += 1
+
+    for sc in (data.get("scenarios", []) if "scenarios" in active else []):
+        inc_hosts = [
+            str(h).strip().lower()
+            for h in sc.get("include_hosts", [])
+            if str(h).strip()
+        ]
+        exc_hosts = [
+            str(h).strip().lower()
+            for h in sc.get("exclude_hosts", [])
+            if str(h).strip()
+        ]
+        exc_paths = [
+            str(p).strip()
+            for p in sc.get("exclude_paths", [])
+            if str(p).strip()
+        ]
+        sc_action = str(sc.get("action", "ban")).strip().lower()
+        stmt = db.upsert(Scenario).values(
+            id=str(sc["id"]),
+            name=str(sc["name"]),
+            kind=str(sc["kind"]),
+            threshold=int(sc["threshold"]),
+            window_sec=int(sc["window_sec"]),
+            distinct_paths=1 if sc.get("distinct_paths", False) else 0,
+            ignore_static_assets=1 if sc.get("ignore_static_assets", True) else 0,
+            include_hosts_json=json.dumps(inc_hosts),
+            exclude_hosts_json=json.dumps(exc_hosts),
+            exclude_paths_json=json.dumps(exc_paths),
+            action=sc_action,
+            challenge_difficulty=max(0, min(8, int(sc.get("challenge_difficulty", 0) or 0))),
+            ban_duration_sec=int(sc.get("ban_duration_sec", 14400)),
+            enabled=1 if sc.get("enabled", True) else 0,
+            dry_run=1 if sc.get("dry_run", False) else 0,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Scenario.id],
+                set_={
+                    "name": stmt.excluded.name,
+                    "kind": stmt.excluded.kind,
+                    "threshold": stmt.excluded.threshold,
+                    "window_sec": stmt.excluded.window_sec,
+                    "distinct_paths": stmt.excluded.distinct_paths,
+                    "ignore_static_assets": stmt.excluded.ignore_static_assets,
+                    "include_hosts_json": stmt.excluded.include_hosts_json,
+                    "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
+                    "exclude_paths_json": stmt.excluded.exclude_paths_json,
+                    "action": stmt.excluded.action,
+                    "challenge_difficulty": stmt.excluded.challenge_difficulty,
+                    "ban_duration_sec": stmt.excluded.ban_duration_sec,
+                    "enabled": stmt.excluded.enabled,
+                    "dry_run": stmt.excluded.dry_run,
+                },
+            )
+        )
+        counts["scenarios"] += 1
+
+    for pol in (data.get("pow_policies", []) if "pow_policies" in active else []):
+        inc_hosts = [
+            str(h).strip().lower()
+            for h in (pol.get("include_hosts") or [])
+            if str(h).strip()
+        ]
+        exc_hosts = [
+            str(h).strip().lower()
+            for h in (pol.get("exclude_hosts") or [])
+            if str(h).strip()
+        ]
+        raw_exempt_paths = pol.get("exempt_paths")
+        if raw_exempt_paths is None:
+            exempt_paths = list(DEFAULT_POW_EXEMPT_PATHS)
+        else:
+            exempt_paths = [str(p).strip() for p in raw_exempt_paths if str(p).strip()]
+        exempt_uas = [
+            str(u).strip()
+            for u in (pol.get("exempt_user_agents") or [])
+            if str(u).strip()
+        ]
+        stmt = db.upsert(PowPolicy).values(
+            id=str(pol["id"]),
+            name=str(pol["name"]).strip(),
+            difficulty=max(1, min(8, int(pol.get("difficulty", 4)))),
+            include_hosts_json=json.dumps(inc_hosts),
+            exclude_hosts_json=json.dumps(exc_hosts),
+            exempt_paths_json=json.dumps(exempt_paths),
+            exempt_user_agents_json=json.dumps(exempt_uas),
+            exempt_static_assets=1 if pol.get("exempt_static_assets", True) else 0,
+            enabled=1 if pol.get("enabled", True) else 0,
+            dry_run=1 if pol.get("dry_run", False) else 0,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[PowPolicy.id],
+                set_={
+                    "name": stmt.excluded.name,
+                    "difficulty": stmt.excluded.difficulty,
+                    "include_hosts_json": stmt.excluded.include_hosts_json,
+                    "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
+                    "exempt_paths_json": stmt.excluded.exempt_paths_json,
+                    "exempt_user_agents_json": stmt.excluded.exempt_user_agents_json,
+                    "exempt_static_assets": stmt.excluded.exempt_static_assets,
+                    "enabled": stmt.excluded.enabled,
+                    "dry_run": stmt.excluded.dry_run,
+                },
+            )
+        )
+        counts["pow_policies"] += 1
+
+    if "pow" in active and isinstance(data.get("pow"), dict):
+        pow_cfg = data["pow"]
+        setting_map = {
+            "default_difficulty": "pow_default_difficulty",
+            "cookie_ttl_sec": "pow_cookie_ttl_sec",
+            "challenge_ttl_sec": "pow_challenge_ttl_sec",
+            "page_title": "pow_page_title",
+            "page_subtitle": "pow_page_subtitle",
+        }
+        setting_rows = [
+            {"key": db_key, "value": str(pow_cfg[yaml_key]).strip()}
+            for yaml_key, db_key in setting_map.items()
+            if yaml_key in pow_cfg and pow_cfg[yaml_key] is not None
+        ]
+        if setting_rows:
+            s_stmt = db.upsert(Setting).values(setting_rows)
+            session.execute(
+                s_stmt.on_conflict_do_update(
+                    index_elements=[Setting.key],
+                    set_={"value": s_stmt.excluded.value},
+                )
+            )
+
+    for al in (data.get("allowlists", []) if "allowlists" in active else []):
+        norm_cidr = str(ipaddress.ip_network(str(al["cidr"]).strip(), strict=False))
+        stmt = db.upsert(Allowlist).values(
+            cidr=norm_cidr,
+            kind=str(al.get("kind", "allow")),
+            note=str(al.get("note", "")),
+            created_at=now,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Allowlist.cidr],
+                set_={"kind": stmt.excluded.kind, "note": stmt.excluded.note},
+            )
+        )
+        counts["allowlists"] += 1
 
 
 def import_yaml(
@@ -208,238 +529,63 @@ def import_yaml(
     parsed = yaml.safe_load(yaml_text)
     data = _validate_data(parsed)
     now = int(time.time())
-    counts = {"blocklists": 0, "url_rules": 0, "scenarios": 0, "allowlists": 0}
-    active = sections if sections is not None else {"blocklists", "url_rules", "scenarios", "allowlists"}
+    counts = {
+        "blocklists": 0,
+        "url_rules": 0,
+        "scenarios": 0,
+        "allowlists": 0,
+        "pow_policies": 0,
+    }
+    active = (
+        sections
+        if sections is not None
+        else {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies", "pow"}
+    )
 
-    with db.fairway_tx() as conn:
+    with db.fairway_tx() as session:
         if replace:
             if "blocklists" in active:
-                conn.execute("DELETE FROM blocklists")
+                session.execute(delete(Blocklist))
             if "url_rules" in active:
-                conn.execute("DELETE FROM url_rules")
+                session.execute(delete(URLRule))
             if "scenarios" in active:
-                conn.execute("DELETE FROM scenarios")
+                session.execute(delete(Scenario))
             if "allowlists" in active:
-                conn.execute("DELETE FROM allowlists")
+                session.execute(delete(Allowlist))
+            if "pow_policies" in active:
+                session.execute(delete(PowPolicy))
 
-        for bl in (data.get("blocklists", []) if "blocklists" in active else []):
-            kind = str(bl.get("kind", "http")).strip().lower()
-            fmt = str(bl.get("format", "lines")).strip().lower() if kind == "http" else "lines"
-            auth_hdr = str(bl.get("auth_header", "")).strip() if kind == "http" else ""
-            url_val = str(bl["url"]).strip()
-            if kind in ("geo_country", "geo_asn"):
-                url_val = ",".join(parse_geo_tokens(kind, url_val))
-            conn.execute(
-                """
-                INSERT INTO blocklists(
-                    id, name, kind, url, format, auth_header,
-                    enabled, refresh_minutes, min_score
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    kind = excluded.kind,
-                    url = excluded.url,
-                    format = excluded.format,
-                    auth_header = excluded.auth_header,
-                    enabled = excluded.enabled,
-                    refresh_minutes = excluded.refresh_minutes,
-                    min_score = excluded.min_score,
-                    etag = CASE
-                        WHEN blocklists.url != excluded.url
-                          OR blocklists.format != excluded.format
-                          OR blocklists.kind != excluded.kind
-                          OR blocklists.min_score != excluded.min_score
-                        THEN '' ELSE blocklists.etag END,
-                    last_modified = CASE
-                        WHEN blocklists.url != excluded.url
-                          OR blocklists.format != excluded.format
-                          OR blocklists.kind != excluded.kind
-                          OR blocklists.min_score != excluded.min_score
-                        THEN '' ELSE blocklists.last_modified END
-                """,
-                (
-                    str(bl["id"]),
-                    str(bl["name"]).strip(),
-                    kind,
-                    url_val,
-                    fmt,
-                    auth_hdr,
-                    1 if bl.get("enabled", True) else 0,
-                    max(1, int(bl.get("refresh_minutes", 60))),
-                    max(0, int(bl.get("min_score", 0))),
-                ),
-            )
-            counts["blocklists"] += 1
-
-        for rule in (data.get("url_rules", []) if "url_rules" in active else []):
-            header_name = (
-                str(rule.get("header_name", "")).strip()
-                if rule.get("target") == "header"
-                else ""
-            )
-            methods = [
-                str(m).strip().upper()
-                for m in rule.get("methods", [])
-                if str(m).strip()
-            ]
-            include_hosts = [
-                str(h).strip().lower()
-                for h in rule.get("include_hosts", [])
-                if str(h).strip()
-            ]
-            exclude_hosts = [
-                str(h).strip().lower()
-                for h in rule.get("exclude_hosts", [])
-                if str(h).strip()
-            ]
-            conn.execute(
-                """
-                INSERT INTO url_rules(
-                    id, name, category, target, header_name, match_type, patterns_json,
-                    methods_json, include_hosts_json, exclude_hosts_json, action,
-                    count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    category = excluded.category,
-                    target = excluded.target,
-                    header_name = excluded.header_name,
-                    match_type = excluded.match_type,
-                    patterns_json = excluded.patterns_json,
-                    methods_json = excluded.methods_json,
-                    include_hosts_json = excluded.include_hosts_json,
-                    exclude_hosts_json = excluded.exclude_hosts_json,
-                    action = excluded.action,
-                    count_threshold = excluded.count_threshold,
-                    count_window_sec = excluded.count_window_sec,
-                    ban_duration_sec = excluded.ban_duration_sec,
-                    enabled = excluded.enabled,
-                    dry_run = excluded.dry_run
-                """,
-                (
-                    str(rule["id"]),
-                    str(rule["name"]),
-                    str(rule.get("category", "custom")),
-                    str(rule["target"]),
-                    header_name,
-                    str(rule["match_type"]),
-                    json.dumps([str(p) for p in rule.get("patterns", [])]),
-                    json.dumps(methods),
-                    json.dumps(include_hosts),
-                    json.dumps(exclude_hosts),
-                    str(rule.get("action", "instant_ban")),
-                    int(rule.get("count_threshold", 3)),
-                    int(rule.get("count_window_sec", 300)),
-                    int(rule.get("ban_duration_sec", 86400)),
-                    1 if rule.get("enabled", True) else 0,
-                    1 if rule.get("dry_run", False) else 0,
-                ),
-            )
-            counts["url_rules"] += 1
-
-        for sc in (data.get("scenarios", []) if "scenarios" in active else []):
-            inc_hosts = [
-                str(h).strip().lower()
-                for h in sc.get("include_hosts", [])
-                if str(h).strip()
-            ]
-            exc_hosts = [
-                str(h).strip().lower()
-                for h in sc.get("exclude_hosts", [])
-                if str(h).strip()
-            ]
-            exc_paths = [
-                str(p).strip()
-                for p in sc.get("exclude_paths", [])
-                if str(p).strip()
-            ]
-            conn.execute(
-                """
-                INSERT INTO scenarios(
-                    id, name, kind, threshold, window_sec, distinct_paths,
-                    ignore_static_assets, include_hosts_json, exclude_hosts_json,
-                    exclude_paths_json, ban_duration_sec, enabled, dry_run
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    kind = excluded.kind,
-                    threshold = excluded.threshold,
-                    window_sec = excluded.window_sec,
-                    distinct_paths = excluded.distinct_paths,
-                    ignore_static_assets = excluded.ignore_static_assets,
-                    include_hosts_json = excluded.include_hosts_json,
-                    exclude_hosts_json = excluded.exclude_hosts_json,
-                    exclude_paths_json = excluded.exclude_paths_json,
-                    ban_duration_sec = excluded.ban_duration_sec,
-                    enabled = excluded.enabled,
-                    dry_run = excluded.dry_run
-                """,
-                (
-                    str(sc["id"]),
-                    str(sc["name"]),
-                    str(sc["kind"]),
-                    int(sc["threshold"]),
-                    int(sc["window_sec"]),
-                    1 if sc.get("distinct_paths", False) else 0,
-                    1 if sc.get("ignore_static_assets", True) else 0,
-                    json.dumps(inc_hosts),
-                    json.dumps(exc_hosts),
-                    json.dumps(exc_paths),
-                    int(sc.get("ban_duration_sec", 14400)),
-                    1 if sc.get("enabled", True) else 0,
-                    1 if sc.get("dry_run", False) else 0,
-                ),
-            )
-            counts["scenarios"] += 1
-
-        for al in (data.get("allowlists", []) if "allowlists" in active else []):
-            norm_cidr = str(ipaddress.ip_network(str(al["cidr"]).strip(), strict=False))
-            conn.execute(
-                """
-                INSERT INTO allowlists(cidr, kind, note, created_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(cidr) DO UPDATE SET
-                    kind = excluded.kind,
-                    note = excluded.note
-                """,
-                (
-                    norm_cidr,
-                    str(al.get("kind", "allow")),
-                    str(al.get("note", "")),
-                    now,
-                ),
-            )
-            counts["allowlists"] += 1
+        _apply_validated_data(db, session, data, active, now, counts)
 
     if cache is not None:
-        if active == {"url_rules", "scenarios"}:
+        if active == {"url_rules", "scenarios"} or active == {"url_rules"} or active == {"scenarios"}:
             cache.mark_rules_dirty()
         elif active == {"blocklists"}:
             cache.mark_blocklists_dirty()
+        elif active <= {"pow_policies", "pow"}:
+            cache.mark_pow_dirty()
         else:
             cache.mark_dirty()
     return counts
 
 
 def blocklist_row_to_yaml_dict(r) -> dict[str, Any]:
-    kind = (r["kind"] or "http").strip().lower()
+    kind = (_val(r, "kind") or "http").strip().lower()
     d: dict[str, Any] = {
-        "id": r["id"],
-        "name": r["name"],
+        "id": _val(r, "id"),
+        "name": _val(r, "name"),
         "kind": kind,
-        "url": r["url"],
+        "url": _val(r, "url"),
+        "action": (_val(r, "action") or "ban").strip().lower(),
     }
     if kind == "http":
-        d["format"] = (r["format"] or "lines").strip().lower()
-        if r["auth_header"]:
-            d["auth_header"] = r["auth_header"]
-    d["enabled"] = bool(r["enabled"])
-    d["refresh_minutes"] = int(r["refresh_minutes"])
-    if kind == "http" or int(r["min_score"]) > 0:
-        d["min_score"] = int(r["min_score"])
+        d["format"] = (_val(r, "format") or "lines").strip().lower()
+        if _val(r, "auth_header"):
+            d["auth_header"] = _val(r, "auth_header")
+    d["enabled"] = bool(_val(r, "enabled"))
+    d["refresh_minutes"] = int(_val(r, "refresh_minutes"))
+    if kind == "http" or int(_val(r, "min_score") or 0) > 0:
+        d["min_score"] = int(_val(r, "min_score") or 0)
     return d
 
 
@@ -449,11 +595,9 @@ def dump_blocklist_yaml(r) -> str:
 
 def export_blocklists_yaml(db) -> str:
     """Export blocklists only (for the Blocklists YAML editor)."""
-    conn = db.get_fairway_conn()
-    blocklists = [
-        blocklist_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM blocklists ORDER BY id").fetchall()
-    ]
+    with db.fairway_session() as session:
+        rows = session.scalars(select(Blocklist).order_by(Blocklist.id)).all()
+    blocklists = [blocklist_row_to_yaml_dict(r) for r in rows]
     doc = {
         "version": 1,
         "blocklists": blocklists,
@@ -463,41 +607,86 @@ def export_blocklists_yaml(db) -> str:
 
 def rule_row_to_yaml_dict(r) -> dict[str, Any]:
     return {
-        "id": r["id"],
-        "name": r["name"],
-        "category": r["category"],
-        "target": r["target"],
-        "header_name": r["header_name"],
-        "match_type": r["match_type"],
-        "patterns": json.loads(r["patterns_json"]),
-        "methods": json.loads(r["methods_json"] or "[]"),
-        "include_hosts": json.loads(r["include_hosts_json"] or "[]"),
-        "exclude_hosts": json.loads(r["exclude_hosts_json"] or "[]"),
-        "action": r["action"],
-        "count_threshold": int(r["count_threshold"]),
-        "count_window_sec": int(r["count_window_sec"]),
-        "ban_duration_sec": int(r["ban_duration_sec"]),
-        "enabled": bool(r["enabled"]),
-        "dry_run": bool(r["dry_run"]),
+        "id": _val(r, "id"),
+        "name": _val(r, "name"),
+        "category": _val(r, "category"),
+        "target": _val(r, "target"),
+        "header_name": _val(r, "header_name"),
+        "match_type": _val(r, "match_type"),
+        "patterns": json.loads(_val(r, "patterns_json")),
+        "methods": json.loads(_val(r, "methods_json") or "[]"),
+        "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
+        "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
+        "action": _val(r, "action"),
+        "challenge_difficulty": int(_val(r, "challenge_difficulty") or 0),
+        "count_threshold": int(_val(r, "count_threshold")),
+        "count_window_sec": int(_val(r, "count_window_sec")),
+        "ban_duration_sec": int(_val(r, "ban_duration_sec")),
+        "enabled": bool(_val(r, "enabled")),
+        "dry_run": bool(_val(r, "dry_run")),
     }
 
 
 def scenario_row_to_yaml_dict(r) -> dict[str, Any]:
     return {
-        "id": r["id"],
-        "name": r["name"],
-        "kind": r["kind"],
-        "threshold": int(r["threshold"]),
-        "window_sec": int(r["window_sec"]),
-        "distinct_paths": bool(r["distinct_paths"]),
-        "ignore_static_assets": bool(r["ignore_static_assets"]),
-        "include_hosts": json.loads(r["include_hosts_json"] or "[]"),
-        "exclude_hosts": json.loads(r["exclude_hosts_json"] or "[]"),
-        "exclude_paths": json.loads(r["exclude_paths_json"] or "[]"),
-        "ban_duration_sec": int(r["ban_duration_sec"]),
-        "enabled": bool(r["enabled"]),
-        "dry_run": bool(r["dry_run"]),
+        "id": _val(r, "id"),
+        "name": _val(r, "name"),
+        "kind": _val(r, "kind"),
+        "threshold": int(_val(r, "threshold")),
+        "window_sec": int(_val(r, "window_sec")),
+        "distinct_paths": bool(_val(r, "distinct_paths")),
+        "ignore_static_assets": bool(_val(r, "ignore_static_assets")),
+        "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
+        "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
+        "exclude_paths": json.loads(_val(r, "exclude_paths_json") or "[]"),
+        "action": (_val(r, "action") or "ban"),
+        "challenge_difficulty": int(_val(r, "challenge_difficulty") or 0),
+        "ban_duration_sec": int(_val(r, "ban_duration_sec")),
+        "enabled": bool(_val(r, "enabled")),
+        "dry_run": bool(_val(r, "dry_run")),
     }
+
+
+def pow_policy_row_to_yaml_dict(r) -> dict[str, Any]:
+    return {
+        "id": _val(r, "id"),
+        "name": _val(r, "name"),
+        "difficulty": int(_val(r, "difficulty") or 4),
+        "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
+        "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
+        "exempt_paths": json.loads(_val(r, "exempt_paths_json") or "[]"),
+        "exempt_user_agents": json.loads(_val(r, "exempt_user_agents_json") or "[]"),
+        "exempt_static_assets": bool(_val(r, "exempt_static_assets")),
+        "enabled": bool(_val(r, "enabled")),
+        "dry_run": bool(_val(r, "dry_run")),
+    }
+
+
+def dump_pow_policy_yaml(r) -> str:
+    return yaml.safe_dump(pow_policy_row_to_yaml_dict(r), sort_keys=False, allow_unicode=False)
+
+
+def export_pow_yaml(db) -> str:
+    """Export non-secret PoW settings and pow_policies (never exports pow_secret)."""
+    s = db.get_all_settings()
+    with db.fairway_session() as session:
+        pol_rows = session.scalars(select(PowPolicy).order_by(PowPolicy.id)).all()
+    policies = [pow_policy_row_to_yaml_dict(r) for r in pol_rows]
+    doc = {
+        "version": 1,
+        "pow": {
+            "default_difficulty": int(s.get("pow_default_difficulty", "4") or 4),
+            "cookie_ttl_sec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
+            "challenge_ttl_sec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
+            "page_title": s.get("pow_page_title", "Verifying your browser"),
+            "page_subtitle": s.get(
+                "pow_page_subtitle",
+                "Automated anti-scraper check powered by Fairway.",
+            ),
+        },
+        "pow_policies": policies,
+    }
+    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=False)
 
 
 def dump_url_rule_yaml(r) -> str:
@@ -510,15 +699,11 @@ def dump_scenario_yaml(r) -> str:
 
 def export_rules_yaml(db) -> str:
     """Export url_rules and scenarios only (for the Rules & Scenarios YAML editor)."""
-    conn = db.get_fairway_conn()
-    url_rules = [
-        rule_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM url_rules ORDER BY id").fetchall()
-    ]
-    scenarios = [
-        scenario_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall()
-    ]
+    with db.fairway_session() as session:
+        rule_rows = session.scalars(select(URLRule).order_by(URLRule.id)).all()
+        sc_rows = session.scalars(select(Scenario).order_by(Scenario.id)).all()
+    url_rules = [rule_row_to_yaml_dict(r) for r in rule_rows]
+    scenarios = [scenario_row_to_yaml_dict(r) for r in sc_rows]
     doc = {
         "version": 1,
         "url_rules": url_rules,
@@ -528,29 +713,23 @@ def export_rules_yaml(db) -> str:
 
 
 def export_yaml(db) -> str:
-    """Export blocklists, url_rules, scenarios, and allowlists to YAML."""
-    conn = db.get_fairway_conn()
-    blocklists = [
-        blocklist_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM blocklists ORDER BY id").fetchall()
-    ]
+    """Export blocklists, url_rules, scenarios, pow_policies, non-secret pow config, and allowlists."""
+    s = db.get_all_settings()
+    with db.fairway_session() as session:
+        bl_rows = session.scalars(select(Blocklist).order_by(Blocklist.id)).all()
+        rule_rows = session.scalars(select(URLRule).order_by(URLRule.id)).all()
+        sc_rows = session.scalars(select(Scenario).order_by(Scenario.id)).all()
+        pol_rows = session.scalars(select(PowPolicy).order_by(PowPolicy.id)).all()
+        al_rows = session.execute(
+            select(Allowlist.cidr, Allowlist.kind, Allowlist.note).order_by(Allowlist.id)
+        ).mappings().all()
 
-    url_rules = [
-        rule_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM url_rules ORDER BY id").fetchall()
-    ]
-    scenarios = [
-        scenario_row_to_yaml_dict(r)
-        for r in conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall()
-    ]
-
+    blocklists = [blocklist_row_to_yaml_dict(r) for r in bl_rows]
+    url_rules = [rule_row_to_yaml_dict(r) for r in rule_rows]
+    scenarios = [scenario_row_to_yaml_dict(r) for r in sc_rows]
+    pow_policies = [pow_policy_row_to_yaml_dict(r) for r in pol_rows]
     allowlists = [
-        {
-            "cidr": r["cidr"],
-            "kind": r["kind"],
-            "note": r["note"],
-        }
-        for r in conn.execute("SELECT cidr, kind, note FROM allowlists ORDER BY id").fetchall()
+        {"cidr": r["cidr"], "kind": r["kind"], "note": r["note"]} for r in al_rows
     ]
 
     doc = {
@@ -558,6 +737,17 @@ def export_yaml(db) -> str:
         "blocklists": blocklists,
         "url_rules": url_rules,
         "scenarios": scenarios,
+        "pow": {
+            "default_difficulty": int(s.get("pow_default_difficulty", "4") or 4),
+            "cookie_ttl_sec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
+            "challenge_ttl_sec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
+            "page_title": s.get("pow_page_title", "Verifying your browser"),
+            "page_subtitle": s.get(
+                "pow_page_subtitle",
+                "Automated anti-scraper check powered by Fairway.",
+            ),
+        },
+        "pow_policies": pow_policies,
         "allowlists": allowlists,
     }
     return yaml.safe_dump(doc, sort_keys=False, allow_unicode=False)
@@ -573,49 +763,62 @@ def validate_yaml_diff(
     """Validate YAML and compute added/updated/removed summary without modifying the DB."""
     parsed = yaml.safe_load(yaml_text)
     data = _validate_data(parsed)
-    active = sections if sections is not None else {"blocklists", "url_rules", "scenarios", "allowlists"}
-    conn = db.get_fairway_conn()
+    active = (
+        sections
+        if sections is not None
+        else {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies"}
+    )
 
     summary: dict[str, Any] = {}
-    if "url_rules" in active:
-        existing = {r["id"] for r in conn.execute("SELECT id FROM url_rules").fetchall()}
-        incoming = {str(r["id"]) for r in data.get("url_rules", [])}
-        summary["url_rules"] = {
-            "total": len(incoming),
-            "added": len(incoming - existing),
-            "updated": len(incoming & existing),
-            "removed": len(existing - incoming) if replace else 0,
-        }
-    if "scenarios" in active:
-        existing = {r["id"] for r in conn.execute("SELECT id FROM scenarios").fetchall()}
-        incoming = {str(s["id"]) for s in data.get("scenarios", [])}
-        summary["scenarios"] = {
-            "total": len(incoming),
-            "added": len(incoming - existing),
-            "updated": len(incoming & existing),
-            "removed": len(existing - incoming) if replace else 0,
-        }
-    if "blocklists" in active:
-        existing = {r["id"] for r in conn.execute("SELECT id FROM blocklists").fetchall()}
-        incoming = {str(b["id"]) for b in data.get("blocklists", [])}
-        summary["blocklists"] = {
-            "total": len(incoming),
-            "added": len(incoming - existing),
-            "updated": len(incoming & existing),
-            "removed": len(existing - incoming) if replace else 0,
-        }
-    if "allowlists" in active:
-        existing = {r["cidr"] for r in conn.execute("SELECT cidr FROM allowlists").fetchall()}
-        incoming = {
-            str(ipaddress.ip_network(str(a["cidr"]).strip(), strict=False))
-            for a in data.get("allowlists", [])
-        }
-        summary["allowlists"] = {
-            "total": len(incoming),
-            "added": len(incoming - existing),
-            "updated": len(incoming & existing),
-            "removed": len(existing - incoming) if replace else 0,
-        }
+    with db.fairway_session() as session:
+        if "url_rules" in active:
+            existing = set(session.scalars(select(URLRule.id)).all())
+            incoming = {str(r["id"]) for r in data.get("url_rules", [])}
+            summary["url_rules"] = {
+                "total": len(incoming),
+                "added": len(incoming - existing),
+                "updated": len(incoming & existing),
+                "removed": len(existing - incoming) if replace else 0,
+            }
+        if "scenarios" in active:
+            existing = set(session.scalars(select(Scenario.id)).all())
+            incoming = {str(s["id"]) for s in data.get("scenarios", [])}
+            summary["scenarios"] = {
+                "total": len(incoming),
+                "added": len(incoming - existing),
+                "updated": len(incoming & existing),
+                "removed": len(existing - incoming) if replace else 0,
+            }
+        if "blocklists" in active:
+            existing = set(session.scalars(select(Blocklist.id)).all())
+            incoming = {str(b["id"]) for b in data.get("blocklists", [])}
+            summary["blocklists"] = {
+                "total": len(incoming),
+                "added": len(incoming - existing),
+                "updated": len(incoming & existing),
+                "removed": len(existing - incoming) if replace else 0,
+            }
+        if "pow_policies" in active:
+            existing = set(session.scalars(select(PowPolicy.id)).all())
+            incoming = {str(p["id"]) for p in data.get("pow_policies", [])}
+            summary["pow_policies"] = {
+                "total": len(incoming),
+                "added": len(incoming - existing),
+                "updated": len(incoming & existing),
+                "removed": len(existing - incoming) if replace else 0,
+            }
+        if "allowlists" in active:
+            existing = set(session.scalars(select(Allowlist.cidr)).all())
+            incoming = {
+                str(ipaddress.ip_network(str(a["cidr"]).strip(), strict=False))
+                for a in data.get("allowlists", [])
+            }
+            summary["allowlists"] = {
+                "total": len(incoming),
+                "added": len(incoming - existing),
+                "updated": len(incoming & existing),
+                "removed": len(existing - incoming) if replace else 0,
+            }
     return summary
 
 
@@ -752,9 +955,53 @@ def upsert_blocklist_from_yaml(
     return [(str(b["id"]), str(b["name"])) for b in bl_list]
 
 
-def default_catalog_path(seed_file: str = "") -> str:
-    if seed_file:
-        cand = os.path.join(os.path.dirname(os.path.abspath(seed_file)), "blocklist_catalog.yaml")
+def upsert_pow_policy_from_yaml(
+    db,
+    yaml_text: str,
+    *,
+    expected_id: str | None = None,
+    cache=None,
+) -> list[str]:
+    """Parse, validate, and upsert one or more PoW Shield policies from YAML."""
+    parsed = yaml.safe_load(yaml_text)
+    if isinstance(parsed, dict) and "pow_policies" in parsed:
+        pol_list = parsed.get("pow_policies")
+        if not isinstance(pol_list, list) or not pol_list:
+            raise ValueError("pow_policies must be a non-empty list")
+    elif isinstance(parsed, dict):
+        pol_list = [parsed]
+    elif isinstance(parsed, list) and parsed:
+        pol_list = parsed
+    else:
+        raise ValueError("YAML must be a PoW policy mapping or a pow_policies list")
+
+    if expected_id is not None:
+        if len(pol_list) != 1 or not isinstance(pol_list[0], dict):
+            raise ValueError("Editing a single PoW policy requires exactly one YAML mapping")
+        pol_list[0] = dict(pol_list[0])
+        pol_list[0]["id"] = expected_id
+    else:
+        normalized: list[dict] = []
+        for item in pol_list:
+            if not isinstance(item, dict):
+                raise ValueError("Each PoW policy must be a YAML mapping")
+            copy_item = dict(item)
+            if not copy_item.get("id"):
+                slug = re.sub(r"[^a-z0-9]+", "_", str(copy_item.get("name", "policy")).lower()).strip("_") or "policy"
+                copy_item["id"] = f"pow_{slug}_{secrets.token_hex(2)}"
+            normalized.append(copy_item)
+        pol_list = normalized
+
+    doc_yaml = yaml.safe_dump({"version": 1, "pow_policies": pol_list}, sort_keys=False)
+    import_yaml(db, doc_yaml, cache=cache, replace=False, sections={"pow_policies"})
+    return [str(p["name"]) for p in pol_list]
+
+
+def default_catalog_path(seed_path: str = "") -> str:
+    if seed_path:
+        abs_seed = os.path.abspath(seed_path)
+        base_dir = abs_seed if os.path.isdir(abs_seed) else os.path.dirname(abs_seed)
+        cand = os.path.join(base_dir, "blocklist_catalog.yaml")
         if os.path.isfile(cand):
             return cand
     return os.path.abspath(
@@ -777,7 +1024,8 @@ def list_blocklist_catalog(catalog_path: str, db=None) -> list[dict[str, Any]]:
     existing_ids: set[str] = set()
     existing_urls: set[str] = set()
     if db is not None:
-        rows = db.get_fairway_conn().execute("SELECT id, url FROM blocklists").fetchall()
+        with db.fairway_session() as session:
+            rows = session.execute(select(Blocklist.id, Blocklist.url)).mappings().all()
         existing_ids = {r["id"] for r in rows}
         existing_urls = {r["url"] for r in rows}
 
@@ -820,20 +1068,92 @@ def install_catalog_feed(db, catalog_path: str, feed_id: str, cache=None) -> tup
     raise FileNotFoundError(f"Catalog feed '{feed_id}' not found")
 
 
+def discover_seed_files(seed_path: str) -> list[str]:
+    """Return sorted list of YAML files from a single seed file or recursive seed directory.
+
+    Hidden directories and files (names starting with '.') are skipped.
+    """
+    if not seed_path or not os.path.exists(seed_path):
+        return []
+    if os.path.isfile(seed_path):
+        return [seed_path]
+    if not os.path.isdir(seed_path):
+        return []
+
+    def _on_walk_error(err: OSError) -> None:
+        raise err
+
+    found: list[str] = []
+    for root, dirnames, filenames in os.walk(seed_path, onerror=_on_walk_error):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            if fname.lower().endswith((".yaml", ".yml")):
+                found.append(os.path.join(root, fname))
+    return found
+
+
 def seed_if_empty(db, seed_path: str, cache=None) -> bool:
-    """Load defaults.yaml on first boot when configuration tables are empty."""
+    """Seed configuration on first boot from a YAML file or recursive directory.
+
+    All discovered YAML files are parsed and validated before any rows are written,
+    and applied inside a single atomic transaction so an invalid file never leaves
+    partially seeded state.
+    """
     if not seed_path or not os.path.exists(seed_path):
         return False
     if not db.is_empty_config():
         return False
-    with open(seed_path, "r", encoding="utf-8") as fh:
-        import_yaml(db, fh.read(), cache=cache, replace=False)
+
+    files = discover_seed_files(seed_path)
+    if not files:
+        return False
+
+    validated_docs: list[tuple[str, dict]] = []
+    for fpath in files:
+        try:
+            with open(fpath, "r", encoding="utf-8") as fh:
+                parsed = yaml.safe_load(fh.read())
+            data = _validate_data(parsed)
+        except Exception as exc:
+            raise ValueError(f"Invalid seed YAML '{fpath}': {exc}") from exc
+        validated_docs.append((fpath, data))
+
+    active = {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies", "pow"}
+    now = int(time.time())
+    counts = {
+        "blocklists": 0,
+        "url_rules": 0,
+        "scenarios": 0,
+        "allowlists": 0,
+        "pow_policies": 0,
+    }
+    with db.fairway_tx() as session:
+        for _fpath, data in validated_docs:
+            _apply_validated_data(db, session, data, active, now, counts)
+
+    if cache is not None:
+        cache.mark_dirty()
+
+    logger.info(
+        "Seeded %d file(s) from %s (url_rules=%d, scenarios=%d, blocklists=%d, pow_policies=%d, allowlists=%d)",
+        len(validated_docs),
+        seed_path,
+        counts["url_rules"],
+        counts["scenarios"],
+        counts["blocklists"],
+        counts["pow_policies"],
+        counts["allowlists"],
+    )
     return True
 
 
-def default_presets_dir(seed_file: str = "") -> str:
-    if seed_file:
-        cand = os.path.join(os.path.dirname(os.path.abspath(seed_file)), "presets")
+def default_presets_dir(seed_path: str = "") -> str:
+    if seed_path:
+        abs_seed = os.path.abspath(seed_path)
+        base_dir = abs_seed if os.path.isdir(abs_seed) else os.path.dirname(abs_seed)
+        cand = os.path.join(base_dir, "presets")
         if os.path.isdir(cand):
             return cand
     return os.path.abspath(
@@ -849,13 +1169,9 @@ def list_preset_packs(presets_dir: str, db=None) -> list[dict[str, Any]]:
     existing_rules: set[str] = set()
     existing_scenarios: set[str] = set()
     if db is not None:
-        conn = db.get_fairway_conn()
-        existing_rules = {
-            r["id"] for r in conn.execute("SELECT id FROM url_rules").fetchall()
-        }
-        existing_scenarios = {
-            r["id"] for r in conn.execute("SELECT id FROM scenarios").fetchall()
-        }
+        with db.fairway_session() as session:
+            existing_rules = set(session.scalars(select(URLRule.id)).all())
+            existing_scenarios = set(session.scalars(select(Scenario.id)).all())
 
     packs: list[dict[str, Any]] = []
     for fname in sorted(os.listdir(presets_dir)):

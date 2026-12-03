@@ -173,6 +173,12 @@
                     <span x-show="!collapsed" class="truncate">Rules &amp; Scenarios</span>
                   </a>
                 </li>
+                <li>
+                  <a href="{{ url_for('ui.pow_shield') }}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg transition-colors {{ 'bg-primary/15 text-primary font-medium' if page == 'pow' else 'text-base-content/75 hover:bg-base-content/5 hover:text-base-content' }}">
+                    <span class="flex items-center gap-3 min-w-0">{{ icon('shield') }}<span x-show="!collapsed" class="truncate">PoW Shield</span></span>
+                    <span x-show="!collapsed" class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-full {{ 'bg-info/15 text-info border border-info/25' if nav_pow_policies_active else 'bg-base-300 text-base-content/50 border border-base-content/10' }}">{{ nav_pow_policies_active }}</span>
+                  </a>
+                </li>
               </ul>
             </div>
 

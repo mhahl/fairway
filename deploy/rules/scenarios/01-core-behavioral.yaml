@@ -1,0 +1,93 @@
+version: 1
+# Core cross-node behavioral detection scenarios enabled by default.
+# These aggregate telemetry across your entire Caddy fleet in sliding windows.
+scenarios:
+  - id: http_404_probing
+    name: HTTP 404 Path Probing
+    kind: 404_probing
+    threshold: 20
+    window_sec: 60
+    distinct_paths: true
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: false
+
+  - id: http_auth_bruteforce
+    name: HTTP 401/403 Brute-Force
+    kind: auth_bruteforce
+    threshold: 10
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 7200
+    enabled: true
+    dry_run: false
+
+  - id: http_crawl_non_statics
+    name: Aggressive Non-Static Crawler
+    kind: crawl_non_statics
+    threshold: 120
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false
+
+  - id: http_rate_flood
+    name: Global Request Flood
+    kind: rate_flood
+    threshold: 300
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: false
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false
+
+  - id: http_5xx_abuse
+    name: Repeated 5xx Error Triggering
+    kind: 5xx_abuse
+    threshold: 15
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false
+
+  - id: http_pow_abuse
+    name: Repeated PoW Verification Failures
+    kind: pow_abuse
+    threshold: 10
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: false
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false

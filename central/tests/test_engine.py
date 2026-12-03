@@ -2,6 +2,10 @@
 
 import time
 
+from sqlalchemy import delete, func, select, update
+
+from fairway.models import Alert, Allowlist, Decision, Scenario, URLRule
+
 
 def _ev(ip="198.51.100.10", path="/", status=200, ts=None, rule_id="", action="allow", ref_id="", query=""):
     return {
@@ -30,36 +34,47 @@ def test_cross_node_404_probing_and_static_asset_skip(fairway_ctx):
         "edge-1",
         [_ev(ip="198.51.100.11", path=f"/assets/img-{i}.png", status=404, ts=now + i) for i in range(25)],
     )
-    assert (
-        db.get_fairway_conn().execute(
-            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.11'"
-        ).fetchone()[0]
-        == 0
-    )
+    with db.fairway_session() as session:
+        assert (
+            int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(Decision)
+                    .where(Decision.target == "198.51.100.11")
+                )
+                or 0
+            )
+            == 0
+        )
 
     # 10 non-static distinct 404s from edge-1 + 10 from edge-2 -> triggers ban (threshold=20)
     engine.process_batch(
         "edge-1",
         [_ev(ip="198.51.100.20", path=f"/admin-{i}", status=404, ts=now + i) for i in range(10)],
     )
-    assert (
-        db.get_fairway_conn().execute(
-            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.20'"
-        ).fetchone()[0]
-        == 0
-    )
+    with db.fairway_session() as session:
+        assert (
+            int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(Decision)
+                    .where(Decision.target == "198.51.100.20")
+                )
+                or 0
+            )
+            == 0
+        )
     engine.process_batch(
         "edge-2",
         [_ev(ip="198.51.100.20", path=f"/secret-{i}", status=404, ts=now + 10 + i) for i in range(10)],
     )
-    dec = db.get_fairway_conn().execute(
-        "SELECT scenario, source, offense_count, expires_at, created_at FROM decisions WHERE target = '198.51.100.20'"
-    ).fetchone()
-    assert dec is not None
-    assert dec["scenario"] == "http_404_probing"
-    assert dec["source"] == "scenario"
-    assert dec["offense_count"] == 1
-    assert dec["expires_at"] - dec["created_at"] == 14400
+    with db.fairway_session() as session:
+        dec = session.scalar(select(Decision).where(Decision.target == "198.51.100.20"))
+        assert dec is not None
+        assert dec.scenario == "http_404_probing"
+        assert dec.source == "scenario"
+        assert dec.offense_count == 1
+        assert dec.expires_at - dec.created_at == 14400
 
 
 def test_repeat_offender_escalation_and_7d_cap(fairway_ctx):
@@ -70,31 +85,31 @@ def test_repeat_offender_escalation_and_7d_cap(fairway_ctx):
 
     # Offense 1: instant_ban rule (base 86400s -> 1x = 86400s)
     engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now, rule_id="rule_env_probe", action="blocked", ref_id="fw-11111111")])
-    d1 = db.get_fairway_conn().execute(
-        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
-    ).fetchone()
-    assert d1["offense_count"] == 1
-    assert d1["expires_at"] - d1["created_at"] == 86400
+    with db.fairway_session() as session:
+        d1 = session.scalar(select(Decision).where(Decision.target == ip))
+        assert d1 is not None
+        assert d1.offense_count == 1
+        assert d1.expires_at - d1.created_at == 86400
 
     # Simulate expiry/removal and 2nd offense within 24h -> 4x = 345600s
-    with db.fairway_tx() as conn:
-        conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
+    with db.fairway_tx() as session:
+        session.execute(delete(Decision).where(Decision.target == ip))
     engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now + 100, rule_id="rule_env_probe", action="blocked", ref_id="fw-22222222")])
-    d2 = db.get_fairway_conn().execute(
-        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
-    ).fetchone()
-    assert d2["offense_count"] == 2
-    assert d2["expires_at"] - d2["created_at"] == 345600
+    with db.fairway_session() as session:
+        d2 = session.scalar(select(Decision).where(Decision.target == ip))
+        assert d2 is not None
+        assert d2.offense_count == 2
+        assert d2.expires_at - d2.created_at == 345600
 
     # 3rd offense -> 12x * 86400 = 1,036,800s -> capped at 7d = 604800s
-    with db.fairway_tx() as conn:
-        conn.execute("DELETE FROM decisions WHERE target = ?", (ip,))
+    with db.fairway_tx() as session:
+        session.execute(delete(Decision).where(Decision.target == ip))
     engine.process_batch("edge-1", [_ev(ip=ip, path="/.env", status=403, ts=now + 200, rule_id="rule_env_probe", action="blocked", ref_id="fw-33333333")])
-    d3 = db.get_fairway_conn().execute(
-        "SELECT offense_count, expires_at, created_at FROM decisions WHERE target = ?", (ip,)
-    ).fetchone()
-    assert d3["offense_count"] == 3
-    assert d3["expires_at"] - d3["created_at"] == 604800
+    with db.fairway_session() as session:
+        d3 = session.scalar(select(Decision).where(Decision.target == ip))
+        assert d3 is not None
+        assert d3.offense_count == 3
+        assert d3.expires_at - d3.created_at == 604800
 
 
 def test_block_and_count_and_all_behavioral_scenarios(fairway_ctx):
@@ -106,24 +121,29 @@ def test_block_and_count_and_all_behavioral_scenarios(fairway_ctx):
     ip_sqli = "198.51.100.40"
     for i in range(2):
         engine.process_batch("edge-1", [_ev(ip=ip_sqli, path="/s", query="q=union+select", status=403, ts=now + i, rule_id="rule_sqli_xss_query", action="blocked", ref_id=f"fw-aa00000{i}")])
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = ?", (ip_sqli,)).fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == ip_sqli)) is None
     engine.process_batch("edge-1", [_ev(ip=ip_sqli, path="/s", query="q=union+select", status=403, ts=now + 2, rule_id="rule_sqli_xss_query", action="blocked", ref_id="fw-aa000002")])
-    assert db.get_fairway_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_sqli,)).fetchone()["scenario"] == "rule_sqli_xss_query"
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision.scenario).where(Decision.target == ip_sqli)) == "rule_sqli_xss_query"
 
     # auth_bruteforce: threshold 10 on status 401/403 with rule_id="" and action="allow"
     ip_auth = "198.51.100.41"
     engine.process_batch("edge-1", [_ev(ip=ip_auth, path="/login", status=401, ts=now + i) for i in range(10)])
-    assert db.get_fairway_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_auth,)).fetchone()["scenario"] == "http_auth_bruteforce"
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision.scenario).where(Decision.target == ip_auth)) == "http_auth_bruteforce"
 
     # 5xx_abuse: threshold 15
     ip_5xx = "198.51.100.42"
     engine.process_batch("edge-1", [_ev(ip=ip_5xx, path="/api/crash", status=502, ts=now + i) for i in range(15)])
-    assert db.get_fairway_conn().execute("SELECT scenario FROM decisions WHERE target = ?", (ip_5xx,)).fetchone()["scenario"] == "http_5xx_abuse"
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision.scenario).where(Decision.target == ip_5xx)) == "http_5xx_abuse"
 
     # Allowlisted IP is never banned
     ip_allow = "10.0.0.55"
     engine.process_batch("edge-1", [_ev(ip=ip_allow, path="/.env", status=403, ts=now, rule_id="rule_env_probe", action="blocked")])
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = ?", (ip_allow,)).fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == ip_allow)) is None
 
 
 def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
@@ -151,20 +171,22 @@ def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
             [_ev(ip=f"203.0.113.{i}", path="/.env", status=403, ts=now + i, rule_id="rule_env_probe", action="blocked", ref_id=f"fw-sub0000{i}")],
         )
 
-    cidr_row = db.get_fairway_conn().execute(
-        "SELECT scope, scenario, expires_at, created_at FROM decisions WHERE target = '203.0.113.0/24'"
-    ).fetchone()
-    assert cidr_row is not None
-    assert cidr_row["scope"] == "cidr"
-    assert cidr_row["scenario"] == "subnet_escalation"
-    assert cidr_row["expires_at"] - cidr_row["created_at"] == 7200
+    with db.fairway_session() as session:
+        cidr_row = session.scalar(
+            select(Decision).where(Decision.target == "203.0.113.0/24")
+        )
+        assert cidr_row is not None
+        assert cidr_row.scope == "cidr"
+        assert cidr_row.scenario == "subnet_escalation"
+        assert cidr_row.expires_at - cidr_row.created_at == 7200
     assert ("203.0.113.0/24", "subnet_escalation") in notified_targets
 
     # Subnet overlapping an allowlisted IP MUST NOT be escalated to /24
-    with db.fairway_tx() as conn:
-        conn.execute(
-            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.250/32', 'allow', 'vip', ?)",
-            (now,),
+    with db.fairway_tx() as session:
+        session.add(
+            Allowlist(
+                cidr="198.51.100.250/32", kind="allow", note="vip", created_at=now
+            )
         )
     cache.mark_dirty()
 
@@ -173,12 +195,8 @@ def test_opt_in_subnet_escalation_and_allowlist_skip(fairway_ctx):
             "edge-1",
             [_ev(ip=f"198.51.100.{100 + i}", path="/.env", status=403, ts=now + i, rule_id="rule_env_probe", action="blocked")],
         )
-    assert (
-        db.get_fairway_conn().execute(
-            "SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.0/24'"
-        ).fetchone()[0]
-        == 0
-    )
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.0/24")) is None
 
 
 def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
@@ -188,23 +206,28 @@ def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
     now = int(time.time())
 
     # Add a host/path-scoped custom 404 scenario (threshold=3)
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE scenarios SET enabled = 0")
-        conn.execute(
-            """
-            INSERT INTO scenarios(
-                id, name, kind, threshold, window_sec, distinct_paths,
-                ignore_static_assets, include_hosts_json, exclude_hosts_json,
-                exclude_paths_json, ban_duration_sec, enabled, dry_run
+    with db.fairway_tx() as session:
+        session.execute(update(Scenario).values(enabled=0))
+        session.add(
+            Scenario(
+                id="sc_scoped_404",
+                name="Scoped 404",
+                kind="404_probing",
+                threshold=3,
+                window_sec=60,
+                distinct_paths=0,
+                ignore_static_assets=1,
+                include_hosts_json='["*.example.com"]',
+                exclude_hosts_json='["noisy.example.com"]',
+                exclude_paths_json='["/api/webhooks/"]',
+                ban_duration_sec=3600,
+                enabled=1,
+                dry_run=0,
             )
-            VALUES (
-                'sc_scoped_404', 'Scoped 404', '404_probing', 3, 60, 0, 1,
-                '["*.example.com"]', '["noisy.example.com"]', '["/api/webhooks/"]',
-                3600, 1, 0
-            )
-            """
         )
-        conn.execute("UPDATE url_rules SET dry_run = 1 WHERE id = 'rule_env_probe'")
+        session.execute(
+            update(URLRule).where(URLRule.id == "rule_env_probe").values(dry_run=1)
+        )
     cache.mark_rules_dirty()
 
     def _ev_host(ip, host, path, status=404, rule_id="", action="allow", ts_off=0):
@@ -214,20 +237,24 @@ def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
 
     # Excluded host does NOT trigger
     engine.process_batch("edge-1", [_ev_host("198.51.100.70", "noisy.example.com", f"/p{i}", ts_off=i) for i in range(5)])
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.70'").fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.70")) is None
 
     # Non-included host does NOT trigger
     engine.process_batch("edge-1", [_ev_host("198.51.100.71", "other.org", f"/p{i}", ts_off=i) for i in range(5)])
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.71'").fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.71")) is None
 
     # Excluded path prefix does NOT trigger
     engine.process_batch("edge-1", [_ev_host("198.51.100.72", "app.example.com", f"/api/webhooks/{i}", ts_off=i) for i in range(5)])
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.72'").fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.72")) is None
 
     # Matching host & non-excluded path triggers ban
     engine.process_batch("edge-1", [_ev_host("198.51.100.73", "app.example.com", f"/probe/{i}", ts_off=i) for i in range(3)])
-    dec = db.get_fairway_conn().execute("SELECT scenario FROM decisions WHERE target = '198.51.100.73'").fetchone()
-    assert dec is not None and dec["scenario"] == "sc_scoped_404"
+    with db.fairway_session() as session:
+        dec = session.scalar(select(Decision).where(Decision.target == "198.51.100.73"))
+        assert dec is not None and dec.scenario == "sc_scoped_404"
 
     # Dry-run URL rule records a single deduplicated alert within 60s and NO ban
     engine.process_batch(
@@ -237,13 +264,16 @@ def test_scenario_host_and_path_scoping_and_dry_run_url_alerts(fairway_ctx):
             _ev_host("198.51.100.74", "app.example.com", "/.git/config", status=200, rule_id="rule_env_probe", action="dry_run_rule", ts_off=5),
         ],
     )
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.74'").fetchone()[0] == 0
-    alert = db.get_fairway_conn().execute(
-        "SELECT events_count, decision_id FROM alerts WHERE ip = '198.51.100.74' AND scenario = 'rule_env_probe'"
-    ).fetchone()
-    assert alert is not None
-    assert alert["decision_id"] is None
-    assert alert["events_count"] == 2
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.74")) is None
+        alert = session.scalar(
+            select(Alert).where(
+                Alert.ip == "198.51.100.74", Alert.scenario == "rule_env_probe"
+            )
+        )
+        assert alert is not None
+        assert alert.decision_id is None
+        assert alert.events_count == 2
 
 
 def test_engine_uses_server_wall_clock_for_ban_expiry(fairway_ctx):
@@ -266,16 +296,11 @@ def test_engine_uses_server_wall_clock_for_ban_expiry(fairway_ctx):
             )
         ],
     )
-    dec = (
-        db.get_fairway_conn()
-        .execute(
-            "SELECT created_at, expires_at FROM decisions WHERE target = '198.51.100.91'"
-        )
-        .fetchone()
-    )
-    assert dec is not None
-    assert abs(dec["created_at"] - server_now) <= 5
-    assert dec["expires_at"] == dec["created_at"] + 86400
+    with db.fairway_session() as session:
+        dec = session.scalar(select(Decision).where(Decision.target == "198.51.100.91"))
+        assert dec is not None
+        assert abs(dec.created_at - server_now) <= 5
+        assert dec.expires_at == dec.created_at + 86400
 
 
 def test_engine_prune_windows_respects_configured_window_sec(fairway_ctx):
@@ -284,17 +309,34 @@ def test_engine_prune_windows_respects_configured_window_sec(fairway_ctx):
     engine = fairway_ctx["engine"]
     now = int(time.time())
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO scenarios(
-                id, name, kind, threshold, window_sec, distinct_paths,
-                ignore_static_assets, ban_duration_sec, enabled, dry_run
-            )
-            VALUES
-              ('sc_long_win', 'Long Window', '404_probing', 10, 7200, 0, 1, 3600, 1, 0),
-              ('sc_short_win', 'Short Window', '404_probing', 10, 60, 0, 1, 3600, 1, 0)
-            """
+    with db.fairway_tx() as session:
+        session.add_all(
+            [
+                Scenario(
+                    id="sc_long_win",
+                    name="Long Window",
+                    kind="404_probing",
+                    threshold=10,
+                    window_sec=7200,
+                    distinct_paths=0,
+                    ignore_static_assets=1,
+                    ban_duration_sec=3600,
+                    enabled=1,
+                    dry_run=0,
+                ),
+                Scenario(
+                    id="sc_short_win",
+                    name="Short Window",
+                    kind="404_probing",
+                    threshold=10,
+                    window_sec=60,
+                    distinct_paths=0,
+                    ignore_static_assets=1,
+                    ban_duration_sec=3600,
+                    enabled=1,
+                    dry_run=0,
+                ),
+            ]
         )
     cache.mark_rules_dirty()
 

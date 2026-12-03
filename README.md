@@ -7,14 +7,15 @@
 - **Lock-free edge enforcement (`bart.Lite`):** Allowlists, IP/CIDR blocklists, and compiled RE2 URL/header rules execute against an `atomic.Pointer` snapshot with zero hot-path network calls.
 - **Fail-open resilience & disk cache:** Edge nodes persist their latest gzipped state snapshot to `/data/fairway/state.json.gz` so restarts retain protection even if `fairway-central` is temporarily unreachable, and retry enrollment/sync with exponential backoff.
 - **60-second local instant-ban cache:** Clients triggering an `instant_ban` URL rule are blocked immediately on the edge node (bounded 10,000-entry in-memory cache) without waiting for the event flush and central sync round-trip.
-- **URL, header, method, and wildcard-host rules:** Match normalized paths, query strings, User-Agent, or arbitrary request headers using `prefix`, `exact`, `contains_ci`, or Go RE2 `regex`, scoped by HTTP method and `include_hosts` / `exclude_hosts` (supporting `*.example.com` wildcards) with `instant_ban`, `block_and_count`, `log_only`, and `dry_run` modes.
+- **Proof of Work (PoW) Shield:** Zero-dependency SHA-256 Web Worker challenges enforced lock-free at the Caddy edge across 5 surfaces — named per-host Shield policies (`pow_policies`, most-specific host match wins), `challenge` URL/header rules, `challenge` behavioral scenarios & IP/CIDR decisions, `challenge` HTTP/GeoIP/ASN blocklists, and per-site `fairway challenge` Caddyfile directives — with fleet-shared HMAC pass cookies bound to `Host + User-Agent + /24 (IPv4) or /64 (IPv6)`, strict `429` JSON denials for non-HTML clients, single-use replay protection, and default `pow_abuse` ban escalation.
+- **URL, header, method, and wildcard-host rules:** Match normalized paths, query strings, User-Agent, or arbitrary request headers using `prefix`, `exact`, `contains_ci`, or Go RE2 `regex`, scoped by HTTP method and `include_hosts` / `exclude_hosts` (supporting `*.example.com` wildcards) with `instant_ban`, `block_and_count`, `challenge`, `log_only`, and `dry_run` modes.
 - **Behavioral detection & escalation:** Cross-node sliding-window scenarios (`http_404_probing`, `http_5xx_abuse`, `crawl_non_statics`, `rate_flood`) with progressive repeat-offender ban escalation and opt-in `/24` (IPv4) / `/64` (IPv6) subnet escalation.
 - **Multi-format, authenticated, & GeoIP/ASN blocklists:** Ingest line-based, CSV, and JSON/NDJSON threat feeds with optional `Header-Name: Value` authentication, `ETag` / `Last-Modified` conditional requests, minimum confidence score filtering, and circuit breakers — plus built-in `geo_country` and `geo_asn` blocklists compiled from IPtoASN data.
 - **24-hour impact preview & true CIDR lookup:** Preview how a candidate blocklist would affect the last 24 hours of real traffic before enabling it, and look up any IP address across all active decisions and CIDR blocklists.
 - **Curated Preset Packs & Feed Catalog:** One-click installation of curated exploit-trap rule packs and vetted public IP threat feeds directly from the console.
 - **First-class YAML editors & rule tester:** Edit, validate (including RE2 regex validation), import, and export rules, scenarios, and blocklists as YAML with merge or replace modes.
 - **Security Engine (Node Inspector) & alerting:** Inspect per-node health, synced ETag, request/block/dropped-event counters, and receive alert notifications via SMTP or Telegram.
-- **Single-container central stack:** Flask + Gunicorn (`-w 1 --threads 8`), split SQLite WAL (`fairway.db` + `logs.db`) with online WAL-safe backup download, bundled `oauth2-proxy` for OIDC SSO, and zero runtime CDN dependencies.
+- **Single-container central stack:** Flask + Gunicorn (`-w 1 --threads 8`), SQLAlchemy 2.0 ORM supporting zero-config split SQLite WAL (`fairway.db` + `logs.db`, with online WAL-safe backup download) or external PostgreSQL (`FAIRWAY_DATABASE_URL`), bundled `oauth2-proxy` for OIDC SSO, and zero runtime CDN dependencies.
 - **URL & metadata inspection only:** Request bodies are never buffered or parsed. Strict RFC 8555 ACME HTTP-01 challenges (`GET`/`HEAD /.well-known/acme-challenge/<token>`) are always exempted.
 
 ## Quickstart (Local Demo)
@@ -51,6 +52,14 @@ example.com {
     reverse_proxy app:8080
 }
 
+protected.example.com {
+    fairway {
+        challenge 4
+        exempt_path /api/webhooks/ /rss.xml
+    }
+    reverse_proxy app:8080
+}
+
 staging.example.com {
     fairway dry_run
     reverse_proxy staging:8080
@@ -83,8 +92,10 @@ health.example.com {
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `FAIRWAY_DATA_DIR` | No | `/data` | Persistent directory for `fairway.db`, `logs.db`, GeoIP cache, and `.oauth2_cookie_secret` |
-| `FAIRWAY_SEED_FILE` | No | `/app/seed/defaults.yaml` | Seed YAML loaded on first boot when the database is empty |
+| `FAIRWAY_DATA_DIR` | No | `/data` | Persistent directory for default SQLite databases (`fairway.db`, `logs.db`), GeoIP cache, and `.oauth2_cookie_secret` |
+| `FAIRWAY_DATABASE_URL` | No | *(SQLite in `FAIRWAY_DATA_DIR`)* | Optional SQLAlchemy database URL (e.g. `postgresql+psycopg://user:pass@host:5432/fairway`; `postgres://` and `postgresql://` are normalized automatically). When unset, Fairway uses split SQLite WAL (`fairway.db` + `logs.db`). See [deploy/docker-compose.postgres.yml](deploy/docker-compose.postgres.yml) |
+| `FAIRWAY_LOGS_DATABASE_URL` | No | *(inherits `FAIRWAY_DATABASE_URL`, or `logs.db` on SQLite)* | Optional separate database URL for the `access_logs` telemetry table |
+| `FAIRWAY_SEED_DIR` | No | *(empty)* | Directory (walked recursively) or single YAML file loaded on first boot when the database is empty (see [deploy/rules/README.md](deploy/rules/README.md)). Legacy alias `FAIRWAY_SEED_FILE` is also supported |
 | `FAIRWAY_ENROLL_TOKEN` | No | auto-generated | Initial fleet enrollment token seeded on first boot (otherwise generated as `enr_...`) |
 | `FAIRWAY_PUBLIC_URL` | Yes (OIDC) | — | Public external URL of the Web Console (e.g. `https://fairway.example.com`). Required in OIDC mode (`FAIRWAY_DEV_NO_AUTH=false`); used for OIDC callback URL and cookie security |
 | `FAIRWAY_OIDC_ISSUER_URL` | Yes (OIDC) | — | OIDC provider discovery issuer URL |
@@ -149,6 +160,7 @@ npm run build:css
 
 ## Documentation
 
+- [Example Rules & Recursive Seed Library](deploy/rules/README.md) — Modular YAML rule packs, behavioral scenarios, PoW Shield policies, threat feeds, and `FAIRWAY_SEED_DIR` usage.
 - [Architecture & Wire API](docs/architecture.md) — Edge/central architecture, single-worker Gunicorn rationale, split SQLite WAL, and `/api/v1/*` protocol contract.
 - [Production Deployment & OIDC](docs/deployment-oidc.md) — Reverse-proxy TLS headers, `FAIRWAY_PUBLIC_URL`, cookie secret persistence, and Authentik/Keycloak/Authelia recipes.
 - [Operations Runbook](docs/operations.md) — WAL-safe backup/restore, node lifecycle & key rotation, blocklist circuit breakers & Force Sync, GeoIP/ASN feeds, and event/log tuning.

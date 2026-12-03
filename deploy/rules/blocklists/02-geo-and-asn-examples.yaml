@@ -1,0 +1,22 @@
+version: 1
+# Opt-in GeoIP and ASN rules compiled from IPtoASN data.
+# Both entries start disabled (enabled: false) and use action: challenge (Proof of Work)
+# instead of hard bans so legitimate users behind VPNs or cloud proxies can still pass.
+blocklists:
+  - id: bl_cloud_scraper_asns_pow
+    name: Bulk Cloud / VPS Scraper ASNs (PoW Challenge)
+    kind: geo_asn
+    url: AS14061,AS16276,AS24940,AS63949,AS20473
+    action: challenge
+    enabled: false
+    refresh_minutes: 1440
+    min_score: 0
+
+  - id: bl_geo_country_challenge_example
+    name: Example Country-Scoped PoW Challenge
+    kind: geo_country
+    url: KP,IR
+    action: challenge
+    enabled: false
+    refresh_minutes: 1440
+    min_score: 0

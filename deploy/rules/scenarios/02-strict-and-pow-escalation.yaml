@@ -1,0 +1,108 @@
+version: 1
+# Advanced behavioral scenarios demonstrating PoW-before-ban escalation,
+# slow-drip credential stuffing detection, and host-scoped stricter tiers.
+# All scenarios here start in dry_run: true so you can tune thresholds against real traffic.
+scenarios:
+  - id: sc_404_probing_strict
+    name: Strict 404 Directory Probing (12 distinct/60s)
+    kind: 404_probing
+    threshold: 12
+    window_sec: 60
+    distinct_paths: true
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths:
+      - /favicon.ico
+      - /robots.txt
+      - /apple-touch-icon
+    action: ban
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: sc_auth_portal_strict
+    name: Strict SSO / Login Portal Brute-Force (5/60s)
+    kind: auth_bruteforce
+    threshold: 5
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts:
+      - auth.example.com
+      - login.example.com
+    exclude_hosts: []
+    exclude_paths:
+      - /healthz
+      - /metrics
+    action: ban
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: sc_auth_credential_stuffing_slow
+    name: Slow-Drip Credential Stuffing (15/5m)
+    kind: auth_bruteforce
+    threshold: 15
+    window_sec: 300
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths:
+      - /healthz
+    action: ban
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: sc_crawl_pow_escalation
+    name: Dynamic Crawl PoW Escalation (60/60s -> Challenge)
+    kind: crawl_non_statics
+    threshold: 60
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts:
+      - api.example.com
+    exclude_paths:
+      - /healthz
+      - /metrics
+    action: challenge
+    challenge_difficulty: 5
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: true
+
+  - id: sc_rate_flood_pow_damper
+    name: Burst Request Flood PoW Damper (180/30s -> Challenge)
+    kind: rate_flood
+    threshold: 180
+    window_sec: 30
+    distinct_paths: false
+    ignore_static_assets: false
+    include_hosts: []
+    exclude_hosts:
+      - api.example.com
+    exclude_paths: []
+    action: challenge
+    challenge_difficulty: 5
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: true
+
+  - id: sc_5xx_fuzzer_strict
+    name: Strict 5xx Fuzzer / Crasher Abuse (8/60s)
+    kind: 5xx_abuse
+    threshold: 8
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: true
+    include_hosts: []
+    exclude_hosts: []
+    exclude_paths: []
+    action: ban
+    ban_duration_sec: 7200
+    enabled: true
+    dry_run: true

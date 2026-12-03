@@ -28,6 +28,11 @@
             </td>
             <td>
               <div class="flex items-center gap-1.5">
+                {% if d.action == 'challenge' %}
+                <span class="px-2 py-0.5 rounded-full text-[11px] bg-info/15 text-info border border-info/25 font-mono">challenge</span>
+                {% else %}
+                <span class="px-2 py-0.5 rounded-full text-[11px] bg-error/15 text-error border border-error/25 font-mono">ban</span>
+                {% endif %}
                 <span class="px-2 py-0.5 rounded-full text-[11px] bg-primary/15 text-primary border border-primary/25">{{ d.source }}</span>
                 <span class="font-mono tabular-nums text-xs text-base-content/80">{{ d.scenario or d.reason }}</span>
               </div>
@@ -56,8 +61,8 @@
       <div class="w-12 h-12 rounded-xl bg-success/15 text-success border border-success/25 flex items-center justify-center mx-auto">
         {{ icon('check', 'w-6 h-6') }}
       </div>
-      <h3 class="text-sm font-semibold">No active manual or behavioral bans</h3>
-      <p class="text-xs text-base-content/55 max-w-md mx-auto">All fleet edge nodes are currently clear of manual or behavioral IP bans.</p>
+      <h3 class="text-sm font-semibold">No active manual or behavioral decisions</h3>
+      <p class="text-xs text-base-content/55 max-w-md mx-auto">All fleet edge nodes are currently clear of manual or behavioral IP bans and PoW challenges.</p>
     </div>
     {% endif %}
   {% else %}

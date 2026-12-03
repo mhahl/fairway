@@ -236,9 +236,19 @@
             <select id="rule-action" name="action" x-model="newAction" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
               <option value="instant_ban">instant_ban</option>
               <option value="block_and_count">block_and_count</option>
+              <option value="challenge">challenge (Proof of Work)</option>
               <option value="log_only">log_only</option>
             </select>
           </div>
+        </div>
+        <div x-show="newAction === 'challenge'" x-cloak class="p-3 rounded-lg bg-info/15 border border-info/25">
+          <label for="rule-chal-diff" class="font-medium text-info">PoW Challenge Difficulty Override (0 = use global default)</label>
+          <select id="rule-chal-diff" name="challenge_difficulty" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            <option value="0" selected>0 (Use Global Default)</option>
+            {% for d in range(1, 9) %}
+            <option value="{{ d }}">D{{ d }}</option>
+            {% endfor %}
+          </select>
         </div>
         <div x-show="newTarget === 'header'" x-cloak>
           <label for="rule-header-name" class="font-medium text-base-content/75">Header Name</label>

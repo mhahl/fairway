@@ -7,6 +7,7 @@ services:
       FAIRWAY_DEV_NO_AUTH: "true"
       FAIRWAY_PUBLIC_URL: "http://localhost:5000"
       FAIRWAY_ENROLL_TOKEN: "enr_demo_local_secret_token"
+      FAIRWAY_SEED_DIR: "/seed"
       # For production OIDC mode, set FAIRWAY_DEV_NO_AUTH=false and configure:
       # FAIRWAY_PUBLIC_URL: "https://fairway.example.com"
       # FAIRWAY_OIDC_ISSUER_URL: "https://auth.example.com/application/o/fairway/"
@@ -21,6 +22,7 @@ services:
       start_period: 10s
     volumes:
       - fairway_data:/data
+      - ./deploy/rules:/seed:ro,z
 
   echo:
     image: docker.io/library/caddy:2.9.1-alpine
@@ -40,7 +42,7 @@ services:
       FAIRWAY_ENROLL_TOKEN: "enr_demo_local_secret_token"
       FAIRWAY_NODE_NAME: "edge-demo-01"
     volumes:
-      - ./deploy/Caddyfile.demo:/etc/caddy/Caddyfile:ro
+      - ./deploy/Caddyfile.demo:/etc/caddy/Caddyfile:ro,z
       - caddy_data:/data
 
 volumes:

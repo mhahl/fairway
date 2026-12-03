@@ -39,10 +39,11 @@ Every incoming request is evaluated completely in memory with zero synchronous c
 
 1. **ACME HTTP-01 check:** `GET`/`HEAD` requests matching strict `/.well-known/acme-challenge/<RFC8555-token>` always pass through.
 2. **Client IP resolution:** If the immediate TCP peer is in `cloudflare_proxies`, `CF-Connecting-IP` is trusted; otherwise if the peer is in `trusted_proxies`, `X-Forwarded-For` headers are walked right-to-left until the first untrusted (or invalid) IP.
-3. **Allowlist check:** Allowlisted IPs/CIDRs bypass all IP bans and URL rules.
-4. **IP/CIDR ban check:** Checks the 60-second `localBanCache` and the compiled `bart.Lite` trie + exact IP map from the active `atomic.Pointer[MatcherState]`.
-5. **URL/header rule check:** Evaluates compiled rules ordered by enforcement precedence (`instant_ban` > `block_and_count` > `log_only` > `dry_run`). An `instant_ban` match immediately inserts the client IP into `localBanCache` for 60 seconds.
-6. **Non-blocking telemetry:** Wraps the response writer to record final status code (including Caddy `HandlerError` statuses) and latency without buffering the body, then pushes an `AccessEvent` into an 8,192-slot channel.
+3. **Allowlist check:** Allowlisted IPs/CIDRs bypass all IP bans, URL rules, and PoW challenges.
+4. **Hard IP/CIDR ban check:** Checks the 60-second `localBanCache` and the compiled `bart.Lite` trie + exact IP map from the active `atomic.Pointer[MatcherState]`. Hard bans always supersede PoW challenges (including `/.well-known/fairway/pow/verify`).
+5. **Internal PoW Verify endpoint:** `POST /.well-known/fairway/pow/verify` verifies stateless HMAC-signed SHA-256 PoW solutions (`SHA-256(challenge:nonce)` with `N` leading hex zeros), checks the single-use replay cache, sets a host-only `HttpOnly` `SameSite=Lax` `_fairway_pow` cookie bound to `Host + User-Agent + /24 (IPv4) or /64 (IPv6)`, and never forwards to upstream.
+6. **URL/header rule & unified PoW challenge gate:** Evaluates compiled rules ordered by enforcement precedence (`instant_ban` > `block_and_count` > `challenge` > `log_only` > `dry_run`), IP/CIDR `challenge` decisions/blocklists, and named PoW Shield policies (`pow_policies`, most-specific host match wins: exact > wildcard > catch-all) / Caddyfile `fairway challenge`. Missing/invalid pass cookies receive a `200 OK` pure-JS Web Worker HTML interstitial (for browser `GET`s) or a strict `429 Too Many Requests` JSON denial (`{"error":"challenge_required","ref":"fw-..."}`) for non-HTML/non-`GET` clients.
+7. **Non-blocking telemetry:** Wraps the response writer to record final status code (including Caddy `HandlerError` statuses) and latency without buffering the body, then pushes an `AccessEvent` into an 8,192-slot channel.
 
 ---
 
@@ -109,6 +110,7 @@ Authenticated via `Authorization: Bearer sk_node_...`.
 | `If-None-Match` | Quoted ETag of the node's currently loaded snapshot (e.g. `"v12-a1b2c3d4"`) |
 | `X-Fairway-ETag` | Unquoted ETag currently active on the node (recorded for fleet drift visibility) |
 | `X-Fairway-Blocked-Delta` | Requests blocked since last successful sync |
+| `X-Fairway-Challenged-Delta` | PoW challenges issued since last successful sync |
 | `X-Fairway-Requests-Delta` | Total requests observed since last successful sync |
 | `X-Fairway-Dropped-Events` | Access events dropped due to full ring buffer or failed flushes since last successful sync |
 
@@ -123,7 +125,9 @@ Authenticated via `Authorization: Bearer sk_node_...`.
     "allowlist": ["192.168.1.0/24"],
     "decisions": {
       "ips": ["203.0.113.10"],
-      "cidrs": ["198.51.100.0/24"]
+      "cidrs": ["198.51.100.0/24"],
+      "challenge_ips": ["198.51.100.42"],
+      "challenge_cidrs": ["203.0.113.0/24"]
     },
     "url_rules": [
       {
@@ -136,13 +140,35 @@ Authenticated via `Authorization: Bearer sk_node_...`.
         "include_hosts": [],
         "exclude_hosts": [],
         "action": "instant_ban",
+        "challenge_difficulty": 0,
         "dry_run": false
       }
-    ]
+    ],
+    "pow": {
+      "secret": "<64-hex-char fleet HMAC signing key>",
+      "default_difficulty": 4,
+      "cookie_ttl_sec": 86400,
+      "challenge_ttl_sec": 300,
+      "page_title": "Verifying your browser",
+      "page_subtitle": "Automated anti-scraper check powered by Fairway.",
+      "policies": [
+        {
+          "id": "pol_git",
+          "name": "Git Shield",
+          "difficulty": 5,
+          "include_hosts": ["git.example.com"],
+          "exclude_hosts": [],
+          "exempt_paths": ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"],
+          "exempt_user_agents": [],
+          "exempt_static_assets": true,
+          "dry_run": false
+        }
+      ]
+    }
   }
   ```
   - `cloudflare_proxies` contains only auto-synced Cloudflare ranges so edge nodes trust `CF-Connecting-IP` strictly from Cloudflare peers, never from generic `trusted_proxies`.
-  - `decisions` already has all active blocklists and bans collapsed and allowlisted ranges subtracted.
+  - `decisions` already has all active blocklists (`ban` and `challenge`) and decisions collapsed, with allowlisted ranges subtracted (and active hard bans subtracted from `challenge_*`).
 - `401 Unauthorized`: Unknown/rotated API key (triggers edge re-enrollment if the key matches the request's key).
 - `403 Forbidden`: Node is `pending` or `revoked` (edge backs off to 60s poll intervals).
 

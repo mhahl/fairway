@@ -8,6 +8,11 @@ import threading
 import time
 from typing import Any
 
+from sqlalchemy import select, update
+
+from .db import scalar_max
+from .models import Alert, Decision, OffenseHistory
+
 STATIC_ASSET_RE = re.compile(
     r"\.(css|js|mjs|map|png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf|eot|otf|mp4|webm|mp3)$",
     re.IGNORECASE,
@@ -122,7 +127,7 @@ class BehavioralEngine:
                 if rule_id:
                     rule = self._cache.get_url_rule(rule_id)
                     if rule is not None and rule["enabled"]:
-                        is_dry = bool(rule["dry_run"]) or (action == "dry_run_rule")
+                        is_dry = bool(rule["dry_run"]) or (action in ("dry_run_rule", "dry_run_challenge"))
                         if is_dry:
                             self._record_dry_run_alert_locked(
                                 ip=ip,
@@ -137,11 +142,12 @@ class BehavioralEngine:
                             )
                         else:
                             if rule["action"] == "instant_ban":
-                                self._trigger_ban_locked(
+                                self._trigger_decision_locked(
                                     ip=ip,
                                     scenario=rule["id"],
                                     reason=rule["name"],
                                     source="url_rule",
+                                    decision_action="ban",
                                     base_duration=int(rule["ban_duration_sec"]),
                                     node_name=node_name,
                                     host=host,
@@ -163,11 +169,12 @@ class BehavioralEngine:
                                     refs = [item[2] for item in dq if item[2]][-10:]
                                     cnt = len(dq)
                                     dq.clear()
-                                    self._trigger_ban_locked(
+                                    self._trigger_decision_locked(
                                         ip=ip,
                                         scenario=rule["id"],
                                         reason=rule["name"],
                                         source="url_rule",
+                                        decision_action="ban",
                                         base_duration=int(rule["ban_duration_sec"]),
                                         node_name=node_name,
                                         host=host,
@@ -202,11 +209,13 @@ class BehavioralEngine:
                     elif kind == "auth_bruteforce":
                         matched = status in (401, 403) and rule_id == "" and action == "allow"
                     elif kind == "crawl_non_statics":
-                        matched = not static
+                        matched = (not static) and action != "challenge_passed"
                     elif kind == "rate_flood":
-                        matched = True
+                        matched = action != "challenge_passed"
                     elif kind == "5xx_abuse":
                         matched = 500 <= status <= 599
+                    elif kind == "pow_abuse":
+                        matched = action == "challenge_failed"
 
                     if not matched:
                         continue
@@ -249,11 +258,15 @@ class BehavioralEngine:
                                 events_count=total_hits,
                             )
                         else:
-                            self._trigger_ban_locked(
+                            sc_action = sc.get("action") or "ban"
+                            if sc_action not in ("ban", "challenge"):
+                                sc_action = "ban"
+                            self._trigger_decision_locked(
                                 ip=ip,
                                 scenario=sc["id"],
                                 reason=sc["name"],
                                 source="scenario",
+                                decision_action=sc_action,
                                 base_duration=int(sc["ban_duration_sec"]),
                                 node_name=node_name,
                                 host=host,
@@ -282,70 +295,60 @@ class BehavioralEngine:
         now: int,
         events_count: int,
     ) -> None:
-        conn_ro = self._db.get_fairway_conn()
-        recent = conn_ro.execute(
-            """
-            SELECT id, sample_urls_json, ref_ids_json
-            FROM alerts
-            WHERE ip = ? AND scenario = ? AND decision_id IS NULL AND created_at >= ?
-            ORDER BY id DESC LIMIT 1
-            """,
-            (ip, scenario, now - 60),
-        ).fetchone()
+        with self._db.fairway_session() as session:
+            recent = session.scalar(
+                select(Alert)
+                .where(
+                    Alert.ip == ip,
+                    Alert.scenario == scenario,
+                    Alert.decision_id.is_(None),
+                    Alert.created_at >= now - 60,
+                )
+                .order_by(Alert.id.desc())
+                .limit(1)
+            )
         if recent is not None:
-            merged_urls = _merge_limited(json.loads(recent["sample_urls_json"]), sample_urls, 10)
-            merged_refs = _merge_limited(json.loads(recent["ref_ids_json"]), ref_ids, 10)
-            with self._db.fairway_tx() as conn:
-                conn.execute(
-                    """
-                    UPDATE alerts
-                    SET events_count = events_count + ?,
-                        sample_urls_json = ?,
-                        ref_ids_json = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        events_count,
-                        json.dumps(merged_urls),
-                        json.dumps(merged_refs),
-                        recent["id"],
-                    ),
+            merged_urls = _merge_limited(json.loads(recent.sample_urls_json), sample_urls, 10)
+            merged_refs = _merge_limited(json.loads(recent.ref_ids_json), ref_ids, 10)
+            with self._db.fairway_tx() as session:
+                session.execute(
+                    update(Alert)
+                    .where(Alert.id == recent.id)
+                    .values(
+                        events_count=Alert.events_count + events_count,
+                        sample_urls_json=json.dumps(merged_urls),
+                        ref_ids_json=json.dumps(merged_refs),
+                    )
                 )
             return
 
         country, asn_org = self._lookup_geo(ip)
-        with self._db.fairway_tx() as conn:
-            conn.execute(
-                """
-                INSERT INTO alerts(
-                    ip, country, asn_org, scenario, node_name, host,
-                    events_count, sample_urls_json, user_agent, ref_ids_json,
-                    decision_id, created_at
+        with self._db.fairway_tx() as session:
+            session.add(
+                Alert(
+                    ip=ip,
+                    country=country,
+                    asn_org=asn_org,
+                    scenario=scenario,
+                    node_name=node_name,
+                    host=host,
+                    events_count=events_count,
+                    sample_urls_json=json.dumps(sample_urls[:10]),
+                    user_agent=ua[:512],
+                    ref_ids_json=json.dumps(ref_ids[:10]),
+                    decision_id=None,
+                    created_at=now,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-                """,
-                (
-                    ip,
-                    country,
-                    asn_org,
-                    scenario,
-                    node_name,
-                    host,
-                    events_count,
-                    json.dumps(sample_urls[:10]),
-                    ua[:512],
-                    json.dumps(ref_ids[:10]),
-                    now,
-                ),
             )
 
-    def _trigger_ban_locked(
+    def _trigger_decision_locked(
         self,
         *,
         ip: str,
         scenario: str,
         reason: str,
         source: str,
+        decision_action: str = "ban",
         base_duration: int,
         node_name: str,
         host: str,
@@ -355,43 +358,53 @@ class BehavioralEngine:
         now: int,
         events_count: int,
     ) -> None:
-        conn_ro = self._db.get_fairway_conn()
-        existing = conn_ro.execute(
-            "SELECT id, expires_at FROM decisions WHERE target = ? AND action = 'ban'",
-            (ip,),
-        ).fetchone()
+        with self._db.fairway_session() as session:
+            existing = session.scalar(select(Decision).where(Decision.target == ip))
         if existing is not None:
-            exp = int(existing["expires_at"])
+            exp = int(existing.expires_at)
+            is_active = exp == 0 or exp > now
+            existing_action = existing.action or "ban"
             target_exp = 0 if base_duration == 0 else (now + base_duration)
-            if exp == 0 or (target_exp != 0 and exp >= target_exp):
-                # Already banned for >= duration: merge into recent alert if within 60s
-                recent = conn_ro.execute(
-                    """
-                    SELECT id, events_count, sample_urls_json, ref_ids_json
-                    FROM alerts
-                    WHERE ip = ? AND scenario = ? AND created_at >= ?
-                    ORDER BY id DESC LIMIT 1
-                    """,
-                    (ip, scenario, now - 60),
-                ).fetchone()
+
+            # Hard ban always supersedes challenge; never downgrade an active ban to challenge.
+            same_or_stronger = (
+                is_active
+                and (
+                    (existing_action == "ban" and decision_action == "challenge")
+                    or (
+                        existing_action == decision_action
+                        and (exp == 0 or (target_exp != 0 and exp >= target_exp))
+                    )
+                )
+            )
+            if same_or_stronger:
+                with self._db.fairway_session() as session:
+                    recent = session.scalar(
+                        select(Alert)
+                        .where(
+                            Alert.ip == ip,
+                            Alert.scenario == scenario,
+                            Alert.created_at >= now - 60,
+                        )
+                        .order_by(Alert.id.desc())
+                        .limit(1)
+                    )
                 if recent is not None:
-                    merged_urls = _merge_limited(json.loads(recent["sample_urls_json"]), sample_urls, 10)
-                    merged_refs = _merge_limited(json.loads(recent["ref_ids_json"]), ref_ids, 10)
-                    with self._db.fairway_tx() as conn:
-                        conn.execute(
-                            """
-                            UPDATE alerts
-                            SET events_count = events_count + ?,
-                                sample_urls_json = ?,
-                                ref_ids_json = ?
-                            WHERE id = ?
-                            """,
-                            (
-                                events_count,
-                                json.dumps(merged_urls),
-                                json.dumps(merged_refs),
-                                recent["id"],
-                            ),
+                    merged_urls = _merge_limited(
+                        json.loads(recent.sample_urls_json), sample_urls, 10
+                    )
+                    merged_refs = _merge_limited(
+                        json.loads(recent.ref_ids_json), ref_ids, 10
+                    )
+                    with self._db.fairway_tx() as session:
+                        session.execute(
+                            update(Alert)
+                            .where(Alert.id == recent.id)
+                            .values(
+                                events_count=Alert.events_count + events_count,
+                                sample_urls_json=json.dumps(merged_urls),
+                                ref_ids_json=json.dumps(merged_refs),
+                            )
                         )
                 return
 
@@ -403,25 +416,24 @@ class BehavioralEngine:
 
         offense_count = 1
         final_duration = base_duration
-        with self._db.fairway_tx() as conn:
+        with self._db.fairway_tx() as session:
             if progressive and base_duration > 0:
-                hist = conn.execute(
-                    "SELECT offense_count, last_ban_at FROM offense_history WHERE ip = ?",
-                    (ip,),
-                ).fetchone()
-                if hist is not None and (now - int(hist["last_ban_at"])) <= OFFENSE_WINDOW_SEC:
-                    offense_count = int(hist["offense_count"]) + 1
+                hist = session.get(OffenseHistory, ip)
+                if hist is not None and (now - int(hist.last_ban_at)) <= OFFENSE_WINDOW_SEC:
+                    offense_count = int(hist.offense_count) + 1
                 else:
                     offense_count = 1
-                conn.execute(
-                    """
-                    INSERT INTO offense_history(ip, offense_count, last_ban_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(ip) DO UPDATE SET
-                        offense_count = excluded.offense_count,
-                        last_ban_at = excluded.last_ban_at
-                    """,
-                    (ip, offense_count, now),
+                oh_stmt = self._db.upsert(OffenseHistory).values(
+                    ip=ip, offense_count=offense_count, last_ban_at=now
+                )
+                session.execute(
+                    oh_stmt.on_conflict_do_update(
+                        index_elements=[OffenseHistory.ip],
+                        set_={
+                            "offense_count": oh_stmt.excluded.offense_count,
+                            "last_ban_at": oh_stmt.excluded.last_ban_at,
+                        },
+                    )
                 )
                 final_duration = min(
                     base_duration * _offense_multiplier(offense_count),
@@ -429,69 +441,56 @@ class BehavioralEngine:
                 )
 
             expires_at = 0 if final_duration == 0 else (now + final_duration)
-            cur = conn.execute(
-                """
-                INSERT INTO decisions(
-                    target, scope, action, reason, scenario, source,
-                    country, asn_org, offense_count, created_at, expires_at
-                )
-                VALUES (?, 'ip', 'ban', ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(target) DO UPDATE SET
-                    scope = 'ip',
-                    action = 'ban',
-                    reason = excluded.reason,
-                    scenario = excluded.scenario,
-                    source = excluded.source,
-                    country = excluded.country,
-                    asn_org = excluded.asn_org,
-                    offense_count = excluded.offense_count,
-                    created_at = excluded.created_at,
-                    expires_at = excluded.expires_at
-                """,
-                (
-                    ip,
-                    reason,
-                    scenario,
-                    source,
-                    country,
-                    asn_org,
-                    offense_count,
-                    now,
-                    expires_at,
-                ),
+            dec_stmt = self._db.upsert(Decision).values(
+                target=ip,
+                scope="ip",
+                action=decision_action,
+                reason=reason,
+                scenario=scenario,
+                source=source,
+                country=country,
+                asn_org=asn_org,
+                offense_count=offense_count,
+                created_at=now,
+                expires_at=expires_at,
             )
-            dec_row = conn.execute(
-                "SELECT id FROM decisions WHERE target = ?", (ip,)
-            ).fetchone()
-            decision_id = dec_row["id"] if dec_row else cur.lastrowid
+            decision_id = session.scalar(
+                dec_stmt.on_conflict_do_update(
+                    index_elements=[Decision.target],
+                    set_={
+                        "scope": "ip",
+                        "action": dec_stmt.excluded.action,
+                        "reason": dec_stmt.excluded.reason,
+                        "scenario": dec_stmt.excluded.scenario,
+                        "source": dec_stmt.excluded.source,
+                        "country": dec_stmt.excluded.country,
+                        "asn_org": dec_stmt.excluded.asn_org,
+                        "offense_count": dec_stmt.excluded.offense_count,
+                        "created_at": dec_stmt.excluded.created_at,
+                        "expires_at": dec_stmt.excluded.expires_at,
+                    },
+                ).returning(Decision.id)
+            )
 
-            conn.execute(
-                """
-                INSERT INTO alerts(
-                    ip, country, asn_org, scenario, node_name, host,
-                    events_count, sample_urls_json, user_agent, ref_ids_json,
-                    decision_id, created_at
+            session.add(
+                Alert(
+                    ip=ip,
+                    country=country,
+                    asn_org=asn_org,
+                    scenario=scenario,
+                    node_name=node_name,
+                    host=host,
+                    events_count=events_count,
+                    sample_urls_json=json.dumps(sample_urls[:10]),
+                    user_agent=ua[:512],
+                    ref_ids_json=json.dumps(ref_ids[:10]),
+                    decision_id=decision_id,
+                    created_at=now,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    ip,
-                    country,
-                    asn_org,
-                    scenario,
-                    node_name,
-                    host,
-                    events_count,
-                    json.dumps(sample_urls[:10]),
-                    ua[:512],
-                    json.dumps(ref_ids[:10]),
-                    decision_id,
-                    now,
-                ),
             )
 
         self._cache.mark_decisions_dirty()
-        if self._notifier is not None:
+        if self._notifier is not None and decision_action == "ban":
             self._notifier.notify_ban(
                 ip=ip,
                 scenario=scenario,
@@ -502,7 +501,7 @@ class BehavioralEngine:
                 asn_org=asn_org,
             )
 
-        if subnet_enabled:
+        if subnet_enabled and decision_action == "ban":
             self._check_subnet_escalation_locked(ip=ip, node_name=node_name, host=host, now=now)
 
     def _check_subnet_escalation_locked(
@@ -533,39 +532,46 @@ class BehavioralEngine:
 
         dq.clear()
         expires_at = now + SUBNET_BAN_DURATION_SEC
-        with self._db.fairway_tx() as conn:
-            conn.execute(
-                """
-                INSERT INTO decisions(
-                    target, scope, action, reason, scenario, source,
-                    country, asn_org, offense_count, created_at, expires_at
-                )
-                VALUES (?, 'cidr', 'ban', ?, 'subnet_escalation', 'scenario', '', '', 1, ?, ?)
-                ON CONFLICT(target) DO UPDATE SET
-                    expires_at = MAX(decisions.expires_at, excluded.expires_at),
-                    created_at = excluded.created_at
-                """,
-                (
-                    cidr_str,
-                    f"Subnet escalation ({len(distinct_ips)} banned hosts in {cidr_str})",
-                    now,
-                    expires_at,
-                ),
+        with self._db.fairway_tx() as session:
+            sub_stmt = self._db.upsert(Decision).values(
+                target=cidr_str,
+                scope="cidr",
+                action="ban",
+                reason=f"Subnet escalation ({len(distinct_ips)} banned hosts in {cidr_str})",
+                scenario="subnet_escalation",
+                source="scenario",
+                country="",
+                asn_org="",
+                offense_count=1,
+                created_at=now,
+                expires_at=expires_at,
             )
-            dec_row = conn.execute(
-                "SELECT id FROM decisions WHERE target = ?", (cidr_str,)
-            ).fetchone()
-            decision_id = dec_row["id"] if dec_row else None
-            conn.execute(
-                """
-                INSERT INTO alerts(
-                    ip, country, asn_org, scenario, node_name, host,
-                    events_count, sample_urls_json, user_agent, ref_ids_json,
-                    decision_id, created_at
+            decision_id = session.scalar(
+                sub_stmt.on_conflict_do_update(
+                    index_elements=[Decision.target],
+                    set_={
+                        "expires_at": scalar_max(
+                            Decision.expires_at, sub_stmt.excluded.expires_at
+                        ),
+                        "created_at": sub_stmt.excluded.created_at,
+                    },
+                ).returning(Decision.id)
+            )
+            session.add(
+                Alert(
+                    ip=cidr_str,
+                    country="",
+                    asn_org="",
+                    scenario="subnet_escalation",
+                    node_name=node_name,
+                    host=host,
+                    events_count=len(distinct_ips),
+                    sample_urls_json="[]",
+                    user_agent="",
+                    ref_ids_json="[]",
+                    decision_id=decision_id,
+                    created_at=now,
                 )
-                VALUES (?, '', '', 'subnet_escalation', ?, ?, ?, '[]', '', '[]', ?, ?)
-                """,
-                (cidr_str, node_name, host, len(distinct_ips), decision_id, now),
             )
         self._cache.mark_decisions_dirty()
         if self._notifier is not None:

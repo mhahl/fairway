@@ -1,0 +1,45 @@
+version: 1
+meta:
+  name: PoW Scraper & Bot Challenges
+  description: Issues SHA-256 Proof-of-Work challenges to headless browser frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
+  category: bots
+url_rules:
+  - id: preset_pow_headless_scrapers
+    name: PoW Challenge — Headless & Scraper Frameworks
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - HeadlessChrome
+      - Playwright
+      - Puppeteer
+      - Selenium
+      - PhantomJS
+      - Python-urllib
+      - python-requests
+      - Scrapy
+      - GPTBot
+      - Bytespider
+      - ClaudeBot
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: challenge
+    challenge_difficulty: 5
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+scenarios:
+  - id: http_pow_abuse
+    name: Repeated PoW Verification Failures
+    kind: pow_abuse
+    threshold: 10
+    window_sec: 60
+    distinct_paths: false
+    ignore_static_assets: false
+    action: ban
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false

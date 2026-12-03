@@ -12,8 +12,7 @@ FROM quay.io/oauth2-proxy/oauth2-proxy:v7.8.1 AS oauth2-proxy
 FROM docker.io/library/python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    FAIRWAY_DATA_DIR=/data \
-    FAIRWAY_SEED_FILE=/app/seed/defaults.yaml
+    FAIRWAY_DATA_DIR=/data
 
 WORKDIR /app
 COPY requirements.txt ./

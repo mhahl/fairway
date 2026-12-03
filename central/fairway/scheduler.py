@@ -5,7 +5,10 @@ import logging
 import threading
 import time
 
+from sqlalchemy import delete, select, update
+
 from .feeds import refresh_blocklist, sync_cloudflare_ips
+from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory
 
 logger = logging.getLogger(__name__)
 
@@ -174,12 +177,11 @@ class Scheduler:
 
         # 2. Expire decisions
         expired_count = 0
-        with self._db.fairway_tx() as conn:
-            cur = conn.execute(
-                "DELETE FROM decisions WHERE expires_at > 0 AND expires_at <= ?",
-                (now,),
+        with self._db.fairway_tx() as session:
+            res = session.execute(
+                delete(Decision).where(Decision.expires_at > 0, Decision.expires_at <= now)
             )
-            expired_count = cur.rowcount
+            expired_count = res.rowcount or 0
         if expired_count > 0:
             self._cache.mark_decisions_dirty()
 
@@ -187,14 +189,15 @@ class Scheduler:
         if self._notifier is not None:
             offline_cutoff = now - NODE_OFFLINE_SEC
             overlay = self._heartbeats.get_overlay()
-            rows = self._db.get_fairway_conn().execute(
-                """
-                SELECT id, name, last_seen FROM nodes
-                WHERE status = 'active' AND last_seen > 0
-                  AND last_seen < ? AND offline_notified = 0
-                """,
-                (offline_cutoff,),
-            ).fetchall()
+            with self._db.fairway_session() as session:
+                rows = session.execute(
+                    select(Node.id, Node.name, Node.last_seen).where(
+                        Node.status == "active",
+                        Node.last_seen > 0,
+                        Node.last_seen < offline_cutoff,
+                        Node.offline_notified == 0,
+                    )
+                ).mappings().all()
             for r in rows:
                 effective_last_seen = int(r["last_seen"])
                 ov = overlay.get(r["id"])
@@ -203,19 +206,18 @@ class Scheduler:
                 if effective_last_seen >= offline_cutoff:
                     continue
                 self._notifier.notify_node_offline(r["name"], effective_last_seen)
-                with self._db.fairway_tx() as conn:
-                    conn.execute(
-                        "UPDATE nodes SET offline_notified = 1 WHERE id = ?",
-                        (r["id"],),
+                with self._db.fairway_tx() as session:
+                    session.execute(
+                        update(Node).where(Node.id == r["id"]).values(offline_notified=1)
                     )
 
         # 4. Schedule due enabled blocklists asynchronously (non-blocking)
-        due_feeds = self._db.get_fairway_conn().execute(
-            """
-            SELECT id, refresh_minutes, last_fetched FROM blocklists
-            WHERE enabled = 1
-            """
-        ).fetchall()
+        with self._db.fairway_session() as session:
+            due_feeds = session.execute(
+                select(Blocklist.id, Blocklist.refresh_minutes, Blocklist.last_fetched).where(
+                    Blocklist.enabled == 1
+                )
+            ).mappings().all()
         for feed in due_feeds:
             interval = max(1, int(feed["refresh_minutes"])) * 60
             if int(feed["last_fetched"]) == 0 or (now - int(feed["last_fetched"])) >= interval:
@@ -252,23 +254,15 @@ class Scheduler:
         cutoff = now - (days * 86400)
         total_deleted = 0
         while True:
-            with self._db.logs_tx() as conn:
-                cur = conn.execute(
-                    """
-                    DELETE FROM access_logs
-                    WHERE id IN (
-                        SELECT id FROM access_logs WHERE ts < ? LIMIT ?
-                    )
-                    """,
-                    (cutoff, PRUNE_CHUNK_SIZE),
-                )
-                deleted = cur.rowcount
+            with self._db.logs_tx() as session:
+                subq = select(AccessLog.id).where(AccessLog.ts < cutoff).limit(PRUNE_CHUNK_SIZE)
+                res = session.execute(delete(AccessLog).where(AccessLog.id.in_(subq)))
+                deleted = res.rowcount or 0
             total_deleted += deleted
             if deleted < PRUNE_CHUNK_SIZE:
                 break
         if total_deleted > 0:
-            with self._db.logs_tx() as conn:
-                conn.execute("PRAGMA incremental_vacuum(200);")
+            self._db.incremental_vacuum_logs(200)
         return total_deleted
 
     def prune_old_alerts_and_history(self, now: int | None = None) -> tuple[int, int]:
@@ -280,26 +274,18 @@ class Scheduler:
 
         alerts_deleted = 0
         while True:
-            with self._db.fairway_tx() as conn:
-                cur = conn.execute(
-                    """
-                    DELETE FROM alerts
-                    WHERE id IN (
-                        SELECT id FROM alerts WHERE created_at < ? LIMIT ?
-                    )
-                    """,
-                    (alert_cutoff, PRUNE_CHUNK_SIZE),
-                )
-                deleted = cur.rowcount
+            with self._db.fairway_tx() as session:
+                subq = select(Alert.id).where(Alert.created_at < alert_cutoff).limit(PRUNE_CHUNK_SIZE)
+                res = session.execute(delete(Alert).where(Alert.id.in_(subq)))
+                deleted = res.rowcount or 0
             alerts_deleted += deleted
             if deleted < PRUNE_CHUNK_SIZE:
                 break
 
-        with self._db.fairway_tx() as conn:
-            cur = conn.execute(
-                "DELETE FROM offense_history WHERE last_ban_at < ?",
-                (offense_cutoff,),
+        with self._db.fairway_tx() as session:
+            res = session.execute(
+                delete(OffenseHistory).where(OffenseHistory.last_ban_at < offense_cutoff)
             )
-            offenses_deleted = cur.rowcount
+            offenses_deleted = res.rowcount or 0
 
         return alerts_deleted, offenses_deleted

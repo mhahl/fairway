@@ -10,6 +10,10 @@ import threading
 import time
 from typing import Union
 
+from sqlalchemy import or_, select
+
+from .models import Allowlist, Blocklist, BlocklistEntry, Decision, PowPolicy, Scenario, URLRule
+
 IPNet = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 CF_AUTO_NOTE = "Cloudflare Edge (auto-synced)"
 
@@ -121,6 +125,9 @@ class SyncSnapshot:
     decision_ip_count: int
     decision_cidr_count: int
     url_rule_count: int
+    decision_challenge_ip_count: int = 0
+    decision_challenge_cidr_count: int = 0
+    pow_policy_count: int = 0
 
 
 def _subtract_allowlist(nets: list[IPNet], allows: list[IPNet]) -> list[IPNet]:
@@ -159,11 +166,13 @@ class SyncCache:
         self._allowlist_dirty = True
         self._rules_dirty = True
         self._blocklists_dirty = True
+        self._pow_dirty = True
         self._snapshot_dirty = True
 
         self._allowlist_gen = 0
         self._rules_gen = 0
         self._blocklists_gen = 0
+        self._pow_gen = 0
         self._snapshot_gen = 0
 
         self._version = 0
@@ -178,6 +187,8 @@ class SyncCache:
 
         self._bl_v4: list[ipaddress.IPv4Network] = []
         self._bl_v6: list[ipaddress.IPv6Network] = []
+        self._bl_chal_v4: list[ipaddress.IPv4Network] = []
+        self._bl_chal_v6: list[ipaddress.IPv6Network] = []
         self._bl_cidr_index: BlocklistCIDRIndex | None = None
         self._bl_cidr_index_gen: int = -1
         self._feed_hits_cache_key: tuple[int, int] | None = None
@@ -186,23 +197,34 @@ class SyncCache:
         self._url_rules_by_id: dict[str, dict] = {}
         self._sync_url_rules: list[dict] = []
         self._scenarios: list[dict] = []
+        self._sync_pow: dict = {}
 
     def mark_dirty(self) -> None:
-        """Invalidate all cached layers (allowlists, rules, blocklists, and sync snapshot)."""
+        """Invalidate all cached layers (allowlists, rules, blocklists, pow, and sync snapshot)."""
         with self._state_lock:
             self._allowlist_dirty = True
             self._rules_dirty = True
             self._blocklists_dirty = True
+            self._pow_dirty = True
             self._snapshot_dirty = True
             self._allowlist_gen += 1
             self._rules_gen += 1
             self._blocklists_gen += 1
+            self._pow_gen += 1
             self._snapshot_gen += 1
 
     def mark_decisions_dirty(self) -> None:
         """Invalidate only the compiled sync snapshot (decisions changed; rules/allowlists/blocklists unchanged)."""
         with self._state_lock:
             self._snapshot_dirty = True
+            self._snapshot_gen += 1
+
+    def mark_pow_dirty(self) -> None:
+        """Invalidate PoW settings/policies and the compiled sync snapshot."""
+        with self._state_lock:
+            self._pow_dirty = True
+            self._snapshot_dirty = True
+            self._pow_gen += 1
             self._snapshot_gen += 1
 
     def mark_rules_dirty(self) -> None:
@@ -235,10 +257,10 @@ class SyncCache:
                 return
             gen = self._allowlist_gen
 
-        conn = self._db.get_fairway_conn()
-        allow_rows = conn.execute(
-            "SELECT cidr, kind, note FROM allowlists ORDER BY id"
-        ).fetchall()
+        with self._db.fairway_session() as session:
+            allow_rows = session.execute(
+                select(Allowlist.cidr, Allowlist.kind, Allowlist.note).order_by(Allowlist.id)
+            ).mappings().all()
 
         trusted_proxies: list[str] = []
         cloudflare_proxies: list[str] = []
@@ -280,30 +302,32 @@ class SyncCache:
                 return
             gen = self._rules_gen
 
-        conn = self._db.get_fairway_conn()
-        all_rule_rows = conn.execute("SELECT * FROM url_rules ORDER BY id").fetchall()
+        with self._db.fairway_session() as session:
+            all_rule_rows = session.scalars(select(URLRule).order_by(URLRule.id)).all()
+            sc_rows = session.scalars(select(Scenario).order_by(Scenario.id)).all()
         url_rules_by_id: dict[str, dict] = {}
         sync_url_rules: list[dict] = []
         for r in all_rule_rows:
             rule_obj = {
-                "id": r["id"],
-                "name": r["name"],
-                "category": r["category"],
-                "target": r["target"],
-                "header_name": r["header_name"] or "",
-                "match_type": r["match_type"],
-                "patterns": json.loads(r["patterns_json"]),
-                "methods": json.loads(r["methods_json"] or "[]"),
-                "include_hosts": json.loads(r["include_hosts_json"] or "[]"),
-                "exclude_hosts": json.loads(r["exclude_hosts_json"] or "[]"),
-                "action": r["action"],
-                "count_threshold": int(r["count_threshold"]),
-                "count_window_sec": int(r["count_window_sec"]),
-                "ban_duration_sec": int(r["ban_duration_sec"]),
-                "enabled": bool(r["enabled"]),
-                "dry_run": bool(r["dry_run"]),
+                "id": r.id,
+                "name": r.name,
+                "category": r.category,
+                "target": r.target,
+                "header_name": r.header_name or "",
+                "match_type": r.match_type,
+                "patterns": json.loads(r.patterns_json),
+                "methods": json.loads(r.methods_json or "[]"),
+                "include_hosts": json.loads(r.include_hosts_json or "[]"),
+                "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
+                "action": r.action,
+                "challenge_difficulty": int(r.challenge_difficulty or 0),
+                "count_threshold": int(r.count_threshold),
+                "count_window_sec": int(r.count_window_sec),
+                "ban_duration_sec": int(r.ban_duration_sec),
+                "enabled": bool(r.enabled),
+                "dry_run": bool(r.dry_run),
             }
-            url_rules_by_id[r["id"]] = rule_obj
+            url_rules_by_id[r.id] = rule_obj
             if rule_obj["enabled"]:
                 sync_url_rules.append(
                     {
@@ -317,26 +341,28 @@ class SyncCache:
                         "include_hosts": rule_obj["include_hosts"],
                         "exclude_hosts": rule_obj["exclude_hosts"],
                         "action": rule_obj["action"],
+                        "challenge_difficulty": rule_obj["challenge_difficulty"],
                         "dry_run": rule_obj["dry_run"],
                     }
                 )
 
-        sc_rows = conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall()
         scenarios = [
             {
-                "id": r["id"],
-                "name": r["name"],
-                "kind": r["kind"],
-                "threshold": int(r["threshold"]),
-                "window_sec": int(r["window_sec"]),
-                "distinct_paths": bool(r["distinct_paths"]),
-                "ignore_static_assets": bool(r["ignore_static_assets"]),
-                "include_hosts": json.loads(r["include_hosts_json"] or "[]"),
-                "exclude_hosts": json.loads(r["exclude_hosts_json"] or "[]"),
-                "exclude_paths": json.loads(r["exclude_paths_json"] or "[]"),
-                "ban_duration_sec": int(r["ban_duration_sec"]),
-                "enabled": bool(r["enabled"]),
-                "dry_run": bool(r["dry_run"]),
+                "id": r.id,
+                "name": r.name,
+                "kind": r.kind,
+                "threshold": int(r.threshold),
+                "window_sec": int(r.window_sec),
+                "distinct_paths": bool(r.distinct_paths),
+                "ignore_static_assets": bool(r.ignore_static_assets),
+                "include_hosts": json.loads(r.include_hosts_json or "[]"),
+                "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
+                "exclude_paths": json.loads(r.exclude_paths_json or "[]"),
+                "action": (r.action or "ban"),
+                "challenge_difficulty": int(r.challenge_difficulty or 0),
+                "ban_duration_sec": int(r.ban_duration_sec),
+                "enabled": bool(r.enabled),
+                "dry_run": bool(r.dry_run),
             }
             for r in sc_rows
         ]
@@ -348,35 +374,98 @@ class SyncCache:
             if self._rules_gen == gen:
                 self._rules_dirty = False
 
+    def _ensure_pow_fresh(self) -> None:
+        with self._state_lock:
+            if not self._pow_dirty:
+                return
+            gen = self._pow_gen
+
+        settings = self._db.get_all_settings()
+
+        def _int_s(key: str, default: int, lo: int, hi: int) -> int:
+            try:
+                v = int(str(settings.get(key, default)).strip())
+            except (TypeError, ValueError):
+                v = default
+            return max(lo, min(hi, v))
+
+        with self._db.fairway_session() as session:
+            pol_rows = session.scalars(
+                select(PowPolicy).where(PowPolicy.enabled == 1).order_by(PowPolicy.id)
+            ).all()
+        policies: list[dict] = []
+        for r in pol_rows:
+            policies.append(
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "difficulty": max(1, min(8, int(r.difficulty or 4))),
+                    "include_hosts": json.loads(r.include_hosts_json or "[]"),
+                    "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
+                    "exempt_paths": json.loads(r.exempt_paths_json or "[]"),
+                    "exempt_user_agents": json.loads(r.exempt_user_agents_json or "[]"),
+                    "exempt_static_assets": bool(r.exempt_static_assets),
+                    "dry_run": bool(r.dry_run),
+                }
+            )
+
+        sync_pow = {
+            "secret": str(settings.get("pow_secret", "") or ""),
+            "default_difficulty": _int_s("pow_default_difficulty", 4, 1, 8),
+            "cookie_ttl_sec": _int_s("pow_cookie_ttl_sec", 86400, 60, 30 * 86400),
+            "challenge_ttl_sec": _int_s("pow_challenge_ttl_sec", 300, 30, 3600),
+            "page_title": str(settings.get("pow_page_title", "Verifying your browser") or "Verifying your browser")[:120],
+            "page_subtitle": str(
+                settings.get("pow_page_subtitle", "Automated anti-scraper check powered by Fairway.")
+                or "Automated anti-scraper check powered by Fairway."
+            )[:240],
+            "policies": policies,
+        }
+
+        with self._state_lock:
+            self._sync_pow = sync_pow
+            if self._pow_gen == gen:
+                self._pow_dirty = False
+
     def _load_collapsed_blocklists(
         self,
-    ) -> tuple[list[ipaddress.IPv4Network], list[ipaddress.IPv6Network]]:
-        conn = self._db.get_fairway_conn()
-        bl_rows = conn.execute(
-            """
-            SELECT be.target FROM blocklist_entries be
-            JOIN blocklists b ON b.id = be.blocklist_id
-            WHERE b.enabled = 1
-            """
-        ).fetchall()
+    ) -> tuple[
+        list[ipaddress.IPv4Network],
+        list[ipaddress.IPv6Network],
+        list[ipaddress.IPv4Network],
+        list[ipaddress.IPv6Network],
+    ]:
+        with self._db.fairway_session() as session:
+            bl_rows = session.execute(
+                select(BlocklistEntry.target, Blocklist.action)
+                .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
+                .where(Blocklist.enabled == 1)
+            ).mappings().all()
 
         bl_v4: list[ipaddress.IPv4Network] = []
         bl_v6: list[ipaddress.IPv6Network] = []
+        chal_v4: list[ipaddress.IPv4Network] = []
+        chal_v6: list[ipaddress.IPv6Network] = []
         for row in bl_rows:
             try:
                 net = ipaddress.ip_network(row["target"], strict=False)
             except ValueError:
                 continue
+            is_challenge = (row["action"] or "ban") == "challenge"
             if net.version == 4:
-                bl_v4.append(net)
+                (chal_v4 if is_challenge else bl_v4).append(net)
             else:
-                bl_v6.append(net)
+                (chal_v6 if is_challenge else bl_v6).append(net)
 
         if bl_v4:
             bl_v4 = list(ipaddress.collapse_addresses(bl_v4))
         if bl_v6:
             bl_v6 = list(ipaddress.collapse_addresses(bl_v6))
-        return bl_v4, bl_v6
+        if chal_v4:
+            chal_v4 = list(ipaddress.collapse_addresses(chal_v4))
+        if chal_v6:
+            chal_v6 = list(ipaddress.collapse_addresses(chal_v6))
+        return bl_v4, bl_v6, chal_v4, chal_v6
 
     def _build_snapshot_locked(self) -> SyncSnapshot:
         """Rebuild the pre-gzipped sync snapshot under _build_lock without blocking hot lookups."""
@@ -390,12 +479,15 @@ class SyncCache:
 
             self._ensure_allowlists_fresh()
             self._ensure_rules_fresh()
+            self._ensure_pow_fresh()
 
             if need_bl:
-                bl_v4, bl_v6 = self._load_collapsed_blocklists()
+                bl_v4, bl_v6, chal_v4, chal_v6 = self._load_collapsed_blocklists()
                 with self._state_lock:
                     self._bl_v4 = bl_v4
                     self._bl_v6 = bl_v6
+                    self._bl_chal_v4 = chal_v4
+                    self._bl_chal_v6 = chal_v6
                     if self._blocklists_gen == bl_gen:
                         self._blocklists_dirty = False
 
@@ -406,28 +498,31 @@ class SyncCache:
                 trusted_proxies = list(self._trusted_proxies)
                 cloudflare_proxies = list(self._cloudflare_proxies)
                 sync_url_rules = list(self._sync_url_rules)
+                sync_pow = dict(self._sync_pow)
                 cand_v4 = list(self._bl_v4)
                 cand_v6 = list(self._bl_v6)
+                cand_chal_v4 = list(self._bl_chal_v4)
+                cand_chal_v6 = list(self._bl_chal_v6)
 
-            conn = self._db.get_fairway_conn()
             now = int(time.time())
-            dec_rows = conn.execute(
-                """
-                SELECT target FROM decisions
-                WHERE action = 'ban' AND (expires_at = 0 OR expires_at > ?)
-                """,
-                (now,),
-            ).fetchall()
+            with self._db.fairway_session() as session:
+                dec_rows = session.execute(
+                    select(Decision.target, Decision.action).where(
+                        Decision.action.in_(("ban", "challenge")),
+                        or_(Decision.expires_at == 0, Decision.expires_at > now),
+                    )
+                ).mappings().all()
 
             for row in dec_rows:
                 try:
                     net = ipaddress.ip_network(row["target"], strict=False)
                 except ValueError:
                     continue
+                is_challenge = row["action"] == "challenge"
                 if net.version == 4:
-                    cand_v4.append(net)
+                    (cand_chal_v4 if is_challenge else cand_v4).append(net)
                 else:
-                    cand_v6.append(net)
+                    (cand_chal_v6 if is_challenge else cand_v6).append(net)
 
             if cand_v4:
                 cand_v4 = list(ipaddress.collapse_addresses(cand_v4))
@@ -437,6 +532,20 @@ class SyncCache:
                 cand_v6 = list(ipaddress.collapse_addresses(cand_v6))
                 cand_v6 = _subtract_allowlist(cand_v6, allow_v6)
                 cand_v6 = list(ipaddress.collapse_addresses(cand_v6)) if cand_v6 else []
+
+            # Subtract allowlists AND active hard bans from challenge ranges (ban supersedes challenge).
+            if cand_chal_v4:
+                cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4))
+                cand_chal_v4 = _subtract_allowlist(cand_chal_v4, allow_v4)
+                if cand_chal_v4 and cand_v4:
+                    cand_chal_v4 = _subtract_allowlist(cand_chal_v4, cand_v4)
+                cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4)) if cand_chal_v4 else []
+            if cand_chal_v6:
+                cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6))
+                cand_chal_v6 = _subtract_allowlist(cand_chal_v6, allow_v6)
+                if cand_chal_v6 and cand_v6:
+                    cand_chal_v6 = _subtract_allowlist(cand_chal_v6, cand_v6)
+                cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6)) if cand_chal_v6 else []
 
             ips: list[str] = []
             cidrs: list[str] = []
@@ -451,6 +560,19 @@ class SyncCache:
                 else:
                     cidrs.append(str(net))
 
+            challenge_ips: list[str] = []
+            challenge_cidrs: list[str] = []
+            for net in cand_chal_v4:
+                if net.prefixlen == 32:
+                    challenge_ips.append(str(net.network_address))
+                else:
+                    challenge_cidrs.append(str(net))
+            for net in cand_chal_v6:
+                if net.prefixlen == 128:
+                    challenge_ips.append(str(net.network_address))
+                else:
+                    challenge_cidrs.append(str(net))
+
             body_core = {
                 "trusted_proxies": trusted_proxies,
                 "cloudflare_proxies": cloudflare_proxies,
@@ -458,8 +580,11 @@ class SyncCache:
                 "decisions": {
                     "ips": ips,
                     "cidrs": cidrs,
+                    "challenge_ips": challenge_ips,
+                    "challenge_cidrs": challenge_cidrs,
                 },
                 "url_rules": sync_url_rules,
+                "pow": sync_pow,
             }
             core_bytes = json.dumps(body_core, separators=(",", ":"), sort_keys=True).encode("utf-8")
             digest = hashlib.sha256(core_bytes).hexdigest()[:8]
@@ -481,6 +606,9 @@ class SyncCache:
                     decision_ip_count=len(ips),
                     decision_cidr_count=len(cidrs),
                     url_rule_count=len(sync_url_rules),
+                    decision_challenge_ip_count=len(challenge_ips),
+                    decision_challenge_cidr_count=len(challenge_cidrs),
+                    pow_policy_count=len(sync_pow.get("policies", [])),
                 )
 
             with self._state_lock:
@@ -536,11 +664,10 @@ class SyncCache:
                 return self._bl_cidr_index
             gen = self._blocklists_gen
 
-        rows = (
-            self._db.get_fairway_conn()
-            .execute("SELECT blocklist_id, target, scope FROM blocklist_entries")
-            .fetchall()
-        )
+        with self._db.fairway_session() as session:
+            rows = session.execute(
+                select(BlocklistEntry.blocklist_id, BlocklistEntry.target, BlocklistEntry.scope)
+            ).mappings().all()
         index = BlocklistCIDRIndex.from_rows(rows)
         with self._state_lock:
             if self._blocklists_gen == gen:

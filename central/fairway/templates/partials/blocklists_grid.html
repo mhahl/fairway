@@ -189,6 +189,9 @@
           <div class="min-w-0">
             <h3 class="text-sm font-semibold truncate">{{ f.name }}</h3>
             <div class="flex flex-wrap items-center gap-1.5 mt-1">
+              {% if f.action == 'challenge' %}
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25" title="Matching IPs receive a Proof-of-Work challenge">PoW challenge</span>
+              {% endif %}
               {% if f.kind == 'geo_country' %}
               <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25" title="GeoIP Country Blocklist: {{ f.url }}">GeoIP: {{ f.url }}</span>
               {% elif f.kind == 'geo_asn' %}

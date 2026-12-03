@@ -1,0 +1,78 @@
+# Fairway Seed & Example Rules Library
+
+This directory is a ready-to-use, recursive `FAIRWAY_SEED_DIR` rule library covering modern web attack patterns, behavioral detection scenarios, Proof-of-Work (PoW) Shield policies, threat feeds, and allowlists.
+
+Fairway ships with **no hardcoded default rules**. On first boot (when the database configuration tables are empty), `fairway-central` recursively walks `FAIRWAY_SEED_DIR` in deterministic sorted order, validates **every** `.yaml`/`.yml` file (including Go RE2 regex compatibility) before writing anything, and commits the entire seed atomically. Subsequent edits made in the Web Console are preserved across restarts.
+
+## Directory Layout
+
+```text
+deploy/rules/
+├── allowlists/
+│   └── 01-private-and-loopback.yaml      # Loopback & RFC1918 allowlists (+ trusted_proxy template)
+├── blocklists/
+│   ├── 01-threat-feeds.yaml              # Spamhaus DROP, FireHOL L1, IPsum, Blocklist.de (+ opt-in feeds)
+│   └── 02-geo-and-asn-examples.yaml      # Opt-in GeoIP & bulk cloud/VPS ASN PoW challenges (disabled)
+├── pow/
+│   └── 01-pow-defaults-and-policies.yaml # Global PoW defaults, host/wildcard examples & Under Attack toggle
+├── scenarios/
+│   ├── 01-core-behavioral.yaml           # Core 404, auth brute-force, crawl, rate flood, 5xx & PoW abuse
+│   └── 02-strict-and-pow-escalation.yaml # Stricter host-scoped tiers & PoW-before-ban escalation (dry-run)
+└── url_rules/
+    ├── 01-secrets-and-recon.yaml         # .env/.git/CI secrets, DB backups, debug profilers, cloud IMDS SSRF
+    ├── 02-injection-and-rce.yaml         # Traversal/LFI, SQLi, XSS, OS cmd injection, SSTI/JNDI, NoSQLi, XXE/CRLF
+    ├── 03-cve-and-framework-traps.yaml   # Next.js CVE-2025-29927, Vite CVE-2025-30208, PHP/Java/VPN/K8s sprays
+    ├── 04-scanners-bots-and-ai.yaml      # Offensive scanners (ban) + AI/SEO/headless/CLI PoW challenges (dry-run)
+    └── 05-protocol-and-header-abuse.yaml # TRACE/CONNECT, X-Original-URL, X-Forwarded-Host, Range DoS, Referer
+```
+
+## Default Enforcement Posture
+
+| Pack | Default Posture | Rationale |
+|---|---|---|
+| `allowlists/01-private-and-loopback.yaml` | **Enabled** | Prevents internal health checks and LAN admin traffic from triggering bans. |
+| `blocklists/01-threat-feeds.yaml` | **6 live / 4 disabled** | Low-FP core feeds active; broader feeds opt-in after 24h impact preview. |
+| `blocklists/02-geo-and-asn-examples.yaml` | **Disabled (`enabled: false`)** | Opt-in ASN/country PoW challenges for operators who want them. |
+| `pow/01-pow-defaults-and-policies.yaml` | **Dry-Run / Disabled** | Host examples use placeholder domains; emergency catch-all is ready to toggle on. |
+| `scenarios/01-core-behavioral.yaml` | **Live (`dry_run: false`)** | Balanced fleet-wide behavioral thresholds across all 6 detector kinds. |
+| `scenarios/02-strict-and-pow-escalation.yaml` | **Dry-Run (`dry_run: true`)** | Tighter thresholds & PoW escalation to observe against your real traffic first. |
+| `url_rules/01` – `03`, `05` | **Live on high-confidence traps, Dry-Run on app-sensitive rules** | Exploit traps (`.env`, IMDS, CVE-2025-29927, VPN sprays, Log4Shell) ban immediately; Swagger/GraphiQL, `POST /wp-login.php`, static-site method guard, and method-override start in `dry_run: true`. |
+| `url_rules/04-scanners-bots-and-ai.yaml` | **Live on offensive scanners, Dry-Run on AI/SEO/headless/CLI PoW** | `sqlmap`/`nuclei`/`nikto` ban immediately; AI/SEO/headless/CLI challenges start in `dry_run: true` so API/webhook hosts can be excluded first. |
+
+## Usage
+
+### 1. Recursive First-Boot Seeding (Docker / Podman Compose)
+
+Mount your customized copy of `deploy/rules/` read-only into `fairway-central` and set `FAIRWAY_SEED_DIR`:
+
+```yaml
+services:
+  fairway-central:
+    image: ghcr.io/mhahl/fairway-central:latest
+    environment:
+      FAIRWAY_SEED_DIR: "/seed"
+    volumes:
+      - fairway_data:/data
+      - ./deploy/rules:/seed:ro,z
+```
+
+Tips:
+- **Add custom rules:** Drop your own files anywhere under the mounted directory (e.g., `deploy/rules/custom/my-app.yaml`). Hidden files and directories (starting with `.`) are skipped automatically.
+- **Omit a category:** Delete any file or subdirectory before first boot (for example, remove `blocklists/` if you manage feeds manually).
+- **Start completely blank:** Leave `FAIRWAY_SEED_DIR` unset.
+- **Single-file seeding:** `FAIRWAY_SEED_DIR` (or legacy `FAIRWAY_SEED_FILE`) also accepts a single `.yaml` file path.
+- **Container permissions:** `fairway-central` runs as non-root user `fairway`. If your host uses a restrictive umask (e.g. `027`), ensure your mounted seed directory is world-readable (`chmod -R a+rX ./deploy/rules`).
+
+### 2. Importing Individual Packs into an Existing Instance
+
+To add or update individual packs without resetting your database:
+
+1. Open the Web Console → **Rules & Scenarios** (or **PoW Shield** / **Blocklists**) → switch to **YAML**.
+2. Click **Load File** and select any file under `deploy/rules/`.
+3. Uncheck **Replace** to merge/upsert alongside existing rules, click **Validate & Diff**, then **Apply YAML**.
+
+### 3. Safe Rollout Checklist
+
+1. Replace placeholder hostnames (`git.example.com`, `auth.example.com`, `api.example.com`, `*.app.example.com`, `static.example.com`) with your real domains.
+2. Add your upstream reverse proxy CIDRs with `kind: trusted_proxy` in `allowlists/01-private-and-loopback.yaml` if Caddy sits behind another proxy.
+3. Observe `dry_run: true` rules in **Logs** and test edge cases with the **Live Rule Tester** before flipping `dry_run` off.

@@ -6,11 +6,13 @@ import secrets
 import time
 
 from flask import Flask, g, jsonify, request, session
+from sqlalchemy import func, or_, select
 
 from .api import EnrollRateLimiter, HeartbeatTracker, api_bp
 from .cache import SyncCache
 from .config import Config
 from .db import DatabaseManager
+from .models import Alert, Decision, Node, PowPolicy
 from .yaml_io import seed_if_empty
 
 logger = logging.getLogger(__name__)
@@ -22,9 +24,14 @@ def create_app(
     start_background: bool | None = None,
 ) -> Flask:
     cfg = config or Config.from_env()
-    db = DatabaseManager(cfg.data_dir, initial_enroll_token=cfg.enroll_token)
+    db = DatabaseManager(
+        cfg.data_dir,
+        initial_enroll_token=cfg.enroll_token,
+        database_url=cfg.database_url,
+        logs_database_url=cfg.logs_database_url,
+    )
     cache = SyncCache(db)
-    seed_if_empty(db, cfg.seed_file, cache=cache)
+    seed_if_empty(db, cfg.seed_dir, cache=cache)
 
     geoip = None
     notifier = None
@@ -146,16 +153,33 @@ def create_app(
         initials = (admin_user[:2] if admin_user else "AD").upper()
         now = int(time.time())
 
-        conn = db.get_fairway_conn()
-        alerts_24h = conn.execute(
-            "SELECT COUNT(*) FROM alerts WHERE created_at >= ?", (now - 86400,)
-        ).fetchone()[0]
-        active_decisions = conn.execute(
-            "SELECT COUNT(*) FROM decisions WHERE action = 'ban' AND (expires_at = 0 OR expires_at > ?)",
-            (now,),
-        ).fetchone()[0]
-
-        nodes_rows = conn.execute("SELECT id, status, last_seen FROM nodes").fetchall()
+        with db.fairway_session() as session_db:
+            alerts_24h = (
+                session_db.scalar(
+                    select(func.count()).select_from(Alert).where(Alert.created_at >= now - 86400)
+                )
+                or 0
+            )
+            active_decisions = (
+                session_db.scalar(
+                    select(func.count())
+                    .select_from(Decision)
+                    .where(
+                        Decision.action.in_(("ban", "challenge")),
+                        or_(Decision.expires_at == 0, Decision.expires_at > now),
+                    )
+                )
+                or 0
+            )
+            active_pow_policies = (
+                session_db.scalar(
+                    select(func.count()).select_from(PowPolicy).where(PowPolicy.enabled == 1)
+                )
+                or 0
+            )
+            nodes_rows = session_db.execute(
+                select(Node.id, Node.status, Node.last_seen)
+            ).mappings().all()
         overlay = heartbeats.get_overlay()
         active_nodes = 0
         online_nodes = 0
@@ -182,6 +206,7 @@ def create_app(
             "fleet_etag": cache.get_etag(rebuild=False),
             "nav_alerts_24h": alerts_24h,
             "nav_decisions_active": active_decisions,
+            "nav_pow_policies_active": active_pow_policies,
             "nav_online_nodes": online_nodes,
             "nav_total_nodes": active_nodes,
             "fleet_has_stale": stale_or_offline,

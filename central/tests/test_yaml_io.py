@@ -12,13 +12,15 @@ def test_yaml_export_import_roundtrip(fairway_ctx):
     assert "spamhaus_drop_v4" in exported
     assert "rule_env_probe" in exported
     assert "http_404_probing" in exported
+    assert "http_pow_abuse" in exported
     assert "127.0.0.1/32" in exported
 
     counts = import_yaml(db, exported, cache=cache, replace=True)
-    assert counts["blocklists"] == 8
-    assert counts["url_rules"] == 4
-    assert counts["scenarios"] == 5
+    assert counts["blocklists"] >= 8
+    assert counts["url_rules"] >= 20
+    assert counts["scenarios"] >= 6
     assert counts["allowlists"] == 5
+    assert counts["pow_policies"] >= 3
 
     # Re-exporting produces identical YAML
     assert export_yaml(db) == exported

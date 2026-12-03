@@ -143,6 +143,13 @@
                 <span class="text-[10px] text-base-content/45 ml-1">({{ n.block_rate }}%)</span>
                 {% endif %}
               </div>
+              {% if n.total_challenged > 0 %}
+              <div class="mt-0.5">
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25" title="PoW challenges issued by this edge node">
+                  {{ n.total_challenged|fmt_num }} PoW
+                </span>
+              </div>
+              {% endif %}
               {% if n.total_dropped > 0 %}
               <div class="mt-0.5">
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25" title="Access events dropped because the edge buffer filled">

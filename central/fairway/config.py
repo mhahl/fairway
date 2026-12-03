@@ -19,7 +19,7 @@ def allow_private_feeds_enabled() -> bool:
 @dataclass(frozen=True)
 class Config:
     data_dir: str
-    seed_file: str
+    seed_dir: str
     public_url: str
     oidc_issuer_url: str
     oidc_client_id: str
@@ -32,18 +32,29 @@ class Config:
     enroll_token: str
     disable_background: bool
     allow_private_feeds: bool = False
+    database_url: str = ""
+    logs_database_url: str = ""
+
+    @property
+    def seed_file(self) -> str:
+        """Backward-compatible alias for seed_dir (accepts either directory or file path)."""
+        return self.seed_dir
 
     @classmethod
     def from_env(cls, overrides: dict | None = None) -> "Config":
         overrides = overrides or {}
-        default_seed = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "seed", "defaults.yaml")
-        )
+        if "seed_dir" in overrides:
+            seed_path = str(overrides["seed_dir"] or "")
+        elif "seed_file" in overrides:
+            seed_path = str(overrides["seed_file"] or "")
+        else:
+            seed_path = (
+                os.environ.get("FAIRWAY_SEED_DIR", "").strip()
+                or os.environ.get("FAIRWAY_SEED_FILE", "").strip()
+            )
         return cls(
             data_dir=overrides.get("data_dir", os.environ.get("FAIRWAY_DATA_DIR", "/data")),
-            seed_file=overrides.get(
-                "seed_file", os.environ.get("FAIRWAY_SEED_FILE", default_seed)
-            ),
+            seed_dir=seed_path,
             public_url=overrides.get(
                 "public_url", os.environ.get("FAIRWAY_PUBLIC_URL", "http://localhost:5000")
             ).rstrip("/"),
@@ -84,4 +95,13 @@ class Config:
                     "allow_private_feeds", _env_bool("FAIRWAY_ALLOW_PRIVATE_FEEDS", False)
                 )
             ),
+            database_url=str(
+                overrides.get("database_url", os.environ.get("FAIRWAY_DATABASE_URL", "")) or ""
+            ).strip(),
+            logs_database_url=str(
+                overrides.get(
+                    "logs_database_url", os.environ.get("FAIRWAY_LOGS_DATABASE_URL", "")
+                )
+                or ""
+            ).strip(),
         )

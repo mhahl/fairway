@@ -2,9 +2,11 @@ package fairway
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,13 +37,16 @@ type App struct {
 	credsMu sync.RWMutex
 	creds   *Credentials
 
-	state         atomic.Pointer[MatcherState]
-	localBans     *localBanCache
-	nodeBlocked   atomic.Bool
-	blockedDelta  atomic.Int64
-	requestsDelta atomic.Int64
-	droppedEvents atomic.Int64
-	eventsCh      chan AccessEvent
+	state              atomic.Pointer[MatcherState]
+	localBans          *localBanCache
+	powReplay          *powReplayCache
+	ephemeralPowSecret []byte
+	nodeBlocked        atomic.Bool
+	blockedDelta       atomic.Int64
+	challengedDelta    atomic.Int64
+	requestsDelta      atomic.Int64
+	droppedEvents      atomic.Int64
+	eventsCh           chan AccessEvent
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -71,6 +76,9 @@ func (a *App) Provision(ctx caddy.Context) error {
 		},
 	}
 	a.localBans = newLocalBanCache(localInstantBanTTL)
+	a.powReplay = newPowReplayCache()
+	a.ephemeralPowSecret = make([]byte, 32)
+	_, _ = rand.Read(a.ephemeralPowSecret)
 	a.eventsCh = make(chan AccessEvent, eventQueueCapacity)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 
@@ -156,10 +164,14 @@ func (a *App) clearCredentialsIfMatching(usedAPIKey string) {
 
 // Middleware is the per-site Caddy HTTP handler delegating to the shared Fairway App.
 type Middleware struct {
-	DryRun   bool `json:"dry_run,omitempty"`
-	Disabled bool `json:"disabled,omitempty"`
+	DryRun              bool     `json:"dry_run,omitempty"`
+	Disabled            bool     `json:"disabled,omitempty"`
+	Challenge           bool     `json:"challenge,omitempty"`
+	ChallengeDifficulty int      `json:"challenge_difficulty,omitempty"`
+	ExemptPaths         []string `json:"exempt_paths,omitempty"`
 
-	app *App
+	app                 *App
+	compiledExemptPaths []string
 }
 
 // CaddyModule returns the Caddy module information.
@@ -184,8 +196,37 @@ func (m *Middleware) Provision(ctx caddy.Context) error {
 		return fmt.Errorf("fairway app has unexpected type %T", appRaw)
 	}
 	m.app = app
+	m.compiledExemptPaths = m.buildExemptPaths()
 	m.app.ensureStarted()
 	return nil
+}
+
+func (m *Middleware) buildExemptPaths() []string {
+	seen := make(map[string]struct{}, len(defaultPowExemptPaths)+len(m.ExemptPaths))
+	out := make([]string, 0, len(defaultPowExemptPaths)+len(m.ExemptPaths))
+	for _, p := range defaultPowExemptPaths {
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	for _, raw := range m.ExemptPaths {
+		clean := strings.ToLower(strings.TrimSpace(raw))
+		if clean == "" {
+			continue
+		}
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	return out
+}
+
+func (m *Middleware) getExemptPaths() []string {
+	if len(m.compiledExemptPaths) > 0 {
+		return m.compiledExemptPaths
+	}
+	return m.buildExemptPaths()
 }
 
 const acmeChallengePrefix = "/.well-known/acme-challenge/"
@@ -287,36 +328,158 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				return nil
 			}
 			action = "dry_run_block"
-		} else if state != nil {
+		}
+	}
+
+	// Internal PoW verification endpoint (hard-banned IPs were already blocked above).
+	if r.URL.Path == powVerifyPath {
+		a.handlePowVerify(w, r, state, clientIP, clientIPStr, host, ua, nowUnix)
+		return nil
+	}
+
+	if !allowlisted && action != "dry_run_block" {
+		powCfg, powSecret := a.activePowConfig(state)
+		needChallenge := false
+		dryRunChallenge := false
+		reqDifficulty := 0
+		challengeRuleID := ""
+
+		if state != nil {
 			if rule, matched := state.MatchURLRule(r); matched {
-				shouldBlock := (rule.Action == "instant_ban" || rule.Action == "block_and_count") &&
-					!rule.DryRun && !effectiveDryRun
-				if shouldBlock {
-					if rule.Action == "instant_ban" && clientIP.IsValid() && a.localBans != nil {
-						a.localBans.Add(clientIP, nowUnix)
+				if rule.Action == "instant_ban" || rule.Action == "block_and_count" {
+					if !rule.DryRun && !effectiveDryRun {
+						if rule.Action == "instant_ban" && clientIP.IsValid() && a.localBans != nil {
+							a.localBans.Add(clientIP, nowUnix)
+						}
+						refID := newRefID()
+						writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+						a.blockedDelta.Add(1)
+						a.enqueueEvent(AccessEvent{
+							Ts:        nowUnix,
+							IP:        clientIPStr,
+							Host:      evHost,
+							Method:    r.Method,
+							Path:      evPath,
+							Query:     evQuery,
+							Status:    a.cfg.BlockStatus,
+							LatencyMs: 0,
+							UA:        evUA,
+							RuleID:    rule.ID,
+							Action:    "blocked",
+							RefID:     refID,
+						})
+						return nil
 					}
-					refID := newRefID()
-					writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
-					a.blockedDelta.Add(1)
-					a.enqueueEvent(AccessEvent{
-						Ts:        nowUnix,
-						IP:        clientIPStr,
-						Host:      evHost,
-						Method:    r.Method,
-						Path:      evPath,
-						Query:     evQuery,
-						Status:    a.cfg.BlockStatus,
-						LatencyMs: 0,
-						UA:        evUA,
-						RuleID:    rule.ID,
-						Action:    "blocked",
-						RefID:     refID,
-					})
-					return nil
+					matchedRuleID = rule.ID
+					action = "dry_run_rule"
+				} else if rule.Action == "challenge" {
+					ruleDiff := clampPowDifficulty(rule.ChallengeDifficulty, powCfg.DefaultDifficulty)
+					if !rule.DryRun && !effectiveDryRun {
+						needChallenge = true
+						if ruleDiff > reqDifficulty {
+							reqDifficulty = ruleDiff
+						}
+						challengeRuleID = rule.ID
+					} else {
+						dryRunChallenge = true
+						matchedRuleID = rule.ID
+					}
+				} else {
+					matchedRuleID = rule.ID
+					action = "dry_run_rule"
 				}
-				matchedRuleID = rule.ID
-				action = "dry_run_rule"
 			}
+
+			if clientIP.IsValid() && state.IsChallenged(clientIP) {
+				if !effectiveDryRun {
+					needChallenge = true
+					if powCfg.DefaultDifficulty > reqDifficulty {
+						reqDifficulty = powCfg.DefaultDifficulty
+					}
+					if challengeRuleID == "" {
+						challengeRuleID = "decision_challenge"
+					}
+				} else {
+					dryRunChallenge = true
+				}
+			}
+
+			polMatched, polExempt, polDryRun, polDiff, polID := state.MatchPowPolicy(r, host)
+			if polMatched {
+				if !polExempt {
+					if !polDryRun && !effectiveDryRun {
+						needChallenge = true
+						if polDiff > reqDifficulty {
+							reqDifficulty = polDiff
+						}
+						if challengeRuleID == "" {
+							challengeRuleID = polID
+						}
+					} else {
+						dryRunChallenge = true
+						if matchedRuleID == "" {
+							matchedRuleID = polID
+						}
+					}
+				}
+			} else if m.Challenge {
+				if !isPowExemptByLists(r, true, m.getExemptPaths(), nil) {
+					cDiff := clampPowDifficulty(m.ChallengeDifficulty, powCfg.DefaultDifficulty)
+					if !effectiveDryRun {
+						needChallenge = true
+						if cDiff > reqDifficulty {
+							reqDifficulty = cDiff
+						}
+						if challengeRuleID == "" {
+							challengeRuleID = "caddyfile_challenge"
+						}
+					} else {
+						dryRunChallenge = true
+						if matchedRuleID == "" {
+							matchedRuleID = "caddyfile_challenge"
+						}
+					}
+				}
+			}
+		} else if m.Challenge {
+			if !isPowExemptByLists(r, true, m.getExemptPaths(), nil) {
+				cDiff := clampPowDifficulty(m.ChallengeDifficulty, powCfg.DefaultDifficulty)
+				if !effectiveDryRun {
+					needChallenge = true
+					reqDifficulty = cDiff
+					challengeRuleID = "caddyfile_challenge"
+				} else {
+					dryRunChallenge = true
+					matchedRuleID = "caddyfile_challenge"
+				}
+			}
+		}
+
+		if needChallenge {
+			reqDifficulty = clampPowDifficulty(reqDifficulty, powCfg.DefaultDifficulty)
+			if !verifyPowCookie(r, powSecret, host, ua, clientIP, reqDifficulty, nowUnix) {
+				refID := newRefID()
+				chal := issuePowChallenge(powSecret, reqDifficulty, powCfg.ChallengeTTLSec, host, ua, clientIP, nowUnix)
+				statusCode := writePowChallengeResponse(w, r, powCfg, chal, reqDifficulty, refID)
+				a.challengedDelta.Add(1)
+				a.enqueueEvent(AccessEvent{
+					Ts:        nowUnix,
+					IP:        clientIPStr,
+					Host:      evHost,
+					Method:    r.Method,
+					Path:      evPath,
+					Query:     evQuery,
+					Status:    statusCode,
+					LatencyMs: 0,
+					UA:        evUA,
+					RuleID:    challengeRuleID,
+					Action:    "challenge_issued",
+					RefID:     refID,
+				})
+				return nil
+			}
+		} else if dryRunChallenge && action == "allow" {
+			action = "dry_run_challenge"
 		}
 	}
 
@@ -362,7 +525,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	return err
 }
 
-// UnmarshalCaddyfile parses `fairway [dry_run|off]`.
+// UnmarshalCaddyfile parses `fairway [dry_run|off|challenge]` and block subdirectives.
 func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	for d.Next() {
 		if d.NextArg() {
@@ -371,6 +534,15 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				m.DryRun = true
 			case "off":
 				m.Disabled = true
+			case "challenge":
+				m.Challenge = true
+				if d.NextArg() {
+					diff, err := strconv.Atoi(d.Val())
+					if err != nil || diff < minPowDifficulty || diff > maxPowDifficulty {
+						return d.Errf("fairway challenge difficulty must be between %d and %d", minPowDifficulty, maxPowDifficulty)
+					}
+					m.ChallengeDifficulty = diff
+				}
 			default:
 				return d.ArgErr()
 			}
@@ -384,6 +556,24 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				m.DryRun = true
 			case "off":
 				m.Disabled = true
+			case "challenge":
+				m.Challenge = true
+				if d.NextArg() {
+					diff, err := strconv.Atoi(d.Val())
+					if err != nil || diff < minPowDifficulty || diff > maxPowDifficulty {
+						return d.Errf("fairway challenge difficulty must be between %d and %d", minPowDifficulty, maxPowDifficulty)
+					}
+					m.ChallengeDifficulty = diff
+				}
+				if d.NextArg() {
+					return d.ArgErr()
+				}
+			case "exempt_path":
+				args := d.RemainingArgs()
+				if len(args) == 0 {
+					return d.ArgErr()
+				}
+				m.ExemptPaths = append(m.ExemptPaths, args...)
 			default:
 				return d.Errf("unrecognized fairway subdirective %q", d.Val())
 			}

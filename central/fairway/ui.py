@@ -8,7 +8,6 @@ import os
 import posixpath
 import re
 import secrets
-import sqlite3
 import tempfile
 import time
 from typing import Any
@@ -26,8 +25,23 @@ from flask import (
     send_file,
     url_for,
 )
+from sqlalchemy import BigInteger, case, cast, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from .engine import host_matches_patterns
+from .models import (
+    AccessLog,
+    Alert,
+    Allowlist,
+    Blocklist,
+    BlocklistEntry,
+    Decision,
+    Node,
+    PowPolicy,
+    Scenario,
+    Setting,
+    URLRule,
+)
 from .feeds import (
     CF_AUTO_NOTE,
     VALID_FEED_FORMATS,
@@ -41,18 +55,23 @@ from .feeds import (
     sync_cloudflare_ips,
 )
 from .yaml_io import (
+    DEFAULT_POW_EXEMPT_PATHS,
     HEADER_NAME_RE,
+    VALID_BLOCKLIST_ACTIONS,
     VALID_HTTP_METHODS,
     VALID_MATCH_TYPES,
     VALID_RULE_ACTIONS,
+    VALID_SCENARIO_ACTIONS,
     VALID_SCENARIO_KINDS,
     VALID_TARGETS,
     default_catalog_path,
     default_presets_dir,
     dump_blocklist_yaml,
+    dump_pow_policy_yaml,
     dump_scenario_yaml,
     dump_url_rule_yaml,
     export_blocklists_yaml,
+    export_pow_yaml,
     export_rules_yaml as dump_rules_only_yaml,
     export_yaml,
     import_yaml,
@@ -61,6 +80,7 @@ from .yaml_io import (
     list_blocklist_catalog,
     list_preset_packs,
     upsert_blocklist_from_yaml,
+    upsert_pow_policy_from_yaml,
     upsert_scenario_from_yaml,
     upsert_url_rule_from_yaml,
     validate_re2_regex,
@@ -223,6 +243,11 @@ def domain_of(url: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _model_dict(obj: Any) -> dict[str, Any]:
+    """Convert a SQLAlchemy ORM instance into a plain dict of column attributes."""
+    return {col.key: getattr(obj, col.key) for col in obj.__table__.columns}
+
+
 @ui_bp.get("/search")
 def global_search():
     q = request.args.get("q", "").strip()
@@ -230,15 +255,15 @@ def global_search():
         return redirect(url_for("ui.overview"))
     if q.startswith("fw-"):
         return redirect(url_for("ui.logs", q=q))
-    db = _ctx()["db"].get_fairway_conn()
-    has_dec = db.execute("SELECT 1 FROM decisions WHERE target = ? LIMIT 1", (q,)).fetchone()
-    if has_dec:
-        return redirect(url_for("ui.decisions", q=q))
-    has_alert = db.execute(
-        "SELECT 1 FROM alerts WHERE ip = ? OR host = ? LIMIT 1", (q, q)
-    ).fetchone()
-    if has_alert:
-        return redirect(url_for("ui.alerts", q=q))
+    with _ctx()["db"].fairway_session() as session:
+        has_dec = session.scalar(select(Decision.id).where(Decision.target == q).limit(1))
+        if has_dec is not None:
+            return redirect(url_for("ui.decisions", q=q))
+        has_alert = session.scalar(
+            select(Alert.id).where(or_(Alert.ip == q, Alert.host == q)).limit(1)
+        )
+        if has_alert is not None:
+            return redirect(url_for("ui.alerts", q=q))
     return redirect(url_for("ui.logs", q=q))
 
 
@@ -250,41 +275,122 @@ def global_search():
 def _overview_data(range_key: str) -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
-    s_conn = db.get_fairway_conn()
-    l_conn = db.get_logs_conn()
     now = int(time.time())
     window_sec = RANGE_SECONDS.get(range_key, 86400)
     since = now - window_sec
 
-    active_bans = s_conn.execute(
-        "SELECT COUNT(*) FROM decisions WHERE action = 'ban' AND (expires_at = 0 OR expires_at > ?)",
-        (now,),
-    ).fetchone()[0]
-    blocklist_cidrs = s_conn.execute(
-        """
-        SELECT COALESCE(SUM(entry_count), 0) FROM blocklists WHERE enabled = 1
-        """
-    ).fetchone()[0]
-    alerts_count = s_conn.execute(
-        "SELECT COUNT(*) FROM alerts WHERE created_at >= ?", (since,)
-    ).fetchone()[0]
+    with db.fairway_session() as session:
+        active_bans = (
+            session.scalar(
+                select(func.count())
+                .select_from(Decision)
+                .where(
+                    Decision.action == "ban",
+                    or_(Decision.expires_at == 0, Decision.expires_at > now),
+                )
+            )
+            or 0
+        )
+        active_challenges = (
+            session.scalar(
+                select(func.count())
+                .select_from(Decision)
+                .where(
+                    Decision.action == "challenge",
+                    or_(Decision.expires_at == 0, Decision.expires_at > now),
+                )
+            )
+            or 0
+        )
+        blocklist_cidrs = int(
+            session.scalar(
+                select(func.coalesce(func.sum(Blocklist.entry_count), 0)).where(
+                    Blocklist.enabled == 1
+                )
+            )
+            or 0
+        )
+        alerts_count = (
+            session.scalar(
+                select(func.count()).select_from(Alert).where(Alert.created_at >= since)
+            )
+            or 0
+        )
+        node_rows = session.execute(
+            select(Node.id, Node.status, Node.last_seen)
+        ).mappings().all()
+        sc_count = func.count().label("count")
+        top_scenarios = [
+            dict(r)
+            for r in session.execute(
+                select(
+                    Alert.scenario,
+                    sc_count,
+                    func.coalesce(func.sum(Alert.events_count), 0).label("events"),
+                )
+                .where(Alert.created_at >= since)
+                .group_by(Alert.scenario)
+                .order_by(sc_count.desc())
+                .limit(6)
+            ).mappings().all()
+        ]
 
-    log_stats = l_conn.execute(
-        """
-        SELECT
-            COUNT(*) AS total,
-            SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
-        FROM access_logs WHERE ts >= ?
-        """,
-        (since,),
-    ).fetchone()
-    total_reqs = int(log_stats["total"] or 0)
-    blocked_reqs = int(log_stats["blocked"] or 0)
+    with db.logs_session() as l_session:
+        log_stats = l_session.execute(
+            select(
+                func.count().label("total"),
+                func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+                func.sum(case((AccessLog.action == "challenge_issued", 1), else_=0)).label(
+                    "challenged"
+                ),
+                func.sum(case((AccessLog.action == "challenge_passed", 1), else_=0)).label(
+                    "challenged_passed"
+                ),
+            ).where(AccessLog.ts >= since)
+        ).mappings().first()
+        hits_col = func.count().label("hits")
+        top_ips = [
+            dict(r)
+            for r in l_session.execute(
+                select(
+                    AccessLog.ip,
+                    func.max(AccessLog.country).label("country"),
+                    hits_col,
+                )
+                .where(
+                    AccessLog.ts >= since,
+                    AccessLog.action.in_(("blocked", "dry_run_block", "dry_run_rule")),
+                )
+                .group_by(AccessLog.ip)
+                .order_by(hits_col.desc())
+                .limit(6)
+            ).mappings().all()
+        ]
+        host_expr = func.coalesce(func.nullif(AccessLog.host, ""), "(no host)")
+        total_col = func.count().label("total")
+        top_hosts = [
+            dict(r)
+            for r in l_session.execute(
+                select(
+                    host_expr.label("host"),
+                    total_col,
+                    func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+                )
+                .where(AccessLog.ts >= since)
+                .group_by(host_expr)
+                .order_by(total_col.desc())
+                .limit(6)
+            ).mappings().all()
+        ]
+
+    total_reqs = int((log_stats["total"] if log_stats else 0) or 0)
+    blocked_reqs = int((log_stats["blocked"] if log_stats else 0) or 0)
+    challenged_reqs = int((log_stats["challenged"] if log_stats else 0) or 0)
+    challenged_passed = int((log_stats["challenged_passed"] if log_stats else 0) or 0)
     block_rate = round((blocked_reqs / total_reqs) * 100, 1) if total_reqs > 0 else 0.0
 
     # Nodes online ratio (using live heartbeat overlay)
     overlay = ctx["heartbeats"].get_overlay()
-    node_rows = s_conn.execute("SELECT id, status, last_seen FROM nodes").fetchall()
     active_nodes = 0
     online_nodes = 0
     for nr in node_rows:
@@ -297,21 +403,6 @@ def _overview_data(range_key: str) -> dict[str, Any]:
         if ls > 0 and (now - ls) < 60:
             online_nodes += 1
 
-    # Intelligence strip
-    top_ips = [
-        dict(r)
-        for r in l_conn.execute(
-            """
-            SELECT ip, MAX(country) AS country, COUNT(*) AS hits
-            FROM access_logs
-            WHERE ts >= ? AND action IN ('blocked', 'dry_run_block', 'dry_run_rule')
-            GROUP BY ip
-            ORDER BY hits DESC
-            LIMIT 6
-            """,
-            (since,),
-        ).fetchall()
-    ]
     geoip = ctx.get("geoip")
     max_ip_hits = max((r["hits"] for r in top_ips), default=1)
     for row in top_ips:
@@ -323,46 +414,16 @@ def _overview_data(range_key: str) -> dict[str, Any]:
             row["asn_org"] = ""
         row["pct"] = max(8, int((row["hits"] / max_ip_hits) * 100))
 
-    top_scenarios = [
-        dict(r)
-        for r in s_conn.execute(
-            """
-            SELECT scenario, COUNT(*) AS count, COALESCE(SUM(events_count), 0) AS events
-            FROM alerts
-            WHERE created_at >= ?
-            GROUP BY scenario
-            ORDER BY count DESC
-            LIMIT 6
-            """,
-            (since,),
-        ).fetchall()
-    ]
-
-    top_hosts = [
-        dict(r)
-        for r in l_conn.execute(
-            """
-            SELECT
-                COALESCE(NULLIF(host, ''), '(no host)') AS host,
-                COUNT(*) AS total,
-                SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
-            FROM access_logs
-            WHERE ts >= ?
-            GROUP BY host
-            ORDER BY total DESC
-            LIMIT 6
-            """,
-            (since,),
-        ).fetchall()
-    ]
-
     return {
         "range_key": range_key,
         "active_bans": active_bans,
+        "active_challenges": active_challenges,
         "blocklist_cidrs": blocklist_cidrs,
         "alerts_count": alerts_count,
         "total_reqs": total_reqs,
         "blocked_reqs": blocked_reqs,
+        "challenged_reqs": challenged_reqs,
+        "challenged_passed": challenged_passed,
         "block_rate": block_rate,
         "online_nodes": online_nodes,
         "active_nodes": active_nodes,
@@ -395,9 +456,7 @@ def ui_timeline():
     range_key = request.args.get("range", "24h")
     if range_key not in RANGE_SECONDS:
         range_key = "24h"
-    ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
-    l_conn = ctx["db"].get_logs_conn()
+    db = _ctx()["db"]
     now = int(time.time())
 
     if range_key == "1h":
@@ -414,42 +473,46 @@ def ui_timeline():
     ]
     total_series = [0] * buckets
     blocked_series = [0] * buckets
+    challenged_series = [0] * buckets
     alert_series = [0] * buckets
 
-    for r in l_conn.execute(
-        """
-        SELECT ((ts - ?) / ?) AS b,
-               COUNT(*) AS total,
-               SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
-        FROM access_logs
-        WHERE ts >= ?
-        GROUP BY b
-        """,
-        (start, step, start),
-    ).fetchall():
-        idx = int(r["b"])
-        if 0 <= idx < buckets:
-            total_series[idx] = int(r["total"] or 0)
-            blocked_series[idx] = int(r["blocked"] or 0)
+    log_bucket = cast((AccessLog.ts - start) / step, BigInteger)
+    with db.logs_session() as l_session:
+        for r in l_session.execute(
+            select(
+                log_bucket.label("b"),
+                func.count().label("total"),
+                func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+                func.sum(case((AccessLog.action == "challenge_issued", 1), else_=0)).label(
+                    "challenged"
+                ),
+            )
+            .where(AccessLog.ts >= start)
+            .group_by(log_bucket)
+        ).mappings().all():
+            idx = int(r["b"])
+            if 0 <= idx < buckets:
+                total_series[idx] = int(r["total"] or 0)
+                blocked_series[idx] = int(r["blocked"] or 0)
+                challenged_series[idx] = int(r["challenged"] or 0)
 
-    for r in s_conn.execute(
-        """
-        SELECT ((created_at - ?) / ?) AS b, COUNT(*) AS cnt
-        FROM alerts
-        WHERE created_at >= ?
-        GROUP BY b
-        """,
-        (start, step, start),
-    ).fetchall():
-        idx = int(r["b"])
-        if 0 <= idx < buckets:
-            alert_series[idx] = int(r["cnt"] or 0)
+    alert_bucket = cast((Alert.created_at - start) / step, BigInteger)
+    with db.fairway_session() as s_session:
+        for r in s_session.execute(
+            select(alert_bucket.label("b"), func.count().label("cnt"))
+            .where(Alert.created_at >= start)
+            .group_by(alert_bucket)
+        ).mappings().all():
+            idx = int(r["b"])
+            if 0 <= idx < buckets:
+                alert_series[idx] = int(r["cnt"] or 0)
 
     return jsonify(
         {
             "labels": labels,
             "total": total_series,
             "blocked": blocked_series,
+            "challenged": challenged_series,
             "alerts": alert_series,
         }
     )
@@ -461,54 +524,57 @@ def ui_timeline():
 
 
 def _query_alerts():
-    s_conn = _ctx()["db"].get_fairway_conn()
+    db = _ctx()["db"]
     q = request.args.get("q", "").strip()
     node = request.args.get("node", "").strip()
     range_key = request.args.get("range", "24h")
     active_only = request.args.get("active_only", "") in ("1", "true", "on")
     now = int(time.time())
 
-    where = ["1=1"]
-    params: list[Any] = []
+    stmt = (
+        select(
+            Alert,
+            Decision.expires_at.label("decision_expires_at"),
+            Decision.id.label("active_decision_id"),
+        )
+        .outerjoin(Decision, Decision.id == Alert.decision_id)
+        .order_by(Alert.created_at.desc(), Alert.id.desc())
+        .limit(200)
+    )
     if range_key in RANGE_SECONDS:
-        where.append("a.created_at >= ?")
-        params.append(now - RANGE_SECONDS[range_key])
+        stmt = stmt.where(Alert.created_at >= now - RANGE_SECONDS[range_key])
     if node:
-        where.append("a.node_name = ?")
-        params.append(node)
+        stmt = stmt.where(Alert.node_name == node)
     if q:
         like = f"%{q}%"
-        where.append(
-            "(a.ip LIKE ? OR a.host LIKE ? OR a.scenario LIKE ? OR a.ref_ids_json LIKE ? OR a.asn_org LIKE ?)"
+        stmt = stmt.where(
+            or_(
+                Alert.ip.ilike(like),
+                Alert.host.ilike(like),
+                Alert.scenario.ilike(like),
+                Alert.ref_ids_json.ilike(like),
+                Alert.asn_org.ilike(like),
+            )
         )
-        params.extend([like, like, like, like, like])
     if active_only:
-        where.append("d.id IS NOT NULL AND (d.expires_at = 0 OR d.expires_at > ?)")
-        params.append(now)
+        stmt = stmt.where(
+            Decision.id.is_not(None),
+            or_(Decision.expires_at == 0, Decision.expires_at > now),
+        )
 
-    rows = s_conn.execute(
-        f"""
-        SELECT a.*, d.expires_at AS decision_expires_at, d.id AS active_decision_id
-        FROM alerts a
-        LEFT JOIN decisions d ON d.id = a.decision_id
-        WHERE {' AND '.join(where)}
-        ORDER BY a.created_at DESC, a.id DESC
-        LIMIT 200
-        """,
-        params,
-    ).fetchall()
+    with db.fairway_session() as session:
+        rows = session.execute(stmt).all()
+        nodes = list(session.scalars(select(Node.name).order_by(Node.name)).all())
 
     alerts = []
-    for r in rows:
-        item = dict(r)
+    for alert_obj, dec_exp, active_dec_id in rows:
+        item = _model_dict(alert_obj)
+        item["decision_expires_at"] = dec_exp
+        item["active_decision_id"] = active_dec_id
         item["sample_urls"] = json.loads(item["sample_urls_json"] or "[]")
         item["ref_ids"] = json.loads(item["ref_ids_json"] or "[]")
         alerts.append(item)
 
-    nodes = [
-        r["name"]
-        for r in s_conn.execute("SELECT name FROM nodes ORDER BY name").fetchall()
-    ]
     return {
         "alerts": alerts,
         "nodes": nodes,
@@ -534,19 +600,25 @@ def partial_alerts_table():
 
 @ui_bp.get("/partials/alerts/<int:alert_id>")
 def partial_alert_drawer(alert_id: int):
-    s_conn = _ctx()["db"].get_fairway_conn()
-    row = s_conn.execute(
-        """
-        SELECT a.*, d.expires_at AS decision_expires_at, d.offense_count, d.reason AS decision_reason
-        FROM alerts a
-        LEFT JOIN decisions d ON d.id = a.decision_id
-        WHERE a.id = ?
-        """,
-        (alert_id,),
-    ).fetchone()
+    db = _ctx()["db"]
+    with db.fairway_session() as session:
+        row = session.execute(
+            select(
+                Alert,
+                Decision.expires_at.label("decision_expires_at"),
+                Decision.offense_count,
+                Decision.reason.label("decision_reason"),
+            )
+            .outerjoin(Decision, Decision.id == Alert.decision_id)
+            .where(Alert.id == alert_id)
+        ).first()
     if row is None:
         return "<div class='p-6 text-sm text-base-content/60'>Alert not found.</div>", 404
-    alert = dict(row)
+    alert_obj, dec_exp, offense_count, dec_reason = row
+    alert = _model_dict(alert_obj)
+    alert["decision_expires_at"] = dec_exp
+    alert["offense_count"] = offense_count
+    alert["decision_reason"] = dec_reason
     alert["sample_urls"] = json.loads(alert["sample_urls_json"] or "[]")
     alert["ref_ids"] = json.loads(alert["ref_ids_json"] or "[]")
     return render_template("partials/alert_drawer.html", alert=alert, now=int(time.time()))
@@ -559,147 +631,180 @@ def partial_alert_drawer(alert_id: int):
 
 def _query_decisions():
     ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
+    db = ctx["db"]
     now = int(time.time())
     tab = request.args.get("tab", "active")
     if tab not in ("active", "blocklists"):
         tab = "active"
     source_filter = request.args.get("source", "all")
+    action_filter = request.args.get("action", "all")
+    if action_filter not in ("all", "ban", "challenge"):
+        action_filter = "all"
     feed_filter = request.args.get("feed", "").strip()
     q = request.args.get("q", "").strip()
     page_num = _parse_int(request.args.get("p"), 1, min_val=1)
     per_page = 50
     offset = (page_num - 1) * per_page
 
-    active_total = s_conn.execute(
-        "SELECT COUNT(*) FROM decisions WHERE action = 'ban' AND (expires_at = 0 OR expires_at > ?)",
-        (now,),
-    ).fetchone()[0]
-    bl_total = s_conn.execute(
-        """
-        SELECT COUNT(*) FROM blocklist_entries be
-        JOIN blocklists b ON b.id = be.blocklist_id
-        WHERE b.enabled = 1
-        """
-    ).fetchone()[0]
-    all_feeds = [
-        dict(r)
-        for r in s_conn.execute(
-            "SELECT id, name, enabled, entry_count FROM blocklists ORDER BY name ASC"
-        ).fetchall()
-    ]
-
     decisions = []
     bl_entries = []
     cidr_search_ip = ""
     has_next = False
 
-    if tab == "active":
-        where = ["action = 'ban'", "(expires_at = 0 OR expires_at > ?)"]
-        params: list[Any] = [now]
-        if source_filter in ("manual", "url_rule", "scenario"):
-            where.append("source = ?")
-            params.append(source_filter)
-        if q:
-            like = f"%{q}%"
-            where.append("(target LIKE ? OR scenario LIKE ? OR reason LIKE ?)")
-            params.extend([like, like, like])
-        decisions = [
+    with db.fairway_session() as session:
+        active_total = (
+            session.scalar(
+                select(func.count())
+                .select_from(Decision)
+                .where(
+                    Decision.action.in_(("ban", "challenge")),
+                    or_(Decision.expires_at == 0, Decision.expires_at > now),
+                )
+            )
+            or 0
+        )
+        bl_total = (
+            session.scalar(
+                select(func.count())
+                .select_from(BlocklistEntry)
+                .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
+                .where(Blocklist.enabled == 1)
+            )
+            or 0
+        )
+        all_feeds = [
             dict(r)
-            for r in s_conn.execute(
-                f"""
-                SELECT * FROM decisions
-                WHERE {' AND '.join(where)}
-                ORDER BY created_at DESC, id DESC
-                LIMIT ? OFFSET ?
-                """,
-                [*params, per_page, offset],
-            ).fetchall()
+            for r in session.execute(
+                select(
+                    Blocklist.id,
+                    Blocklist.name,
+                    Blocklist.enabled,
+                    Blocklist.entry_count,
+                    Blocklist.action,
+                ).order_by(Blocklist.name.asc())
+            ).mappings().all()
         ]
-        has_next = len(decisions) == per_page
-    else:
-        parsed_ip = None
-        if q:
-            try:
-                addr = ipaddress.ip_address(q)
-                if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-                    addr = addr.ipv4_mapped
-                parsed_ip = addr
-            except ValueError:
-                parsed_ip = None
 
-        if parsed_ip is not None:
-            # True CIDR containment lookup for valid IP queries
-            cidr_search_ip = str(parsed_ip)
-            host_cidr = f"{cidr_search_ip}/32" if parsed_ip.version == 4 else f"{cidr_search_ip}/128"
-            ip_int = int(parsed_ip)
-            base_where = ["b.id = ?"] if feed_filter else ["b.enabled = 1"]
-            base_params: list[Any] = [feed_filter] if feed_filter else []
-
-            matched: list[dict[str, Any]] = []
-            seen: set[tuple[str, str]] = set()
-            for r in s_conn.execute(
-                f"""
-                SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
-                FROM blocklist_entries be
-                JOIN blocklists b ON b.id = be.blocklist_id
-                WHERE {' AND '.join(base_where)} AND be.target IN (?, ?)
-                ORDER BY be.target ASC
-                """,
-                [*base_params, cidr_search_ip, host_cidr],
-            ).fetchall():
-                key = (r["blocklist_id"], r["target"])
-                if key not in seen:
-                    seen.add(key)
-                    matched.append(dict(r))
-
-            for r in s_conn.execute(
-                f"""
-                SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
-                FROM blocklist_entries be
-                JOIN blocklists b ON b.id = be.blocklist_id
-                WHERE {' AND '.join(base_where)} AND be.scope = 'cidr'
-                ORDER BY be.target ASC
-                """,
-                base_params,
-            ).fetchall():
+        if tab == "active":
+            stmt = select(Decision).where(
+                Decision.action.in_(("ban", "challenge")),
+                or_(Decision.expires_at == 0, Decision.expires_at > now),
+            )
+            if action_filter in ("ban", "challenge"):
+                stmt = stmt.where(Decision.action == action_filter)
+            if source_filter in ("manual", "url_rule", "scenario"):
+                stmt = stmt.where(Decision.source == source_filter)
+            if q:
+                like = f"%{q}%"
+                stmt = stmt.where(
+                    or_(
+                        Decision.target.ilike(like),
+                        Decision.scenario.ilike(like),
+                        Decision.reason.ilike(like),
+                    )
+                )
+            dec_objs = session.scalars(
+                stmt.order_by(Decision.created_at.desc(), Decision.id.desc())
+                .limit(per_page)
+                .offset(offset)
+            ).all()
+            decisions = [_model_dict(d) for d in dec_objs]
+            has_next = len(decisions) == per_page
+        else:
+            parsed_ip = None
+            if q:
                 try:
-                    net = ipaddress.ip_network(r["target"], strict=False)
+                    addr = ipaddress.ip_address(q)
+                    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+                        addr = addr.ipv4_mapped
+                    parsed_ip = addr
                 except ValueError:
-                    continue
-                if net.version == parsed_ip.version and int(net.network_address) <= ip_int <= int(net.broadcast_address):
+                    parsed_ip = None
+
+            base_cond = (
+                Blocklist.id == feed_filter if feed_filter else Blocklist.enabled == 1
+            )
+            if parsed_ip is not None:
+                # True CIDR containment lookup for valid IP queries
+                cidr_search_ip = str(parsed_ip)
+                host_cidr = (
+                    f"{cidr_search_ip}/32" if parsed_ip.version == 4 else f"{cidr_search_ip}/128"
+                )
+                ip_int = int(parsed_ip)
+
+                matched: list[dict[str, Any]] = []
+                seen: set[tuple[str, str]] = set()
+                exact_rows = session.execute(
+                    select(
+                        BlocklistEntry.target,
+                        BlocklistEntry.scope,
+                        Blocklist.id.label("blocklist_id"),
+                        Blocklist.name.label("blocklist_name"),
+                    )
+                    .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
+                    .where(base_cond, BlocklistEntry.target.in_((cidr_search_ip, host_cidr)))
+                    .order_by(BlocklistEntry.target.asc())
+                ).mappings().all()
+                for r in exact_rows:
                     key = (r["blocklist_id"], r["target"])
                     if key not in seen:
                         seen.add(key)
                         matched.append(dict(r))
 
-            bl_entries = matched[offset : offset + per_page]
-            has_next = len(matched) > (offset + per_page)
-        else:
-            where = ["b.id = ?"] if feed_filter else ["b.enabled = 1"]
-            params = [feed_filter] if feed_filter else []
-            if q:
-                where.append("be.target LIKE ?")
-                params.append(f"%{q}%")
-            bl_entries = [
-                dict(r)
-                for r in s_conn.execute(
-                    f"""
-                    SELECT be.target, be.scope, b.id AS blocklist_id, b.name AS blocklist_name
-                    FROM blocklist_entries be
-                    JOIN blocklists b ON b.id = be.blocklist_id
-                    WHERE {' AND '.join(where)}
-                    ORDER BY be.target ASC
-                    LIMIT ? OFFSET ?
-                    """,
-                    [*params, per_page, offset],
-                ).fetchall()
-            ]
-            has_next = len(bl_entries) == per_page
+                cidr_rows = session.execute(
+                    select(
+                        BlocklistEntry.target,
+                        BlocklistEntry.scope,
+                        Blocklist.id.label("blocklist_id"),
+                        Blocklist.name.label("blocklist_name"),
+                    )
+                    .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
+                    .where(base_cond, BlocklistEntry.scope == "cidr")
+                    .order_by(BlocklistEntry.target.asc())
+                ).mappings().all()
+                for r in cidr_rows:
+                    try:
+                        net = ipaddress.ip_network(r["target"], strict=False)
+                    except ValueError:
+                        continue
+                    if (
+                        net.version == parsed_ip.version
+                        and int(net.network_address) <= ip_int <= int(net.broadcast_address)
+                    ):
+                        key = (r["blocklist_id"], r["target"])
+                        if key not in seen:
+                            seen.add(key)
+                            matched.append(dict(r))
+
+                bl_entries = matched[offset : offset + per_page]
+                has_next = len(matched) > (offset + per_page)
+            else:
+                stmt = (
+                    select(
+                        BlocklistEntry.target,
+                        BlocklistEntry.scope,
+                        Blocklist.id.label("blocklist_id"),
+                        Blocklist.name.label("blocklist_name"),
+                    )
+                    .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
+                    .where(base_cond)
+                )
+                if q:
+                    stmt = stmt.where(BlocklistEntry.target.ilike(f"%{q}%"))
+                bl_entries = [
+                    dict(r)
+                    for r in session.execute(
+                        stmt.order_by(BlocklistEntry.target.asc())
+                        .limit(per_page)
+                        .offset(offset)
+                    ).mappings().all()
+                ]
+                has_next = len(bl_entries) == per_page
 
     return {
         "tab": tab,
         "source_filter": source_filter,
+        "action_filter": action_filter,
         "feed_filter": feed_filter,
         "all_feeds": all_feeds,
         "cidr_search_ip": cidr_search_ip,
@@ -735,8 +840,13 @@ def create_decision():
     geoip = ctx.get("geoip")
 
     raw_target = request.form.get("target", "").strip()
+    decision_action = (request.form.get("action", "ban") or "ban").strip().lower()
+    if decision_action not in ("ban", "challenge"):
+        decision_action = "ban"
     duration_sec = _parse_int(request.form.get("duration_sec"), 86400, min_val=0)
-    reason = request.form.get("reason", "").strip() or "Manual operator ban"
+    default_reason = "Manual operator PoW challenge" if decision_action == "challenge" else "Manual operator ban"
+    scenario_tag = "manual_challenge" if decision_action == "challenge" else "manual_ban"
+    reason = request.form.get("reason", "").strip() or default_reason
 
     try:
         net = ipaddress.ip_network(raw_target, strict=False)
@@ -767,33 +877,43 @@ def create_decision():
     expires_at = 0 if duration_sec <= 0 else now + duration_sec
     country, asn_org = geoip.lookup(str(net.network_address)) if geoip else ("", "")
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO decisions(
-                target, scope, action, reason, scenario, source,
-                country, asn_org, offense_count, created_at, expires_at
+    with db.fairway_tx() as session:
+        stmt = db.upsert(Decision).values(
+            target=target,
+            scope=scope,
+            action=decision_action,
+            reason=reason,
+            scenario=scenario_tag,
+            source="manual",
+            country=country,
+            asn_org=asn_org,
+            offense_count=1,
+            created_at=now,
+            expires_at=expires_at,
+        )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[Decision.target],
+                set_={
+                    "scope": stmt.excluded.scope,
+                    "action": stmt.excluded.action,
+                    "reason": stmt.excluded.reason,
+                    "scenario": stmt.excluded.scenario,
+                    "source": "manual",
+                    "country": stmt.excluded.country,
+                    "asn_org": stmt.excluded.asn_org,
+                    "created_at": stmt.excluded.created_at,
+                    "expires_at": stmt.excluded.expires_at,
+                },
             )
-            VALUES (?, ?, 'ban', ?, 'manual_ban', 'manual', ?, ?, 1, ?, ?)
-            ON CONFLICT(target) DO UPDATE SET
-                scope = excluded.scope,
-                action = 'ban',
-                reason = excluded.reason,
-                scenario = 'manual_ban',
-                source = 'manual',
-                country = excluded.country,
-                asn_org = excluded.asn_org,
-                created_at = excluded.created_at,
-                expires_at = excluded.expires_at
-            """,
-            (target, scope, reason, country, asn_org, now, expires_at),
         )
     cache.mark_decisions_dirty()
 
+    verb = "PoW challenged" if decision_action == "challenge" else "Banned"
     if request.headers.get("HX-Request"):
         return _render_with_toast(
             "partials/decisions_table.html",
-            f"Banned {target}",
+            f"{verb} {target}",
             "success",
             **_query_decisions(),
         )
@@ -805,13 +925,12 @@ def delete_decision(decision_id: int):
     ctx = _ctx()
     db = ctx["db"]
     cache = ctx["cache"]
-    with db.fairway_tx() as conn:
-        row = conn.execute(
-            "SELECT target FROM decisions WHERE id = ?", (decision_id,)
-        ).fetchone()
-        conn.execute("DELETE FROM decisions WHERE id = ?", (decision_id,))
+    with db.fairway_tx() as session:
+        dec = session.get(Decision, decision_id)
+        target = dec.target if dec is not None else f"#{decision_id}"
+        if dec is not None:
+            session.delete(dec)
     cache.mark_decisions_dirty()
-    target = row["target"] if row else f"#{decision_id}"
     if request.args.get("from") == "drawer":
         resp = Response("", status=200)
         resp.headers.update(_toast_headers(f"Unbanned {target}", "success"))
@@ -837,8 +956,10 @@ def unban_ip():
             target = str(net)
     except ValueError:
         pass
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM decisions WHERE target = ? OR target = ?", (target, raw_ip))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(
+            delete(Decision).where(or_(Decision.target == target, Decision.target == raw_ip))
+        )
     ctx["cache"].mark_decisions_dirty()
     resp = Response("", status=200)
     resp.headers.update(_toast_headers(f"Unbanned {target}", "success"))
@@ -851,9 +972,7 @@ def unban_ip():
 
 
 def _query_logs(*, include_hosts: bool = True):
-    ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
-    l_conn = ctx["db"].get_logs_conn()
+    db = _ctx()["db"]
 
     q = request.args.get("q", "").strip()
     host = request.args.get("host", "").strip()
@@ -862,12 +981,10 @@ def _query_logs(*, include_hosts: bool = True):
     action = request.args.get("action", "all")
     live = request.args.get("live", "") in ("1", "true", "on")
 
-    where = ["1=1"]
-    params: list[Any] = []
+    stmt = select(AccessLog)
     if q:
         if _REF_ID_RE.match(q):
-            where.append("ref_id = ?")
-            params.append(q.lower())
+            stmt = stmt.where(AccessLog.ref_id == q.lower())
         else:
             exact_ip = None
             try:
@@ -875,66 +992,71 @@ def _query_logs(*, include_hosts: bool = True):
             except ValueError:
                 pass
             if exact_ip is not None:
-                where.append("ip = ?")
-                params.append(exact_ip)
+                stmt = stmt.where(AccessLog.ip == exact_ip)
             else:
                 like = f"%{q}%"
-                where.append(
-                    "(ip LIKE ? OR path LIKE ? OR query LIKE ? OR ref_id LIKE ? OR host LIKE ?)"
+                stmt = stmt.where(
+                    or_(
+                        AccessLog.ip.ilike(like),
+                        AccessLog.path.ilike(like),
+                        AccessLog.query.ilike(like),
+                        AccessLog.ref_id.ilike(like),
+                        AccessLog.host.ilike(like),
+                    )
                 )
-                params.extend([like, like, like, like, like])
     if host:
-        where.append("host = ?")
-        params.append(host)
+        stmt = stmt.where(AccessLog.host == host)
     if node:
-        where.append("node_name = ?")
-        params.append(node)
+        stmt = stmt.where(AccessLog.node_name == node)
     if status_grp == "2xx":
-        where.append("status BETWEEN 200 AND 299")
+        stmt = stmt.where(AccessLog.status.between(200, 299))
     elif status_grp == "4xx":
-        where.append("status BETWEEN 400 AND 499")
+        stmt = stmt.where(AccessLog.status.between(400, 499))
     elif status_grp == "5xx":
-        where.append("status BETWEEN 500 AND 599")
+        stmt = stmt.where(AccessLog.status.between(500, 599))
     elif status_grp == "403":
-        where.append("status = 403")
+        stmt = stmt.where(AccessLog.status == 403)
 
     if action == "blocked":
-        where.append("action = 'blocked'")
+        stmt = stmt.where(AccessLog.action == "blocked")
     elif action == "dry_run":
-        where.append("action IN ('dry_run_block', 'dry_run_rule')")
+        stmt = stmt.where(
+            AccessLog.action.in_(("dry_run_block", "dry_run_rule", "dry_run_challenge"))
+        )
+    elif action == "challenge_issued":
+        stmt = stmt.where(AccessLog.action == "challenge_issued")
+    elif action == "challenge_passed":
+        stmt = stmt.where(AccessLog.action == "challenge_passed")
+    elif action == "challenge_failed":
+        stmt = stmt.where(AccessLog.action == "challenge_failed")
     elif action == "allow":
-        where.append("action = 'allow'")
+        stmt = stmt.where(AccessLog.action == "allow")
 
-    logs = [
-        dict(r)
-        for r in l_conn.execute(
-            f"""
-            SELECT * FROM access_logs
-            WHERE {' AND '.join(where)}
-            ORDER BY ts DESC, id DESC
-            LIMIT 200
-            """,
-            params,
-        ).fetchall()
-    ]
-    nodes = (
-        [
-            r["name"]
-            for r in s_conn.execute("SELECT name FROM nodes ORDER BY name").fetchall()
-        ]
-        if include_hosts
-        else []
-    )
-    hosts = (
-        [
-            r["host"]
-            for r in l_conn.execute(
-                "SELECT DISTINCT host FROM access_logs WHERE host != '' ORDER BY host LIMIT 50"
-            ).fetchall()
-        ]
-        if include_hosts
-        else []
-    )
+    with db.logs_session() as l_session:
+        log_objs = l_session.scalars(
+            stmt.order_by(AccessLog.ts.desc(), AccessLog.id.desc()).limit(200)
+        ).all()
+        logs = [_model_dict(r) for r in log_objs]
+        hosts = (
+            list(
+                l_session.scalars(
+                    select(AccessLog.host)
+                    .distinct()
+                    .where(AccessLog.host != "")
+                    .order_by(AccessLog.host)
+                    .limit(50)
+                ).all()
+            )
+            if include_hosts
+            else []
+        )
+
+    if include_hosts:
+        with db.fairway_session() as s_session:
+            nodes = list(s_session.scalars(select(Node.name).order_by(Node.name)).all())
+    else:
+        nodes = []
+
     return {
         "logs": logs,
         "nodes": nodes,
@@ -975,6 +1097,7 @@ def _enrich_node_row(
 ) -> dict[str, Any]:
     item = dict(row)
     item["total_blocked"] = int(item.get("total_blocked") or 0)
+    item["total_challenged"] = int(item.get("total_challenged") or 0)
     item["total_requests"] = int(item.get("total_requests") or 0)
     item["total_dropped"] = int(item.get("total_dropped") or 0)
     item["synced_etag"] = str(item.get("synced_etag") or "")
@@ -982,6 +1105,7 @@ def _enrich_node_row(
     if ov:
         item["last_seen"] = max(int(item["last_seen"]), int(ov["last_seen"]))
         item["total_blocked"] += int(ov["blocked"])
+        item["total_challenged"] += int(ov.get("challenged") or 0)
         item["total_requests"] += int(ov["requests"])
         item["total_dropped"] += int(ov.get("dropped") or 0)
         if ov.get("synced_etag"):
@@ -1018,7 +1142,7 @@ def _enrich_node_row(
 
 def _query_nodes():
     ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
+    db = ctx["db"]
     overlay = ctx["heartbeats"].get_overlay()
     fleet_etag = ctx["cache"].get_etag()
     now = int(time.time())
@@ -1032,20 +1156,19 @@ def _query_nodes():
     q = (request.args.get("q") or request.form.get("q") or "").strip()
     q_low = q.lower()
 
-    alerts_24h_map = {
-        r["node_name"]: int(r["cnt"])
-        for r in s_conn.execute(
-            """
-            SELECT node_name, COUNT(*) AS cnt
-            FROM alerts
-            WHERE created_at >= ? AND node_name != ''
-            GROUP BY node_name
-            """,
-            (since_24h,),
-        ).fetchall()
-    }
-
-    rows = s_conn.execute("SELECT * FROM nodes ORDER BY created_at DESC").fetchall()
+    with db.fairway_session() as session:
+        alerts_24h_map = {
+            r["node_name"]: int(r["cnt"])
+            for r in session.execute(
+                select(Alert.node_name, func.count().label("cnt"))
+                .where(Alert.created_at >= since_24h, Alert.node_name != "")
+                .group_by(Alert.node_name)
+            ).mappings().all()
+        }
+        rows = [
+            _model_dict(n)
+            for n in session.scalars(select(Node).order_by(Node.created_at.desc())).all()
+        ]
     all_nodes: list[dict[str, Any]] = []
     counts = {"online": 0, "stale": 0, "offline": 0, "pending": 0, "revoked": 0}
     active_total = 0
@@ -1117,11 +1240,28 @@ def partial_nodes_table():
 @ui_bp.get("/partials/nodes/<node_id>")
 def partial_node_drawer(node_id: str):
     ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
-    l_conn = ctx["db"].get_logs_conn()
-    row = s_conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone()
-    if row is None:
-        return "<div class='p-6 text-sm text-base-content/60'>Node not found.</div>", 404
+    db = ctx["db"]
+    with db.fairway_session() as session:
+        node_obj = session.get(Node, node_id)
+        if node_obj is None:
+            return "<div class='p-6 text-sm text-base-content/60'>Node not found.</div>", 404
+        row = _model_dict(node_obj)
+        recent_alerts = [
+            dict(r)
+            for r in session.execute(
+                select(
+                    Alert.id,
+                    Alert.ip,
+                    Alert.country,
+                    Alert.scenario,
+                    Alert.host,
+                    Alert.created_at,
+                )
+                .where(Alert.node_name == row["name"])
+                .order_by(Alert.created_at.desc(), Alert.id.desc())
+                .limit(5)
+            ).mappings().all()
+        ]
 
     now = int(time.time())
     since_24h = now - 86400
@@ -1129,49 +1269,33 @@ def partial_node_drawer(node_id: str):
     fleet_etag = ctx["cache"].get_etag()
     node = _enrich_node_row(row, overlay=overlay, fleet_etag=fleet_etag, now=now)
 
-    stats_24h = l_conn.execute(
-        """
-        SELECT COUNT(*) AS reqs,
-               SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
-        FROM access_logs
-        WHERE ts >= ? AND (node_id = ? OR node_name = ?)
-        """,
-        (since_24h, node["id"], node["name"]),
-    ).fetchone()
-    reqs_24h = int(stats_24h["reqs"] or 0)
-    blocked_24h = int(stats_24h["blocked"] or 0)
+    node_match = or_(AccessLog.node_id == node["id"], AccessLog.node_name == node["name"])
+    with db.logs_session() as l_session:
+        stats_24h = l_session.execute(
+            select(
+                func.count().label("reqs"),
+                func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+            ).where(AccessLog.ts >= since_24h, node_match)
+        ).mappings().first()
+        reqs_col = func.count().label("reqs")
+        top_hosts = [
+            dict(r)
+            for r in l_session.execute(
+                select(
+                    AccessLog.host,
+                    reqs_col,
+                    func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+                )
+                .where(AccessLog.ts >= since_24h, node_match, AccessLog.host != "")
+                .group_by(AccessLog.host)
+                .order_by(reqs_col.desc())
+                .limit(5)
+            ).mappings().all()
+        ]
+
+    reqs_24h = int((stats_24h["reqs"] if stats_24h else 0) or 0)
+    blocked_24h = int((stats_24h["blocked"] if stats_24h else 0) or 0)
     block_rate_24h = round((blocked_24h / reqs_24h) * 100.0, 1) if reqs_24h > 0 else 0.0
-
-    top_hosts = [
-        dict(r)
-        for r in l_conn.execute(
-            """
-            SELECT host,
-                   COUNT(*) AS reqs,
-                   SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blocked
-            FROM access_logs
-            WHERE ts >= ? AND (node_id = ? OR node_name = ?) AND host != ''
-            GROUP BY host
-            ORDER BY reqs DESC
-            LIMIT 5
-            """,
-            (since_24h, node["id"], node["name"]),
-        ).fetchall()
-    ]
-
-    recent_alerts = [
-        dict(r)
-        for r in s_conn.execute(
-            """
-            SELECT id, ip, country, scenario, host, created_at
-            FROM alerts
-            WHERE node_name = ?
-            ORDER BY created_at DESC, id DESC
-            LIMIT 5
-            """,
-            (node["name"],),
-        ).fetchall()
-    ]
 
     return render_template(
         "partials/node_drawer.html",
@@ -1193,10 +1317,11 @@ def update_node_status(node_id: str):
         return _render_with_toast(
             "partials/nodes_table.html", "Invalid node status", "error", **_query_nodes()
         ), 400
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            "UPDATE nodes SET status = ?, offline_notified = 0 WHERE id = ?",
-            (new_status, node_id),
+    with ctx["db"].fairway_tx() as session:
+        session.execute(
+            update(Node)
+            .where(Node.id == node_id)
+            .values(status=new_status, offline_notified=0)
         )
     return _render_with_toast(
         "partials/nodes_table.html",
@@ -1209,11 +1334,13 @@ def update_node_status(node_id: str):
 @ui_bp.post("/nodes/approve-all")
 def approve_all_pending_nodes():
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        cur = conn.execute(
-            "UPDATE nodes SET status = 'active', offline_notified = 0 WHERE status = 'pending'"
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Node)
+            .where(Node.status == "pending")
+            .values(status="active", offline_notified=0)
         )
-        approved = cur.rowcount
+        approved = res.rowcount or 0
     msg = (
         f"Approved {approved} pending node{'s' if approved != 1 else ''}"
         if approved > 0
@@ -1230,10 +1357,16 @@ def approve_all_pending_nodes():
 @ui_bp.post("/nodes/<node_id>/reset-counters")
 def reset_node_counters(node_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            "UPDATE nodes SET total_blocked = 0, total_requests = 0, total_dropped = 0 WHERE id = ?",
-            (node_id,),
+    with ctx["db"].fairway_tx() as session:
+        session.execute(
+            update(Node)
+            .where(Node.id == node_id)
+            .values(
+                total_blocked=0,
+                total_challenged=0,
+                total_requests=0,
+                total_dropped=0,
+            )
         )
     ctx["heartbeats"].reset_counters(node_id)
     return _render_with_toast(
@@ -1248,12 +1381,11 @@ def reset_node_counters(node_id: str):
 def rotate_node_key(node_id: str):
     ctx = _ctx()
     invalidated_hash = "rot_" + secrets.token_hex(32)
-    with ctx["db"].fairway_tx() as conn:
-        cur = conn.execute(
-            "UPDATE nodes SET api_key_hash = ? WHERE id = ?",
-            (invalidated_hash, node_id),
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Node).where(Node.id == node_id).values(api_key_hash=invalidated_hash)
         )
-        updated = cur.rowcount
+        updated = res.rowcount or 0
     if updated == 0:
         return _render_with_toast(
             "partials/nodes_table.html", "Node not found", "error", **_query_nodes()
@@ -1282,8 +1414,8 @@ def update_nodes_enrollment():
 @ui_bp.delete("/nodes/<node_id>")
 def delete_node(node_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(Node).where(Node.id == node_id))
     ctx["heartbeats"].discard(node_id)
     return _render_with_toast(
         "partials/nodes_table.html", "Node deleted", "success", **_query_nodes()
@@ -1311,6 +1443,7 @@ def _validate_blocklist_form(form) -> tuple[dict[str, Any] | None, str | None]:
     url = form.get("url", "").strip()
     fmt = (form.get("format", "lines") or "lines").strip().lower()
     auth_header = form.get("auth_header", "").strip()
+    action = (form.get("action", "ban") or "ban").strip().lower()
 
     if not name:
         return None, "Feed name is required"
@@ -1318,6 +1451,8 @@ def _validate_blocklist_form(form) -> tuple[dict[str, Any] | None, str | None]:
         return None, f"Invalid feed kind: {kind}"
     if fmt not in VALID_FEED_FORMATS:
         return None, f"Invalid feed format: {fmt}"
+    if action not in VALID_BLOCKLIST_ACTIONS:
+        return None, f"Invalid blocklist action: {action}"
 
     try:
         refresh_min = max(1, int(form.get("refresh_minutes", "60") or "60"))
@@ -1349,6 +1484,7 @@ def _validate_blocklist_form(form) -> tuple[dict[str, Any] | None, str | None]:
         "url": url,
         "format": fmt,
         "auth_header": auth_header,
+        "action": action,
         "refresh_minutes": refresh_min,
         "min_score": min_score,
     }, None
@@ -1357,17 +1493,32 @@ def _validate_blocklist_form(form) -> tuple[dict[str, Any] | None, str | None]:
 def _query_blocklists(*, tab_override: str | None = None):
     ctx = _ctx()
     db = ctx["db"]
-    s_conn = db.get_fairway_conn()
-    tab = tab_override or request.args.get("tab") or request.form.get("tab") or "visual"
-    if tab not in ("visual", "yaml"):
-        tab = "visual"
+    tab = tab_override or request.args.get("tab") or request.form.get("tab") or "policies"
+    if tab == "visual":
+        tab = "policies"
+    if tab not in ("policies", "settings", "yaml"):
+        tab = "policies"
+    from_tab = request.args.get("from", "policies")
+    if from_tab not in ("policies", "settings"):
+        from_tab = "policies"
 
     hits_map = compute_feed_hits_24h(db)
     feeds = []
-    for r in s_conn.execute("SELECT * FROM blocklists ORDER BY name ASC").fetchall():
-        item = dict(r)
+    with db.fairway_session() as session:
+        bl_objs = session.scalars(select(Blocklist).order_by(Blocklist.name.asc())).all()
+        cf_count = (
+            session.scalar(
+                select(func.count())
+                .select_from(Allowlist)
+                .where(Allowlist.kind == "trusted_proxy", Allowlist.note == CF_AUTO_NOTE)
+            )
+            or 0
+        )
+    for bl in bl_objs:
+        item = _model_dict(bl)
         item["kind"] = (item.get("kind") or "http").strip().lower()
         item["format"] = (item.get("format") or "lines").strip().lower()
+        item["action"] = (item.get("action") or "ban").strip().lower()
         item["has_auth"] = bool(item.get("auth_header"))
         item["hits_24h"] = hits_map.get(item["id"], 0)
         err = item.get("last_error") or ""
@@ -1384,10 +1535,6 @@ def _query_blocklists(*, tab_override: str | None = None):
     snapshot_cidrs = snap.decision_cidr_count
     snapshot_gzip_kb = round(len(snap.gzip_bytes) / 1024.0, 1)
 
-    cf_count = s_conn.execute(
-        "SELECT COUNT(*) FROM allowlists WHERE kind = 'trusted_proxy' AND note = ?",
-        (CF_AUTO_NOTE,),
-    ).fetchone()[0]
     cf_last = _parse_int(db.get_setting("cloudflare_last_synced", "0"), 0, min_val=0)
     cf_auto = db.get_setting("cloudflare_auto_sync", "false").lower() == "true"
 
@@ -1445,12 +1592,11 @@ def partial_new_blocklist_modal():
 @ui_bp.get("/partials/blocklists/<feed_id>/edit")
 def partial_edit_blocklist_modal(feed_id: str):
     ctx = _ctx()
-    row = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM blocklists WHERE id = ?", (feed_id,)
-    ).fetchone()
-    if row is None:
+    with ctx["db"].fairway_session() as session:
+        bl = session.get(Blocklist, feed_id)
+    if bl is None:
         return Response("Blocklist not found", status=404)
-    feed = dict(row)
+    feed = _model_dict(bl)
     feed["kind"] = (feed.get("kind") or "http").strip().lower()
     feed["format"] = (feed.get("format") or "lines").strip().lower()
     mode = request.args.get("mode", "form")
@@ -1482,27 +1628,22 @@ def create_blocklist():
     slug = re.sub(r"[^a-z0-9]+", "_", data["name"].lower()).strip("_") or "custom"
     feed_id = f"custom_{slug}_{secrets.token_hex(3)}"
     try:
-        with ctx["db"].fairway_tx() as conn:
-            conn.execute(
-                """
-                INSERT INTO blocklists(
-                    id, name, kind, url, format, auth_header,
-                    enabled, refresh_minutes, min_score
+        with ctx["db"].fairway_tx() as session:
+            session.add(
+                Blocklist(
+                    id=feed_id,
+                    name=data["name"],
+                    kind=data["kind"],
+                    url=data["url"],
+                    format=data["format"],
+                    auth_header=data["auth_header"],
+                    action=data["action"],
+                    enabled=1,
+                    refresh_minutes=data["refresh_minutes"],
+                    min_score=data["min_score"],
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-                """,
-                (
-                    feed_id,
-                    data["name"],
-                    data["kind"],
-                    data["url"],
-                    data["format"],
-                    data["auth_header"],
-                    data["refresh_minutes"],
-                    data["min_score"],
-                ),
             )
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return _render_with_toast(
             "partials/blocklists_grid.html",
             f"A blocklist named '{data['name']}' already exists",
@@ -1540,9 +1681,9 @@ def create_blocklist():
 @ui_bp.post("/blocklists/<feed_id>/edit")
 def edit_blocklist(feed_id: str):
     ctx = _ctx()
-    existing = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM blocklists WHERE id = ?", (feed_id,)
-    ).fetchone()
+    with ctx["db"].fairway_session() as session:
+        existing_obj = session.get(Blocklist, feed_id)
+        existing = _model_dict(existing_obj) if existing_obj is not None else None
     if existing is None:
         return _render_with_toast(
             "partials/blocklists_grid.html",
@@ -1573,37 +1714,35 @@ def edit_blocklist(feed_id: str):
         or data["format"] != (existing["format"] or "lines")
         or data["min_score"] != int(existing["min_score"])
     )
+    action_changed = data["action"] != (existing["action"] or "ban")
     try:
-        with ctx["db"].fairway_tx() as conn:
-            conn.execute(
-                """
-                UPDATE blocklists
-                SET name = ?, kind = ?, url = ?, format = ?, auth_header = ?,
-                    refresh_minutes = ?, min_score = ?,
-                    etag = CASE WHEN ? THEN '' ELSE etag END,
-                    last_modified = CASE WHEN ? THEN '' ELSE last_modified END
-                WHERE id = ?
-                """,
-                (
-                    data["name"],
-                    data["kind"],
-                    data["url"],
-                    data["format"],
-                    data["auth_header"],
-                    data["refresh_minutes"],
-                    data["min_score"],
-                    1 if source_changed else 0,
-                    1 if source_changed else 0,
-                    feed_id,
-                ),
+        with ctx["db"].fairway_tx() as session:
+            values: dict[str, Any] = {
+                "name": data["name"],
+                "kind": data["kind"],
+                "url": data["url"],
+                "format": data["format"],
+                "auth_header": data["auth_header"],
+                "action": data["action"],
+                "refresh_minutes": data["refresh_minutes"],
+                "min_score": data["min_score"],
+            }
+            if source_changed:
+                values["etag"] = ""
+                values["last_modified"] = ""
+            session.execute(
+                update(Blocklist).where(Blocklist.id == feed_id).values(**values)
             )
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return _render_with_toast(
             "partials/blocklists_grid.html",
             f"A blocklist named '{data['name']}' already exists",
             "error",
             **_query_blocklists(tab_override="visual"),
         ), 400
+
+    if action_changed:
+        ctx["cache"].mark_blocklists_dirty()
 
     sync_now = request.form.get("sync_now", "") in ("1", "true", "on")
     if sync_now:
@@ -1646,10 +1785,10 @@ def create_blocklist_yaml():
             "success",
             **_query_blocklists(tab_override="visual"),
         )
-    except (ValueError, sqlite3.IntegrityError, Exception) as exc:
+    except (ValueError, IntegrityError, Exception) as exc:
         err_msg = (
             "A blocklist with that name already exists"
-            if isinstance(exc, sqlite3.IntegrityError)
+            if isinstance(exc, IntegrityError)
             else str(exc)
         )
         resp = make_response(
@@ -1665,20 +1804,28 @@ def create_blocklist_yaml():
 def edit_blocklist_yaml(feed_id: str):
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
-    existing = ctx["db"].get_fairway_conn().execute(
-        "SELECT auth_header FROM blocklists WHERE id = ?", (feed_id,)
-    ).fetchone()
-    existing_auth = (existing["auth_header"] or "") if existing else ""
+    with ctx["db"].fairway_session() as session:
+        existing_auth = (
+            session.scalar(
+                select(Blocklist.auth_header).where(Blocklist.id == feed_id)
+            )
+            or ""
+        )
     has_auth_key = bool(re.search(r"^\s*auth_header\s*:", yaml_text, re.MULTILINE))
     try:
         items = upsert_blocklist_from_yaml(
             ctx["db"], yaml_text, expected_id=feed_id, cache=ctx["cache"]
         )
         if existing_auth and not has_auth_key:
-            with ctx["db"].fairway_tx() as conn:
-                conn.execute(
-                    "UPDATE blocklists SET auth_header = ? WHERE id = ? AND kind = 'http' AND auth_header = ''",
-                    (existing_auth, feed_id),
+            with ctx["db"].fairway_tx() as session:
+                session.execute(
+                    update(Blocklist)
+                    .where(
+                        Blocklist.id == feed_id,
+                        Blocklist.kind == "http",
+                        Blocklist.auth_header == "",
+                    )
+                    .values(auth_header=existing_auth)
                 )
         return _render_with_toast(
             "partials/blocklists_grid.html",
@@ -1686,10 +1833,10 @@ def edit_blocklist_yaml(feed_id: str):
             "success",
             **_query_blocklists(tab_override="visual"),
         )
-    except (ValueError, sqlite3.IntegrityError, Exception) as exc:
+    except (ValueError, IntegrityError, Exception) as exc:
         err_msg = (
             "A blocklist with that name already exists"
-            if isinstance(exc, sqlite3.IntegrityError)
+            if isinstance(exc, IntegrityError)
             else str(exc)
         )
         resp = make_response(
@@ -1704,10 +1851,11 @@ def edit_blocklist_yaml(feed_id: str):
 @ui_bp.post("/blocklists/<feed_id>/toggle")
 def toggle_blocklist(feed_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            "UPDATE blocklists SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
-            (feed_id,),
+    with ctx["db"].fairway_tx() as session:
+        session.execute(
+            update(Blocklist)
+            .where(Blocklist.id == feed_id)
+            .values(enabled=case((Blocklist.enabled == 1, 0), else_=1))
         )
     ctx["cache"].mark_blocklists_dirty()
     return _render_with_toast(
@@ -1745,12 +1893,17 @@ def sync_blocklist_now(feed_id: str):
 @ui_bp.post("/blocklists/sync-all")
 def sync_all_blocklists():
     ctx = _ctx()
-    rows = ctx["db"].get_fairway_conn().execute(
-        "SELECT id FROM blocklists WHERE enabled = 1 ORDER BY name ASC"
-    ).fetchall()
+    with ctx["db"].fairway_session() as session:
+        feed_ids = list(
+            session.scalars(
+                select(Blocklist.id)
+                .where(Blocklist.enabled == 1)
+                .order_by(Blocklist.name.asc())
+            )
+        )
     ok_count = 0
     fail_count = 0
-    if rows:
+    if feed_ids:
         db = ctx["db"]
         cache = ctx["cache"]
         notifier = ctx.get("notifier")
@@ -1767,11 +1920,11 @@ def sync_all_blocklists():
             return ok
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            results = list(pool.map(_refresh_one, [r["id"] for r in rows]))
+            results = list(pool.map(_refresh_one, feed_ids))
         ok_count = sum(1 for ok in results if ok)
         fail_count = len(results) - ok_count
 
-    if not rows:
+    if not feed_ids:
         msg, level = "No enabled feeds to sync", "info"
     elif fail_count == 0:
         msg, level = f"Synced {ok_count} enabled feed{'s' if ok_count != 1 else ''}", "success"
@@ -1789,8 +1942,8 @@ def sync_all_blocklists():
 @ui_bp.delete("/blocklists/<feed_id>")
 def delete_blocklist(feed_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM blocklists WHERE id = ?", (feed_id,))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(Blocklist).where(Blocklist.id == feed_id))
     ctx["cache"].mark_blocklists_dirty()
     return _render_with_toast(
         "partials/blocklists_grid.html",
@@ -1810,11 +1963,12 @@ def preview_blocklist_impact_route():
     clear_auth = request.form.get("clear_auth_header", "") in ("1", "true", "on")
     feed_id = request.form.get("feed_id", "").strip()
     if kind == "http" and not auth_header and not clear_auth and feed_id:
-        row = ctx["db"].get_fairway_conn().execute(
-            "SELECT auth_header FROM blocklists WHERE id = ?", (feed_id,)
-        ).fetchone()
-        if row and row["auth_header"]:
-            auth_header = row["auth_header"]
+        with ctx["db"].fairway_session() as session:
+            existing_auth = session.scalar(
+                select(Blocklist.auth_header).where(Blocklist.id == feed_id)
+            )
+        if existing_auth:
+            auth_header = existing_auth
     min_score = _parse_int(request.form.get("min_score"), 0, min_val=0)
 
     result = preview_feed_impact(
@@ -2039,8 +2193,12 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
         count_threshold = max(1, int(form.get("count_threshold", "3") or "3"))
         count_window_sec = max(10, int(form.get("count_window_sec", "300") or "300"))
         ban_duration_sec = max(60, int(form.get("ban_duration_sec", "86400") or "86400"))
+        challenge_difficulty = int(form.get("challenge_difficulty", "0") or "0")
     except ValueError:
-        return None, "Threshold, window, and ban duration must be integers"
+        return None, "Threshold, window, difficulty, and ban duration must be integers"
+
+    if challenge_difficulty < 0 or challenge_difficulty > 8:
+        return None, "Challenge difficulty must be between 0 (default) and 8"
 
     if not name or not patterns:
         return None, "Rule name and at least one pattern are required"
@@ -2073,6 +2231,7 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
         "include_hosts": include_hosts,
         "exclude_hosts": exclude_hosts,
         "action": action,
+        "challenge_difficulty": challenge_difficulty,
         "count_threshold": count_threshold,
         "count_window_sec": count_window_sec,
         "ban_duration_sec": ban_duration_sec,
@@ -2083,16 +2242,23 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
 def _validate_scenario_form(form) -> tuple[dict[str, Any] | None, str | None]:
     name = form.get("name", "").strip()
     kind = form.get("kind", "404_probing").strip()
+    action = (form.get("action", "ban") or "ban").strip().lower()
     if not name:
         return None, "Scenario name is required"
     if kind not in VALID_SCENARIO_KINDS:
         return None, f"Invalid scenario kind: {kind}"
+    if action not in VALID_SCENARIO_ACTIONS:
+        return None, f"Invalid scenario action: {action}"
     try:
         threshold = max(1, int(form.get("threshold", "10") or "10"))
         window_sec = max(10, int(form.get("window_sec", "60") or "60"))
         ban_duration_sec = max(60, int(form.get("ban_duration_sec", "14400") or "14400"))
+        challenge_difficulty = int(form.get("challenge_difficulty", "0") or "0")
     except ValueError:
-        return None, "Threshold, window, and ban duration must be integers"
+        return None, "Threshold, window, difficulty, and ban duration must be integers"
+
+    if challenge_difficulty < 0 or challenge_difficulty > 8:
+        return None, "Challenge difficulty must be between 0 (default) and 8"
 
     distinct_paths = 1 if form.get("distinct_paths", "") in ("1", "true", "on") else 0
     ignore_static_assets = 1 if form.get("ignore_static_assets", "") in ("1", "true", "on") else 0
@@ -2104,6 +2270,8 @@ def _validate_scenario_form(form) -> tuple[dict[str, Any] | None, str | None]:
     return {
         "name": name,
         "kind": kind,
+        "action": action,
+        "challenge_difficulty": challenge_difficulty,
         "threshold": threshold,
         "window_sec": window_sec,
         "distinct_paths": distinct_paths,
@@ -2153,8 +2321,7 @@ dry_run: true
 
 def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = False):
     ctx = _ctx()
-    s_conn = ctx["db"].get_fairway_conn()
-    l_conn = ctx["db"].get_logs_conn()
+    db = ctx["db"]
     tab = tab_override or request.args.get("tab") or request.form.get("tab") or "url_rules"
     if tab not in ("url_rules", "scenarios", "yaml"):
         tab = "url_rules"
@@ -2179,35 +2346,39 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
     ).strip()
     since_24h = int(time.time()) - 86400
 
-    rule_hits_map = {
-        r["rule_id"]: int(r["cnt"])
-        for r in l_conn.execute(
-            """
-            SELECT rule_id, COUNT(*) AS cnt
-            FROM access_logs
-            WHERE ts >= ? AND rule_id != ''
-            GROUP BY rule_id
-            """,
-            (since_24h,),
-        ).fetchall()
-    }
-    alert_counts_map = {
-        r["scenario"]: int(r["cnt"])
-        for r in s_conn.execute(
-            """
-            SELECT scenario, COUNT(*) AS cnt
-            FROM alerts
-            WHERE created_at >= ?
-            GROUP BY scenario
-            """,
-            (since_24h,),
-        ).fetchall()
-    }
+    with db.logs_session() as l_session:
+        rule_hits_map = {
+            rule_id: int(cnt)
+            for rule_id, cnt in l_session.execute(
+                select(AccessLog.rule_id, func.count())
+                .where(AccessLog.ts >= since_24h, AccessLog.rule_id != "")
+                .group_by(AccessLog.rule_id)
+            ).all()
+        }
+
+    with db.fairway_session() as s_session:
+        alert_counts_map = {
+            scenario: int(cnt)
+            for scenario, cnt in s_session.execute(
+                select(Alert.scenario, func.count())
+                .where(Alert.created_at >= since_24h)
+                .group_by(Alert.scenario)
+            ).all()
+        }
+        url_rule_rows = [
+            _model_dict(r)
+            for r in s_session.scalars(
+                select(URLRule).order_by(URLRule.category, URLRule.id)
+            )
+        ]
+        scenario_rows = [
+            _model_dict(r)
+            for r in s_session.scalars(select(Scenario).order_by(Scenario.id))
+        ]
 
     all_url_rules = []
     categories_set: set[str] = set()
-    for r in s_conn.execute("SELECT * FROM url_rules ORDER BY category, id").fetchall():
-        item = dict(r)
+    for item in url_rule_rows:
         item["header_name"] = item.get("header_name") or ""
         item["patterns"] = json.loads(item["patterns_json"] or "[]")
         item["methods"] = json.loads(item.get("methods_json") or "[]")
@@ -2219,8 +2390,7 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
         all_url_rules.append(item)
 
     all_scenarios = []
-    for r in s_conn.execute("SELECT * FROM scenarios ORDER BY id").fetchall():
-        sc = dict(r)
+    for sc in scenario_rows:
         sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
         sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
         sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
@@ -2327,12 +2497,12 @@ def partial_rules_content():
 @ui_bp.get("/partials/rules/url/<rule_id>/edit")
 def partial_edit_url_rule_modal(rule_id: str):
     ctx = _ctx()
-    row = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM url_rules WHERE id = ?", (rule_id,)
-    ).fetchone()
-    if row is None:
+    with ctx["db"].fairway_session() as session:
+        row_obj = session.get(URLRule, rule_id)
+        rule = _model_dict(row_obj) if row_obj is not None else None
+    if rule is None:
         return Response("Rule not found", status=404)
-    rule = dict(row)
+    rule_yaml = dump_url_rule_yaml(rule)
     rule["header_name"] = rule.get("header_name") or ""
     rule["patterns"] = json.loads(rule["patterns_json"] or "[]")
     rule["methods"] = json.loads(rule.get("methods_json") or "[]")
@@ -2344,7 +2514,7 @@ def partial_edit_url_rule_modal(rule_id: str):
     return render_template(
         "partials/url_rule_modal.html",
         rule=rule,
-        rule_yaml=dump_url_rule_yaml(row),
+        rule_yaml=rule_yaml,
         initial_mode=mode,
     )
 
@@ -2375,9 +2545,8 @@ def create_url_rule_yaml():
 @ui_bp.post("/rules/url/<rule_id>/edit-yaml")
 def edit_url_rule_yaml(rule_id: str):
     ctx = _ctx()
-    exists = ctx["db"].get_fairway_conn().execute(
-        "SELECT 1 FROM url_rules WHERE id = ?", (rule_id,)
-    ).fetchone()
+    with ctx["db"].fairway_session() as session:
+        exists = session.scalar(select(URLRule.id).where(URLRule.id == rule_id))
     if exists is None:
         return Response("Rule not found", status=404)
     yaml_text = request.form.get("yaml_text", "")
@@ -2415,33 +2584,27 @@ def create_url_rule():
 
     slug = re.sub(r"[^a-z0-9]+", "_", parsed["name"].lower()).strip("_") or "rule"
     rule_id = f"rule_{slug}_{secrets.token_hex(2)}"
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO url_rules(
-                id, name, category, target, header_name, match_type, patterns_json,
-                methods_json, include_hosts_json, exclude_hosts_json, action,
-                count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
+    with ctx["db"].fairway_tx() as session:
+        session.add(
+            URLRule(
+                id=rule_id,
+                name=parsed["name"],
+                category=parsed["category"],
+                target=parsed["target"],
+                header_name=parsed["header_name"],
+                match_type=parsed["match_type"],
+                patterns_json=json.dumps(parsed["patterns"]),
+                methods_json=json.dumps(parsed["methods"]),
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                action=parsed["action"],
+                challenge_difficulty=parsed["challenge_difficulty"],
+                count_threshold=parsed["count_threshold"],
+                count_window_sec=parsed["count_window_sec"],
+                ban_duration_sec=parsed["ban_duration_sec"],
+                enabled=1,
+                dry_run=parsed["dry_run"],
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """,
-            (
-                rule_id,
-                parsed["name"],
-                parsed["category"],
-                parsed["target"],
-                parsed["header_name"],
-                parsed["match_type"],
-                json.dumps(parsed["patterns"]),
-                json.dumps(parsed["methods"]),
-                json.dumps(parsed["include_hosts"]),
-                json.dumps(parsed["exclude_hosts"]),
-                parsed["action"],
-                parsed["count_threshold"],
-                parsed["count_window_sec"],
-                parsed["ban_duration_sec"],
-                parsed["dry_run"],
-            ),
         )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2464,36 +2627,29 @@ def edit_url_rule(rule_id: str):
             **_query_rules(tab_override="url_rules"),
         ), 400
 
-    with ctx["db"].fairway_tx() as conn:
-        cur = conn.execute(
-            """
-            UPDATE url_rules
-            SET name = ?, category = ?, target = ?, header_name = ?,
-                match_type = ?, patterns_json = ?, methods_json = ?,
-                include_hosts_json = ?, exclude_hosts_json = ?,
-                action = ?, count_threshold = ?, count_window_sec = ?,
-                ban_duration_sec = ?, dry_run = ?
-            WHERE id = ?
-            """,
-            (
-                parsed["name"],
-                parsed["category"],
-                parsed["target"],
-                parsed["header_name"],
-                parsed["match_type"],
-                json.dumps(parsed["patterns"]),
-                json.dumps(parsed["methods"]),
-                json.dumps(parsed["include_hosts"]),
-                json.dumps(parsed["exclude_hosts"]),
-                parsed["action"],
-                parsed["count_threshold"],
-                parsed["count_window_sec"],
-                parsed["ban_duration_sec"],
-                parsed["dry_run"],
-                rule_id,
-            ),
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(URLRule)
+            .where(URLRule.id == rule_id)
+            .values(
+                name=parsed["name"],
+                category=parsed["category"],
+                target=parsed["target"],
+                header_name=parsed["header_name"],
+                match_type=parsed["match_type"],
+                patterns_json=json.dumps(parsed["patterns"]),
+                methods_json=json.dumps(parsed["methods"]),
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                action=parsed["action"],
+                challenge_difficulty=parsed["challenge_difficulty"],
+                count_threshold=parsed["count_threshold"],
+                count_window_sec=parsed["count_window_sec"],
+                ban_duration_sec=parsed["ban_duration_sec"],
+                dry_run=parsed["dry_run"],
+            )
         )
-        if cur.rowcount == 0:
+        if res.rowcount == 0:
             return _render_with_toast(
                 "partials/rules_content.html",
                 "URL rule not found",
@@ -2512,9 +2668,9 @@ def edit_url_rule(rule_id: str):
 @ui_bp.post("/rules/url/<rule_id>/clone")
 def clone_url_rule(rule_id: str):
     ctx = _ctx()
-    row = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM url_rules WHERE id = ?", (rule_id,)
-    ).fetchone()
+    with ctx["db"].fairway_session() as session:
+        row_obj = session.get(URLRule, rule_id)
+        row = _model_dict(row_obj) if row_obj is not None else None
     if row is None:
         return _render_with_toast(
             "partials/rules_content.html",
@@ -2526,32 +2682,27 @@ def clone_url_rule(rule_id: str):
     copy_name = f"{row['name']} (Copy)"
     slug = re.sub(r"[^a-z0-9]+", "_", copy_name.lower()).strip("_") or "rule"
     new_id = f"rule_{slug}_{secrets.token_hex(2)}"
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO url_rules(
-                id, name, category, target, header_name, match_type, patterns_json,
-                methods_json, include_hosts_json, exclude_hosts_json, action,
-                count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
+    with ctx["db"].fairway_tx() as session:
+        session.add(
+            URLRule(
+                id=new_id,
+                name=copy_name,
+                category=row["category"],
+                target=row["target"],
+                header_name=row["header_name"],
+                match_type=row["match_type"],
+                patterns_json=row["patterns_json"],
+                methods_json=row["methods_json"],
+                include_hosts_json=row["include_hosts_json"],
+                exclude_hosts_json=row["exclude_hosts_json"],
+                action=row["action"],
+                challenge_difficulty=int(row["challenge_difficulty"] or 0),
+                count_threshold=row["count_threshold"],
+                count_window_sec=row["count_window_sec"],
+                ban_duration_sec=row["ban_duration_sec"],
+                enabled=1,
+                dry_run=1,
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
-            """,
-            (
-                new_id,
-                copy_name,
-                row["category"],
-                row["target"],
-                row["header_name"],
-                row["match_type"],
-                row["patterns_json"],
-                row["methods_json"],
-                row["include_hosts_json"],
-                row["exclude_hosts_json"],
-                row["action"],
-                row["count_threshold"],
-                row["count_window_sec"],
-                row["ban_duration_sec"],
-            ),
         )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2567,20 +2718,22 @@ def update_url_rule(rule_id: str):
     ctx = _ctx()
     action = request.form.get("action")
     toggle = request.form.get("toggle")
-    with ctx["db"].fairway_tx() as conn:
+    with ctx["db"].fairway_tx() as session:
         if toggle == "enabled":
-            conn.execute(
-                "UPDATE url_rules SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (rule_id,),
+            session.execute(
+                update(URLRule)
+                .where(URLRule.id == rule_id)
+                .values(enabled=case((URLRule.enabled == 1, 0), else_=1))
             )
         elif toggle == "dry_run":
-            conn.execute(
-                "UPDATE url_rules SET dry_run = CASE WHEN dry_run = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (rule_id,),
+            session.execute(
+                update(URLRule)
+                .where(URLRule.id == rule_id)
+                .values(dry_run=case((URLRule.dry_run == 1, 0), else_=1))
             )
-        if action in ("instant_ban", "block_and_count", "log_only"):
-            conn.execute(
-                "UPDATE url_rules SET action = ? WHERE id = ?", (action, rule_id)
+        if action in ("instant_ban", "block_and_count", "challenge", "log_only"):
+            session.execute(
+                update(URLRule).where(URLRule.id == rule_id).values(action=action)
             )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2594,8 +2747,8 @@ def update_url_rule(rule_id: str):
 @ui_bp.delete("/rules/url/<rule_id>")
 def delete_url_rule(rule_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM url_rules WHERE id = ?", (rule_id,))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(URLRule).where(URLRule.id == rule_id))
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
         "partials/rules_content.html",
@@ -2621,12 +2774,12 @@ def partial_new_scenario_modal():
 @ui_bp.get("/partials/rules/scenarios/<scenario_id>/edit")
 def partial_edit_scenario_modal(scenario_id: str):
     ctx = _ctx()
-    row = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM scenarios WHERE id = ?", (scenario_id,)
-    ).fetchone()
-    if row is None:
+    with ctx["db"].fairway_session() as session:
+        row_obj = session.get(Scenario, scenario_id)
+        sc = _model_dict(row_obj) if row_obj is not None else None
+    if sc is None:
         return Response("Scenario not found", status=404)
-    sc = dict(row)
+    scenario_yaml = dump_scenario_yaml(sc)
     sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
     sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
     sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
@@ -2636,7 +2789,7 @@ def partial_edit_scenario_modal(scenario_id: str):
     return render_template(
         "partials/scenario_modal.html",
         sc=sc,
-        scenario_yaml=dump_scenario_yaml(row),
+        scenario_yaml=scenario_yaml,
         initial_mode=mode,
     )
 
@@ -2667,9 +2820,8 @@ def create_scenario_yaml():
 @ui_bp.post("/rules/scenarios/<scenario_id>/edit-yaml")
 def edit_scenario_yaml(scenario_id: str):
     ctx = _ctx()
-    exists = ctx["db"].get_fairway_conn().execute(
-        "SELECT 1 FROM scenarios WHERE id = ?", (scenario_id,)
-    ).fetchone()
+    with ctx["db"].fairway_session() as session:
+        exists = session.scalar(select(Scenario.id).where(Scenario.id == scenario_id))
     if exists is None:
         return Response("Scenario not found", status=404)
     yaml_text = request.form.get("yaml_text", "")
@@ -2707,30 +2859,25 @@ def create_scenario():
 
     slug = re.sub(r"[^a-z0-9]+", "_", parsed["name"].lower()).strip("_") or "scenario"
     sc_id = f"sc_{slug}_{secrets.token_hex(2)}"
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO scenarios(
-                id, name, kind, threshold, window_sec, distinct_paths,
-                ignore_static_assets, include_hosts_json, exclude_hosts_json,
-                exclude_paths_json, ban_duration_sec, enabled, dry_run
+    with ctx["db"].fairway_tx() as session:
+        session.add(
+            Scenario(
+                id=sc_id,
+                name=parsed["name"],
+                kind=parsed["kind"],
+                threshold=parsed["threshold"],
+                window_sec=parsed["window_sec"],
+                distinct_paths=parsed["distinct_paths"],
+                ignore_static_assets=parsed["ignore_static_assets"],
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                action=parsed["action"],
+                challenge_difficulty=parsed["challenge_difficulty"],
+                ban_duration_sec=parsed["ban_duration_sec"],
+                enabled=1,
+                dry_run=parsed["dry_run"],
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """,
-            (
-                sc_id,
-                parsed["name"],
-                parsed["kind"],
-                parsed["threshold"],
-                parsed["window_sec"],
-                parsed["distinct_paths"],
-                parsed["ignore_static_assets"],
-                json.dumps(parsed["include_hosts"]),
-                json.dumps(parsed["exclude_hosts"]),
-                json.dumps(parsed["exclude_paths"]),
-                parsed["ban_duration_sec"],
-                parsed["dry_run"],
-            ),
         )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2753,32 +2900,27 @@ def edit_scenario(scenario_id: str):
             **_query_rules(tab_override="scenarios"),
         ), 400
 
-    with ctx["db"].fairway_tx() as conn:
-        cur = conn.execute(
-            """
-            UPDATE scenarios
-            SET name = ?, kind = ?, threshold = ?, window_sec = ?,
-                distinct_paths = ?, ignore_static_assets = ?,
-                include_hosts_json = ?, exclude_hosts_json = ?,
-                exclude_paths_json = ?, ban_duration_sec = ?, dry_run = ?
-            WHERE id = ?
-            """,
-            (
-                parsed["name"],
-                parsed["kind"],
-                parsed["threshold"],
-                parsed["window_sec"],
-                parsed["distinct_paths"],
-                parsed["ignore_static_assets"],
-                json.dumps(parsed["include_hosts"]),
-                json.dumps(parsed["exclude_hosts"]),
-                json.dumps(parsed["exclude_paths"]),
-                parsed["ban_duration_sec"],
-                parsed["dry_run"],
-                scenario_id,
-            ),
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Scenario)
+            .where(Scenario.id == scenario_id)
+            .values(
+                name=parsed["name"],
+                kind=parsed["kind"],
+                threshold=parsed["threshold"],
+                window_sec=parsed["window_sec"],
+                distinct_paths=parsed["distinct_paths"],
+                ignore_static_assets=parsed["ignore_static_assets"],
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                action=parsed["action"],
+                challenge_difficulty=parsed["challenge_difficulty"],
+                ban_duration_sec=parsed["ban_duration_sec"],
+                dry_run=parsed["dry_run"],
+            )
         )
-        if cur.rowcount == 0:
+        if res.rowcount == 0:
             return _render_with_toast(
                 "partials/rules_content.html",
                 "Scenario not found",
@@ -2797,9 +2939,9 @@ def edit_scenario(scenario_id: str):
 @ui_bp.post("/rules/scenarios/<scenario_id>/clone")
 def clone_scenario(scenario_id: str):
     ctx = _ctx()
-    row = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM scenarios WHERE id = ?", (scenario_id,)
-    ).fetchone()
+    with ctx["db"].fairway_session() as session:
+        row_obj = session.get(Scenario, scenario_id)
+        row = _model_dict(row_obj) if row_obj is not None else None
     if row is None:
         return _render_with_toast(
             "partials/rules_content.html",
@@ -2811,29 +2953,25 @@ def clone_scenario(scenario_id: str):
     copy_name = f"{row['name']} (Copy)"
     slug = re.sub(r"[^a-z0-9]+", "_", copy_name.lower()).strip("_") or "scenario"
     new_id = f"sc_{slug}_{secrets.token_hex(2)}"
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO scenarios(
-                id, name, kind, threshold, window_sec, distinct_paths,
-                ignore_static_assets, include_hosts_json, exclude_hosts_json,
-                exclude_paths_json, ban_duration_sec, enabled, dry_run
+    with ctx["db"].fairway_tx() as session:
+        session.add(
+            Scenario(
+                id=new_id,
+                name=copy_name,
+                kind=row["kind"],
+                threshold=row["threshold"],
+                window_sec=row["window_sec"],
+                distinct_paths=row["distinct_paths"],
+                ignore_static_assets=row["ignore_static_assets"],
+                include_hosts_json=row["include_hosts_json"],
+                exclude_hosts_json=row["exclude_hosts_json"],
+                exclude_paths_json=row["exclude_paths_json"],
+                action=row["action"] or "ban",
+                challenge_difficulty=int(row["challenge_difficulty"] or 0),
+                ban_duration_sec=row["ban_duration_sec"],
+                enabled=1,
+                dry_run=1,
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
-            """,
-            (
-                new_id,
-                copy_name,
-                row["kind"],
-                row["threshold"],
-                row["window_sec"],
-                row["distinct_paths"],
-                row["ignore_static_assets"],
-                row["include_hosts_json"],
-                row["exclude_hosts_json"],
-                row["exclude_paths_json"],
-                row["ban_duration_sec"],
-            ),
         )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2848,38 +2986,47 @@ def clone_scenario(scenario_id: str):
 def update_scenario(scenario_id: str):
     ctx = _ctx()
     toggle = request.form.get("toggle")
-    with ctx["db"].fairway_tx() as conn:
+    with ctx["db"].fairway_tx() as session:
         if toggle == "enabled":
-            conn.execute(
-                "UPDATE scenarios SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (scenario_id,),
+            session.execute(
+                update(Scenario)
+                .where(Scenario.id == scenario_id)
+                .values(enabled=case((Scenario.enabled == 1, 0), else_=1))
             )
         elif toggle == "dry_run":
-            conn.execute(
-                "UPDATE scenarios SET dry_run = CASE WHEN dry_run = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (scenario_id,),
+            session.execute(
+                update(Scenario)
+                .where(Scenario.id == scenario_id)
+                .values(dry_run=case((Scenario.dry_run == 1, 0), else_=1))
             )
         elif toggle == "ignore_static_assets":
-            conn.execute(
-                "UPDATE scenarios SET ignore_static_assets = CASE WHEN ignore_static_assets = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (scenario_id,),
+            session.execute(
+                update(Scenario)
+                .where(Scenario.id == scenario_id)
+                .values(
+                    ignore_static_assets=case(
+                        (Scenario.ignore_static_assets == 1, 0), else_=1
+                    )
+                )
             )
         elif toggle == "distinct_paths":
-            conn.execute(
-                "UPDATE scenarios SET distinct_paths = CASE WHEN distinct_paths = 1 THEN 0 ELSE 1 END WHERE id = ?",
-                (scenario_id,),
+            session.execute(
+                update(Scenario)
+                .where(Scenario.id == scenario_id)
+                .values(distinct_paths=case((Scenario.distinct_paths == 1, 0), else_=1))
             )
         else:
             threshold = _parse_int(request.form.get("threshold"), 10, min_val=1)
             window_sec = _parse_int(request.form.get("window_sec"), 60, min_val=10)
             ban_dur = _parse_int(request.form.get("ban_duration_sec"), 3600, min_val=60)
-            conn.execute(
-                """
-                UPDATE scenarios
-                SET threshold = ?, window_sec = ?, ban_duration_sec = ?
-                WHERE id = ?
-                """,
-                (threshold, window_sec, ban_dur, scenario_id),
+            session.execute(
+                update(Scenario)
+                .where(Scenario.id == scenario_id)
+                .values(
+                    threshold=threshold,
+                    window_sec=window_sec,
+                    ban_duration_sec=ban_dur,
+                )
             )
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
@@ -2893,8 +3040,8 @@ def update_scenario(scenario_id: str):
 @ui_bp.delete("/rules/scenarios/<scenario_id>")
 def delete_scenario(scenario_id: str):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM scenarios WHERE id = ?", (scenario_id,))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(Scenario).where(Scenario.id == scenario_id))
     ctx["cache"].mark_rules_dirty()
     return _render_with_toast(
         "partials/rules_content.html",
@@ -3007,9 +3154,13 @@ def test_url_rule_match():
         for q in query_candidates:
             combined_candidates.append(f"{p}?{q}" if q else p)
 
-    rows = ctx["db"].get_fairway_conn().execute(
-        "SELECT * FROM url_rules WHERE enabled = 1 ORDER BY id"
-    ).fetchall()
+    with ctx["db"].fairway_session() as session:
+        rows = [
+            _model_dict(r)
+            for r in session.scalars(
+                select(URLRule).where(URLRule.enabled == 1).order_by(URLRule.id)
+            )
+        ]
     matches: list[dict[str, Any]] = []
     for r in rows:
         methods = [m.upper() for m in json.loads(r["methods_json"] or "[]")]
@@ -3066,6 +3217,14 @@ def test_url_rule_match():
             rule_dict["matched_pattern"] = matched_pat
             rule_dict["matched_candidate"] = matched_cand
             matches.append(rule_dict)
+
+    def _rule_prec(r_dict: dict[str, Any]) -> tuple[int, str]:
+        if r_dict.get("dry_run"):
+            return (4, r_dict["id"])
+        order = {"instant_ban": 0, "block_and_count": 1, "challenge": 2, "log_only": 3}
+        return (order.get(r_dict.get("action", ""), 5), r_dict["id"])
+
+    matches.sort(key=_rule_prec)
 
     return render_template(
         "partials/rule_test_result.html",
@@ -3201,19 +3360,25 @@ def import_rules_yaml():
 def _settings_context() -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
-    s_conn = db.get_fairway_conn()
-    allowlists = [
-        dict(r)
-        for r in s_conn.execute("SELECT * FROM allowlists ORDER BY kind, id").fetchall()
-    ]
+    with db.fairway_session() as session:
+        allowlists = [
+            _model_dict(r)
+            for r in session.scalars(
+                select(Allowlist).order_by(Allowlist.kind, Allowlist.id)
+            )
+        ]
     settings = db.get_all_settings()
     logs_size = (
-        os.path.getsize(db.logs_path) if os.path.exists(db.logs_path) else 0
+        os.path.getsize(db.logs_path)
+        if db.is_sqlite_logs and os.path.exists(db.logs_path)
+        else 0
     )
     return {
         "allowlists": allowlists,
         "s": settings,
         "logs_size": logs_size,
+        "db_is_sqlite": db.is_sqlite,
+        "db_backend": db.dialect_name,
     }
 
 
@@ -3246,15 +3411,16 @@ def add_allowlist():
         ), 400
 
     now = int(time.time())
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO allowlists(cidr, kind, note, created_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(cidr) DO UPDATE SET kind = excluded.kind, note = excluded.note
-            """,
-            (norm, kind, note, now),
+    db = ctx["db"]
+    with db.fairway_tx() as session:
+        stmt = db.upsert(Allowlist).values(
+            cidr=norm, kind=kind, note=note, created_at=now
         )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[Allowlist.cidr],
+            set_={"kind": stmt.excluded.kind, "note": stmt.excluded.note},
+        )
+        session.execute(stmt)
     ctx["cache"].mark_allowlists_dirty()
     if request.args.get("quick") == "1":
         resp = Response("", status=200)
@@ -3271,8 +3437,8 @@ def add_allowlist():
 @ui_bp.delete("/settings/allowlists/<int:entry_id>")
 def delete_allowlist(entry_id: int):
     ctx = _ctx()
-    with ctx["db"].fairway_tx() as conn:
-        conn.execute("DELETE FROM allowlists WHERE id = ?", (entry_id,))
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(Allowlist).where(Allowlist.id == entry_id))
     ctx["cache"].mark_allowlists_dirty()
     return _render_with_toast(
         "partials/allowlists_table.html",
@@ -3307,24 +3473,22 @@ def update_retention():
         cutoff = int(time.time()) - days * 86400
         deleted_any = False
         while True:
-            with db.logs_tx() as conn:
-                cur = conn.execute(
-                    """
-                    DELETE FROM access_logs
-                    WHERE id IN (
-                        SELECT id FROM access_logs WHERE ts < ? LIMIT 5000
-                    )
-                    """,
-                    (cutoff,),
+            with db.logs_tx() as session:
+                subq = (
+                    select(AccessLog.id)
+                    .where(AccessLog.ts < cutoff)
+                    .limit(5000)
                 )
-                deleted = cur.rowcount
+                res = session.execute(
+                    delete(AccessLog).where(AccessLog.id.in_(subq))
+                )
+                deleted = res.rowcount or 0
             if deleted > 0:
                 deleted_any = True
             if deleted < 5000:
                 break
         if deleted_any:
-            with db.logs_tx() as conn:
-                conn.execute("PRAGMA incremental_vacuum(200);")
+            db.incremental_vacuum_logs(200)
     return redirect(url_for("ui.settings"))
 
 
@@ -3368,28 +3532,30 @@ def update_notifications():
 @ui_bp.get("/settings/backup/db")
 def download_db_backup():
     db = _ctx()["db"]
+    if not db.is_sqlite:
+        return (
+            jsonify(
+                {
+                    "error": "sqlite_backup_unavailable_on_postgres",
+                    "message": (
+                        "Online SQLite backups are unavailable when running on PostgreSQL. "
+                        "Use pg_dump for database backups or Export YAML for configuration."
+                    ),
+                }
+            ),
+            501,
+        )
+
     tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
     tmp.close()
-    src = db.get_fairway_conn()
-    dst = None
     try:
-        dst = sqlite3.connect(tmp.name)
-        src.backup(dst)
-        dst.execute("DELETE FROM settings WHERE key = 'flask_secret_key'")
-        dst.commit()
+        db.backup_fairway_db(tmp.name)
     except Exception:
-        if dst is not None:
-            try:
-                dst.close()
-            except Exception:
-                pass
         try:
             os.remove(tmp.name)
         except OSError:
             pass
         raise
-    else:
-        dst.close()
 
     resp = send_file(
         tmp.name,
@@ -3406,3 +3572,530 @@ def download_db_backup():
             pass
 
     return resp
+
+
+# ---------------------------------------------------------------------------
+# 9. PoW Shield Policies, Global Settings & Live Preview
+# ---------------------------------------------------------------------------
+
+STARTER_POW_POLICY_YAML = """name: Public Web Shield
+difficulty: 4
+include_hosts:
+  - app.example.com
+exclude_hosts: []
+exempt_paths:
+  - /robots.txt
+  - /favicon.ico
+  - /.well-known/
+  - /healthz
+exempt_user_agents: []
+exempt_static_assets: true
+enabled: true
+dry_run: true
+"""
+
+
+def _validate_pow_policy_form(form) -> tuple[dict[str, Any] | None, str | None]:
+    name = form.get("name", "").strip()
+    if not name:
+        return None, "Policy name is required"
+    try:
+        difficulty = int(form.get("difficulty", "4") or "4")
+    except ValueError:
+        return None, "Difficulty must be an integer between 1 and 8"
+    if difficulty < 1 or difficulty > 8:
+        return None, "Difficulty must be between 1 and 8"
+
+    include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
+    exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
+    raw_exempt_paths = form.get("exempt_paths", "")
+    exempt_paths = [
+        p.strip()
+        for p in re.split(r"[\r\n,]+", raw_exempt_paths)
+        if p.strip()
+    ]
+    exempt_user_agents = _parse_token_list(form.get("exempt_user_agents", ""))
+    exempt_static_assets = (
+        1 if form.get("exempt_static_assets", "") in ("1", "true", "on") else 0
+    )
+    dry_run = 1 if form.get("dry_run", "") in ("1", "true", "on") else 0
+
+    return {
+        "name": name,
+        "difficulty": difficulty,
+        "include_hosts": include_hosts,
+        "exclude_hosts": exclude_hosts,
+        "exempt_paths": exempt_paths,
+        "exempt_user_agents": exempt_user_agents,
+        "exempt_static_assets": exempt_static_assets,
+        "dry_run": dry_run,
+    }, None
+
+
+def _query_pow(*, tab_override: str | None = None):
+    ctx = _ctx()
+    db = ctx["db"]
+    now = int(time.time())
+    since_24h = now - 86400
+
+    tab = tab_override or request.args.get("tab") or request.form.get("tab") or "policies"
+    if tab == "visual":
+        tab = "policies"
+    if tab not in ("policies", "settings", "yaml"):
+        tab = "policies"
+    from_tab = request.args.get("from", "policies")
+    if from_tab not in ("policies", "settings"):
+        from_tab = "policies"
+
+    policies: list[dict[str, Any]] = []
+    with db.fairway_session() as s_session:
+        for r in s_session.scalars(select(PowPolicy).order_by(PowPolicy.id.asc())):
+            inc = json.loads(r.include_hosts_json or "[]")
+            exc = json.loads(r.exclude_hosts_json or "[]")
+            if not inc:
+                specificity = "catch_all"
+            elif any(h.startswith("*.") for h in inc) and not any(
+                not h.startswith("*.") for h in inc
+            ):
+                specificity = "wildcard"
+            else:
+                specificity = "exact"
+            policies.append(
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "difficulty": int(r.difficulty or 4),
+                    "include_hosts": inc,
+                    "exclude_hosts": exc,
+                    "exempt_paths": json.loads(r.exempt_paths_json or "[]"),
+                    "exempt_user_agents": json.loads(r.exempt_user_agents_json or "[]"),
+                    "exempt_static_assets": bool(r.exempt_static_assets),
+                    "enabled": bool(r.enabled),
+                    "dry_run": bool(r.dry_run),
+                    "specificity": specificity,
+                }
+            )
+
+        challenge_rules_count = int(
+            s_session.scalar(
+                select(func.count())
+                .select_from(URLRule)
+                .where(URLRule.enabled == 1, URLRule.action == "challenge")
+            )
+            or 0
+        )
+        challenge_feeds_count = int(
+            s_session.scalar(
+                select(func.count())
+                .select_from(Blocklist)
+                .where(Blocklist.enabled == 1, Blocklist.action == "challenge")
+            )
+            or 0
+        )
+        challenge_decisions_count = int(
+            s_session.scalar(
+                select(func.count())
+                .select_from(Decision)
+                .where(
+                    Decision.action == "challenge",
+                    or_(Decision.expires_at == 0, Decision.expires_at > now),
+                )
+            )
+            or 0
+        )
+
+    with db.logs_session() as l_session:
+        pow_stats = l_session.execute(
+            select(
+                func.sum(case((AccessLog.action == "challenge_issued", 1), else_=0)).label("issued"),
+                func.sum(case((AccessLog.action == "challenge_passed", 1), else_=0)).label("passed"),
+                func.sum(case((AccessLog.action == "challenge_failed", 1), else_=0)).label("failed"),
+            ).where(
+                AccessLog.ts >= since_24h,
+                AccessLog.action.in_(
+                    ("challenge_issued", "challenge_passed", "challenge_failed")
+                ),
+            )
+        ).one()
+    issued_24h = int(pow_stats.issued or 0)
+    passed_24h = int(pow_stats.passed or 0)
+    failed_24h = int(pow_stats.failed or 0)
+    pass_rate = round((passed_24h / issued_24h) * 100.0, 1) if issued_24h > 0 else 0.0
+
+    settings_all = db.get_all_settings()
+    yaml_doc = export_pow_yaml(db) if tab == "yaml" else ""
+
+    return {
+        "tab": tab,
+        "from_tab": from_tab,
+        "policies": policies,
+        "total_policies": len(policies),
+        "enabled_policies": sum(1 for p in policies if p["enabled"]),
+        "issued_24h": issued_24h,
+        "passed_24h": passed_24h,
+        "failed_24h": failed_24h,
+        "pass_rate": pass_rate,
+        "challenge_rules_count": challenge_rules_count,
+        "challenge_feeds_count": challenge_feeds_count,
+        "challenge_decisions_count": challenge_decisions_count,
+        "s": settings_all,
+        "yaml_doc": yaml_doc,
+        "default_exempt_paths": DEFAULT_POW_EXEMPT_PATHS,
+    }
+
+
+@ui_bp.get("/pow")
+def pow_shield():
+    data = _query_pow()
+    return render_template("pow.html", page="pow", page_title="PoW Shield", **data)
+
+
+@ui_bp.get("/partials/pow/content")
+def partial_pow_content():
+    data = _query_pow()
+    return render_template("partials/pow_policies_content.html", **data)
+
+
+@ui_bp.get("/partials/pow/policies/new")
+def partial_new_pow_policy_modal():
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    return render_template(
+        "partials/pow_policy_modal.html",
+        policy=None,
+        policy_yaml=STARTER_POW_POLICY_YAML,
+        initial_mode=mode,
+        default_exempt_paths=DEFAULT_POW_EXEMPT_PATHS,
+    )
+
+
+@ui_bp.get("/partials/pow/policies/<policy_id>/edit")
+def partial_edit_pow_policy_modal(policy_id: str):
+    with _ctx()["db"].fairway_session() as session:
+        row_obj = session.get(PowPolicy, policy_id)
+        row = _model_dict(row_obj) if row_obj is not None else None
+    if row is None:
+        return Response("PoW policy not found", status=404)
+    policy = {
+        "id": row["id"],
+        "name": row["name"],
+        "difficulty": int(row["difficulty"] or 4),
+        "include_hosts": json.loads(row["include_hosts_json"] or "[]"),
+        "exclude_hosts": json.loads(row["exclude_hosts_json"] or "[]"),
+        "exempt_paths": json.loads(row["exempt_paths_json"] or "[]"),
+        "exempt_user_agents": json.loads(row["exempt_user_agents_json"] or "[]"),
+        "exempt_static_assets": bool(row["exempt_static_assets"]),
+        "enabled": bool(row["enabled"]),
+        "dry_run": bool(row["dry_run"]),
+    }
+    mode = request.args.get("mode", "form")
+    if mode not in ("form", "yaml"):
+        mode = "form"
+    return render_template(
+        "partials/pow_policy_modal.html",
+        policy=policy,
+        policy_yaml=dump_pow_policy_yaml(row),
+        initial_mode=mode,
+        default_exempt_paths=DEFAULT_POW_EXEMPT_PATHS,
+    )
+
+
+@ui_bp.post("/pow/policies")
+def create_pow_policy():
+    ctx = _ctx()
+    parsed, err = _validate_pow_policy_form(request.form)
+    if err or parsed is None:
+        return _render_with_toast(
+            "partials/pow_policies_content.html",
+            err or "Invalid PoW policy",
+            "error",
+            **_query_pow(tab_override="visual"),
+        ), 400
+
+    slug = re.sub(r"[^a-z0-9]+", "_", parsed["name"].lower()).strip("_") or "policy"
+    pol_id = f"pow_{slug}_{secrets.token_hex(2)}"
+    with ctx["db"].fairway_tx() as session:
+        session.add(
+            PowPolicy(
+                id=pol_id,
+                name=parsed["name"],
+                difficulty=parsed["difficulty"],
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                exempt_paths_json=json.dumps(parsed["exempt_paths"]),
+                exempt_user_agents_json=json.dumps(parsed["exempt_user_agents"]),
+                exempt_static_assets=parsed["exempt_static_assets"],
+                enabled=1,
+                dry_run=parsed["dry_run"],
+            )
+        )
+    ctx["cache"].mark_pow_dirty()
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        f"Created PoW policy '{parsed['name']}'",
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/pow/policies/<policy_id>/edit")
+def edit_pow_policy(policy_id: str):
+    ctx = _ctx()
+    parsed, err = _validate_pow_policy_form(request.form)
+    if err or parsed is None:
+        return _render_with_toast(
+            "partials/pow_policies_content.html",
+            err or "Invalid PoW policy",
+            "error",
+            **_query_pow(tab_override="visual"),
+        ), 400
+
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(PowPolicy)
+            .where(PowPolicy.id == policy_id)
+            .values(
+                name=parsed["name"],
+                difficulty=parsed["difficulty"],
+                include_hosts_json=json.dumps(parsed["include_hosts"]),
+                exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                exempt_paths_json=json.dumps(parsed["exempt_paths"]),
+                exempt_user_agents_json=json.dumps(parsed["exempt_user_agents"]),
+                exempt_static_assets=parsed["exempt_static_assets"],
+                dry_run=parsed["dry_run"],
+            )
+        )
+        if res.rowcount == 0:
+            return _render_with_toast(
+                "partials/pow_policies_content.html",
+                "PoW policy not found",
+                "error",
+                **_query_pow(tab_override="visual"),
+            ), 404
+    ctx["cache"].mark_pow_dirty()
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        f"Saved PoW policy '{parsed['name']}'",
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/pow/policies/yaml")
+def create_pow_policy_yaml():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_pow_policy_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers["HX-Retarget"] = "#pow-policy-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        resp.headers.update(_toast_headers(f"Invalid YAML: {exc}", "error"))
+        return resp, 400
+    msg = (
+        f"Created PoW policy '{names[0]}'"
+        if len(names) == 1
+        else f"Imported {len(names)} PoW policies"
+    )
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        msg,
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/pow/policies/<policy_id>/edit-yaml")
+def edit_pow_policy_yaml(policy_id: str):
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    try:
+        names = upsert_pow_policy_from_yaml(
+            ctx["db"], yaml_text, expected_id=policy_id, cache=ctx["cache"]
+        )
+    except Exception as exc:
+        resp = make_response(
+            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        )
+        resp.headers["HX-Retarget"] = "#pow-policy-yaml-error"
+        resp.headers["HX-Reswap"] = "innerHTML"
+        resp.headers.update(_toast_headers(f"Invalid YAML: {exc}", "error"))
+        return resp, 400
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        f"Saved PoW policy '{names[0]}'",
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.post("/pow/policies/<policy_id>/update")
+def update_pow_policy(policy_id: str):
+    ctx = _ctx()
+    toggle = request.form.get("toggle")
+    with ctx["db"].fairway_tx() as session:
+        if toggle == "enabled":
+            session.execute(
+                update(PowPolicy)
+                .where(PowPolicy.id == policy_id)
+                .values(enabled=case((PowPolicy.enabled == 1, 0), else_=1))
+            )
+        elif toggle == "dry_run":
+            session.execute(
+                update(PowPolicy)
+                .where(PowPolicy.id == policy_id)
+                .values(dry_run=case((PowPolicy.dry_run == 1, 0), else_=1))
+            )
+    ctx["cache"].mark_pow_dirty()
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        "PoW policy updated",
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.delete("/pow/policies/<policy_id>")
+def delete_pow_policy(policy_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(PowPolicy).where(PowPolicy.id == policy_id))
+    ctx["cache"].mark_pow_dirty()
+    return _render_with_toast(
+        "partials/pow_policies_content.html",
+        "PoW policy deleted",
+        "success",
+        **_query_pow(tab_override="visual"),
+    )
+
+
+@ui_bp.get("/pow/export")
+def export_pow_yaml_route():
+    yaml_text = export_pow_yaml(_ctx()["db"])
+    return Response(
+        yaml_text,
+        mimetype="application/x-yaml",
+        headers={"Content-Disposition": "attachment; filename=fairway-pow.yaml"},
+    )
+
+
+@ui_bp.post("/pow/yaml/validate")
+def validate_pow_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
+    try:
+        summary = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections={"pow_policies"}
+        )
+    except Exception as exc:
+        return render_template(
+            "partials/yaml_validate_result.html", ok=False, error=str(exc)
+        ), 400
+    return render_template(
+        "partials/yaml_validate_result.html", ok=True, diff=summary, applied=False
+    )
+
+
+@ui_bp.post("/pow/yaml/apply")
+def apply_pow_yaml_editor():
+    ctx = _ctx()
+    yaml_text = request.form.get("yaml_text", "")
+    replace = request.form.get("replace", "") in ("1", "true", "on")
+    try:
+        summary = validate_yaml_diff(
+            ctx["db"], yaml_text, replace=replace, sections={"pow_policies"}
+        )
+        import_yaml(
+            ctx["db"],
+            yaml_text,
+            cache=ctx["cache"],
+            replace=replace,
+            sections={"pow_policies", "pow"},
+        )
+    except Exception as exc:
+        return _render_with_toast(
+            "partials/yaml_validate_result.html",
+            f"YAML error: {exc}",
+            "error",
+            ok=False,
+            error=str(exc),
+        ), 400
+    return _render_with_toast(
+        "partials/yaml_validate_result.html",
+        f"Applied {summary['pow_policies']['total']} PoW policies",
+        "success",
+        ok=True,
+        diff=summary,
+        applied=True,
+    )
+
+
+@ui_bp.post("/pow/settings")
+def update_pow_settings():
+    ctx = _ctx()
+    db = ctx["db"]
+    default_difficulty = _parse_int(request.form.get("pow_default_difficulty"), 4, min_val=1, max_val=8)
+    cookie_ttl_sec = _parse_int(request.form.get("pow_cookie_ttl_sec"), 86400, min_val=60, max_val=30 * 86400)
+    challenge_ttl_sec = _parse_int(request.form.get("pow_challenge_ttl_sec"), 300, min_val=30, max_val=3600)
+    page_title = (request.form.get("pow_page_title", "").strip() or "Verifying your browser")[:120]
+    page_subtitle = (
+        request.form.get("pow_page_subtitle", "").strip()
+        or "Automated anti-scraper check powered by Fairway."
+    )[:240]
+
+    db.set_settings_bulk(
+        {
+            "pow_default_difficulty": str(default_difficulty),
+            "pow_cookie_ttl_sec": str(cookie_ttl_sec),
+            "pow_challenge_ttl_sec": str(challenge_ttl_sec),
+            "pow_page_title": page_title,
+            "pow_page_subtitle": page_subtitle,
+        }
+    )
+    ctx["cache"].mark_pow_dirty()
+
+    if request.headers.get("HX-Request"):
+        resp = Response("", status=200)
+        resp.headers.update(_toast_headers("PoW settings saved & queued for fleet sync", "success"))
+        return resp
+    return redirect(url_for("ui.pow_shield"))
+
+
+@ui_bp.post("/pow/rotate-secret")
+def rotate_pow_secret():
+    ctx = _ctx()
+    ctx["db"].set_setting("pow_secret", secrets.token_hex(32))
+    ctx["cache"].mark_pow_dirty()
+    return redirect(url_for("ui.pow_shield", tab="settings"))
+
+
+@ui_bp.get("/pow/preview")
+def pow_challenge_preview():
+    """Live interactive PoW interstitial preview using current branding & difficulty."""
+    db = _ctx()["db"]
+    s = db.get_all_settings()
+    difficulty = _parse_int(
+        request.args.get("difficulty") or s.get("pow_default_difficulty"),
+        4,
+        min_val=1,
+        max_val=8,
+    )
+    title = request.args.get("title") or s.get("pow_page_title", "Verifying your browser")
+    subtitle = request.args.get("subtitle") or s.get(
+        "pow_page_subtitle", "Automated anti-scraper check powered by Fairway."
+    )
+    preview_challenge = "preview." + secrets.token_hex(16)
+    preview_ref = "fw-" + secrets.token_hex(4)
+    return render_template(
+        "pow_preview.html",
+        page_title=title,
+        page_subtitle=subtitle,
+        difficulty=difficulty,
+        challenge=preview_challenge,
+        ref_id=preview_ref,
+    )

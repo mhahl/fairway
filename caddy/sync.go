@@ -205,11 +205,15 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	}
 
 	blockedDelta := a.blockedDelta.Swap(0)
+	challengedDelta := a.challengedDelta.Swap(0)
 	requestsDelta := a.requestsDelta.Swap(0)
 	droppedDelta := a.droppedEvents.Swap(0)
 	restoreDeltas := func() {
 		if blockedDelta > 0 {
 			a.blockedDelta.Add(blockedDelta)
+		}
+		if challengedDelta > 0 {
+			a.challengedDelta.Add(challengedDelta)
 		}
 		if requestsDelta > 0 {
 			a.requestsDelta.Add(requestsDelta)
@@ -220,6 +224,9 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	}
 	if blockedDelta > 0 {
 		req.Header.Set("X-Fairway-Blocked-Delta", fmt.Sprintf("%d", blockedDelta))
+	}
+	if challengedDelta > 0 {
+		req.Header.Set("X-Fairway-Challenged-Delta", fmt.Sprintf("%d", challengedDelta))
 	}
 	if requestsDelta > 0 {
 		req.Header.Set("X-Fairway-Requests-Delta", fmt.Sprintf("%d", requestsDelta))

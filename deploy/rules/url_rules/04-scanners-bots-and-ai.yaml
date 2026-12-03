@@ -1,0 +1,179 @@
+version: 1
+# Offensive vulnerability scanners (instant ban) vs. AI crawlers, SEO bots,
+# headless browsers, and CLI HTTP clients (PoW challenge in Dry-Run by default).
+url_rules:
+  - id: rule_bad_scanners
+    name: Known Offensive Scanner & Fuzzer User-Agents
+    category: scanner_ua
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - sqlmap
+      - nikto
+      - nuclei
+      - masscan
+      - zgrab
+      - gobuster
+      - dirbuster
+      - ffuf
+      - feroxbuster
+      - wfuzz
+      - wpscan
+      - acunetix
+      - nessus
+      - openvas
+      - qualys
+      - burpsuite
+      - commix
+      - xsstrike
+      - dalfox
+      - jaeles
+      - hydra
+      - medusa
+      - nmap
+      - censys
+      - shodan
+      - leakix
+      - driftnet
+      - internetmeasurement
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: instant_ban
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 86400
+    enabled: true
+    dry_run: false
+
+  - id: rule_ai_training_bots_pow
+    name: AI Training & LLM Crawlers (PoW Challenge)
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - GPTBot
+      - OAI-SearchBot
+      - ChatGPT-User
+      - CCBot
+      - ClaudeBot
+      - Claude-Web
+      - anthropic-ai
+      - Bytespider
+      - Amazonbot
+      - PerplexityBot
+      - Meta-ExternalAgent
+      - Meta-ExternalFetcher
+      - FacebookBot
+      - Google-Extended
+      - Applebot-Extended
+      - Diffbot
+      - Cohere-ai
+      - YouBot
+      - TimpiBot
+      - img2dataset
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: challenge
+    challenge_difficulty: 5
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: rule_seo_commercial_scrapers_pow
+    name: Aggressive SEO & Commercial Scrapers (PoW Challenge)
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - AhrefsBot
+      - SemrushBot
+      - MJ12bot
+      - DotBot
+      - BLEXBot
+      - DataForSeoBot
+      - PetalBot
+      - Barkrowler
+      - ZoominfoBot
+      - Scrapy
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: challenge
+    challenge_difficulty: 4
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: rule_headless_browsers_pow
+    name: Headless Browser Automation Frameworks (PoW Challenge)
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - HeadlessChrome
+      - Playwright
+      - Puppeteer
+      - Selenium
+      - PhantomJS
+      - WebDriver
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: challenge
+    challenge_difficulty: 5
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  # Exclude machine-to-machine API / webhook hosts before switching out of dry_run.
+  - id: rule_cli_http_clients_pow
+    name: Raw CLI & Scripted HTTP Clients (PoW Challenge)
+    category: bots
+    target: user_agent
+    match_type: contains_ci
+    patterns:
+      - python-requests
+      - Python-urllib
+      - aiohttp
+      - Go-http-client
+      - libwww-perl
+      - Mechanize
+      - "curl/"
+      - "Wget/"
+      - HTTPie
+    methods: []
+    include_hosts: []
+    exclude_hosts:
+      - api.example.com
+    action: challenge
+    challenge_difficulty: 4
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 14400
+    enabled: true
+    dry_run: true
+
+  - id: rule_empty_user_agent_audit
+    name: Empty User-Agent Telemetry Audit
+    category: bots
+    target: user_agent
+    match_type: regex
+    patterns:
+      - "^$"
+    methods: []
+    include_hosts: []
+    exclude_hosts: []
+    action: log_only
+    count_threshold: 3
+    count_window_sec: 300
+    ban_duration_sec: 3600
+    enabled: true
+    dry_run: false

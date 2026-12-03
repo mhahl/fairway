@@ -1,0 +1,125 @@
+{% from 'partials/_icons.html' import icon %}
+{% set is_edit = policy is not none %}
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+  x-data="{ mode: '{{ initial_mode or 'form' }}' }"
+  @keydown.escape.window="document.getElementById('pow-modal-slot').innerHTML = ''"
+>
+  <div
+    @click.outside="document.getElementById('pow-modal-slot').innerHTML = ''"
+    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
+      <div>
+        <h3 class="text-base font-semibold">{{ 'Edit PoW Shield Policy' if is_edit else 'Add PoW Shield Policy' }}</h3>
+        {% if is_edit %}
+        <p class="font-mono text-[11px] text-base-content/50">{{ policy.id }}</p>
+        {% else %}
+        <p class="text-xs text-base-content/55">Protect specific hosts or all sites with SHA-256 Proof-of-Work challenges.</p>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
+          <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
+          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+        </div>
+        <button type="button" @click="document.getElementById('pow-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      </div>
+    </div>
+
+    <!-- Form Mode -->
+    <form
+      x-show="mode === 'form'"
+      hx-post="{{ url_for('ui.edit_pow_policy', policy_id=policy.id) if is_edit else url_for('ui.create_pow_policy') }}"
+      hx-target="#pow-policies-wrap"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('pow-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="grid grid-cols-3 gap-3">
+        <div class="col-span-2">
+          <label for="pow-pol-name" class="font-medium text-base-content/75">Policy Name</label>
+          <input id="pow-pol-name" type="text" name="name" value="{{ policy.name if is_edit else '' }}" required placeholder="Git Forge High-Protection Shield" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        </div>
+        <div>
+          <label for="pow-pol-diff" class="font-medium text-base-content/75">Difficulty (1&ndash;8)</label>
+          <select id="pow-pol-diff" name="difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            {% set pd = policy.difficulty if is_edit else 4 %}
+            {% for d, lbl in [(1,'D1 (test)'), (2,'D2 (<5ms)'), (3,'D3 (~15ms)'), (4,'D4 (~0.15s)'), (5,'D5 (~2s)'), (6,'D6 (~25s)'), (7,'D7'), (8,'D8')] %}
+            <option value="{{ d }}" {{ 'selected' if pd == d }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="pow-pol-inc" class="font-medium text-base-content/75">Include Hosts (blank = catch-all; supports *.example.com)</label>
+          <input id="pow-pol-inc" type="text" name="include_hosts" value="{{ policy.include_hosts|join(', ') if is_edit else '' }}" placeholder="git.example.com, *.wiki.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="pow-pol-exc" class="font-medium text-base-content/75">Exclude Hosts (comma-separated)</label>
+          <input id="pow-pol-exc" type="text" name="exclude_hosts" value="{{ policy.exclude_hosts|join(', ') if is_edit else '' }}" placeholder="api.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div>
+        <label for="pow-pol-expaths" class="font-medium text-base-content/75">Exempt Path Prefixes (one per line or comma-separated)</label>
+        <textarea id="pow-pol-expaths" name="exempt_paths" rows="4" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">{{ (policy.exempt_paths if is_edit else default_exempt_paths)|join('\n') }}</textarea>
+        <p class="mt-1 text-[11px] text-base-content/50">Use this to exempt webhooks, public APIs, RSS feeds, or health probes from strict PoW checks.</p>
+      </div>
+
+      <div>
+        <label for="pow-pol-exuas" class="font-medium text-base-content/75">Exempt User-Agent Substrings (optional, comma-separated)</label>
+        <input id="pow-pol-exuas" type="text" name="exempt_user_agents" value="{{ policy.exempt_user_agents|join(', ') if is_edit else '' }}" placeholder="UptimeKuma, RSSReader" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+      </div>
+
+      <div class="flex flex-wrap gap-5 pt-1">
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="exempt_static_assets" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if (not is_edit) or policy.exempt_static_assets }}>
+          <span>Exempt static assets (.css, .js, images, fonts)</span>
+        </label>
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning" {{ 'checked' if is_edit and policy.dry_run }}>
+          <span class="text-warning">Dry-Run (log without challenging)</span>
+        </label>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-3 border-t border-base-content/10">
+        <button type="button" @click="document.getElementById('pow-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">{{ 'Save Policy' if is_edit else 'Create Policy' }}</button>
+      </div>
+    </form>
+
+    <!-- YAML Mode -->
+    <form
+      x-show="mode === 'yaml'"
+      x-cloak
+      hx-post="{{ url_for('ui.edit_pow_policy_yaml', policy_id=policy.id) if is_edit else url_for('ui.create_pow_policy_yaml') }}"
+      hx-target="#pow-policies-wrap"
+      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('pow-modal-slot').innerHTML = ''"
+      class="space-y-3 text-xs"
+    >
+      <div class="flex items-center justify-between">
+        <label for="pow-yaml-text" class="font-medium text-base-content/75">PoW Policy YAML Definition</label>
+        <button type="button" @click="copyText($refs.powPolYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy YAML</button>
+      </div>
+      <textarea
+        id="pow-yaml-text"
+        x-ref="powPolYaml"
+        name="yaml_text"
+        rows="15"
+        spellcheck="false"
+        @keydown.tab.prevent="handleYamlTab($event)"
+        class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+      >{{ policy_yaml }}</textarea>
+      <div id="pow-policy-yaml-error"></div>
+      <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
+        <span class="text-[11px] text-base-content/50">Supports a single policy mapping or a <code class="font-mono">pow_policies:</code> list.</span>
+        <div class="flex gap-2">
+          <button type="button" @click="document.getElementById('pow-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>

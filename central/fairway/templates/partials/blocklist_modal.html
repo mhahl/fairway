@@ -108,7 +108,15 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label for="bl-modal-action" class="font-medium text-base-content/75">Enforcement Action</label>
+          {% set cur_act = (feed.action if is_edit and feed.action else 'ban') %}
+          <select id="bl-modal-action" name="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <option value="ban" {{ 'selected' if cur_act == 'ban' }}>ban (Hard Block)</option>
+            <option value="challenge" {{ 'selected' if cur_act == 'challenge' }}>challenge (Proof of Work)</option>
+          </select>
+        </div>
         <div>
           <label for="bl-modal-refresh" class="font-medium text-base-content/75">Refresh Interval (minutes)</label>
           <input id="bl-modal-refresh" type="number" name="refresh_minutes" value="{{ feed.refresh_minutes if is_edit else 60 }}" min="1" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">

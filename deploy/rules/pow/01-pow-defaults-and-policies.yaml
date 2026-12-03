@@ -1,0 +1,69 @@
+version: 1
+# Global Proof-of-Work defaults and host-scoped Shield policy examples.
+# Policy precedence: exact host > *.wildcard host > catch-all (*), tie-broken by difficulty.
+# Note: pow_secret is generated per-deployment in fairway.db and never stored in YAML.
+pow:
+  default_difficulty: 4
+  cookie_ttl_sec: 86400
+  challenge_ttl_sec: 300
+  page_title: Verifying your browser
+  page_subtitle: Automated security check powered by Fairway.
+
+pow_policies:
+  # Example exact-host policy for high-value Git forges or wikis (starts in Dry-Run).
+  - id: pow_git_forge
+    name: Git Forge PoW Shield (Example)
+    difficulty: 5
+    include_hosts:
+      - git.example.com
+    exclude_hosts: []
+    exempt_paths:
+      - /robots.txt
+      - /favicon.ico
+      - /.well-known/
+      - /healthz
+      - /api/
+    exempt_user_agents:
+      - git/
+      - UptimeKuma
+      - Prometheus
+    exempt_static_assets: true
+    enabled: true
+    dry_run: true
+
+  # Example wildcard policy for multi-tenant apps, excluding API subdomains (starts in Dry-Run).
+  - id: pow_wildcard_apps
+    name: Wildcard App PoW Shield (Example)
+    difficulty: 4
+    include_hosts:
+      - "*.app.example.com"
+    exclude_hosts:
+      - api.app.example.com
+    exempt_paths:
+      - /robots.txt
+      - /favicon.ico
+      - /.well-known/
+      - /healthz
+      - /metrics
+      - /api/webhooks/
+    exempt_user_agents:
+      - UptimeKuma
+    exempt_static_assets: true
+    enabled: true
+    dry_run: true
+
+  # One-click "Under Attack" emergency catch-all Shield (disabled until needed).
+  - id: pow_emergency_under_attack
+    name: Emergency Catch-All Shield (Under Attack Mode)
+    difficulty: 5
+    include_hosts: []
+    exclude_hosts: []
+    exempt_paths:
+      - /robots.txt
+      - /favicon.ico
+      - /.well-known/
+      - /healthz
+    exempt_user_agents: []
+    exempt_static_assets: true
+    enabled: false
+    dry_run: false

@@ -4,18 +4,38 @@ import gzip
 import json
 import time
 
+from sqlalchemy import delete, func, select, text, update
+
+from fairway.models import (
+    AccessLog,
+    Allowlist,
+    Blocklist,
+    BlocklistEntry,
+    Decision,
+    Node,
+    PowPolicy,
+    Scenario,
+    Setting,
+    URLRule,
+)
+
 
 def test_seed_and_wal_pragmas(fairway_ctx):
     db = fairway_ctx["db"]
-    s_conn = db.get_fairway_conn()
-    l_conn = db.get_logs_conn()
+    if db.is_sqlite:
+        with db.fairway_session() as s_session:
+            assert s_session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
+        with db.logs_session() as l_session:
+            assert l_session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
+    else:
+        assert db.dialect_name == "postgresql"
 
-    assert s_conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "wal"
-    assert l_conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "wal"
-    assert s_conn.execute("SELECT COUNT(*) FROM blocklists").fetchone()[0] == 8
-    assert s_conn.execute("SELECT COUNT(*) FROM url_rules").fetchone()[0] == 4
-    assert s_conn.execute("SELECT COUNT(*) FROM scenarios").fetchone()[0] == 5
-    assert s_conn.execute("SELECT COUNT(*) FROM allowlists").fetchone()[0] == 5
+    with db.fairway_session() as session:
+        assert int(session.scalar(select(func.count()).select_from(Blocklist)) or 0) >= 8
+        assert int(session.scalar(select(func.count()).select_from(URLRule)) or 0) >= 25
+        assert int(session.scalar(select(func.count()).select_from(Scenario)) or 0) >= 6
+        assert int(session.scalar(select(func.count()).select_from(Allowlist)) or 0) == 5
+        assert int(session.scalar(select(func.count()).select_from(PowPolicy)) or 0) >= 3
 
 
 def test_enroll_and_key_rotation(client, fairway_ctx):
@@ -110,8 +130,10 @@ def test_pending_and_revoked_node_sync_403(client, fairway_ctx):
     assert r_sync.get_json()["status"] == "pending"
 
     # Activate then revoke
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE nodes SET status = 'revoked' WHERE id = ?", (data["node_id"],))
+    with db.fairway_tx() as session:
+        session.execute(
+            update(Node).where(Node.id == data["node_id"]).values(status="revoked")
+        )
 
     r_rev = client.get(
         "/api/v1/sync", headers={"Authorization": f"Bearer {data['api_key']}"}
@@ -139,7 +161,7 @@ def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, fairway
     etag1 = r1.headers["ETag"].strip('"')
     payload1 = json.loads(gzip.decompress(r1.data))
     assert payload1["etag"] == etag1
-    assert len(payload1["url_rules"]) == 4
+    assert len(payload1["url_rules"]) >= 25
 
     # 304 on matching ETag + heartbeat deltas (including ETag & dropped events) counted even on 304
     r304 = client.get(
@@ -156,38 +178,43 @@ def test_sync_etag_304_gzip_allowlist_subtraction_and_heartbeats(client, fairway
     assert r304.status_code == 304
 
     heartbeats.flush_to_db(db)
-    node_row = db.get_fairway_conn().execute(
-        "SELECT total_blocked, total_requests, total_dropped, synced_etag FROM nodes WHERE id = ?",
-        (creds["node_id"],),
-    ).fetchone()
-    assert node_row["total_blocked"] == 4
-    assert node_row["total_requests"] == 120
-    assert node_row["total_dropped"] == 7
-    assert node_row["synced_etag"] == etag1
+    with db.fairway_session() as session:
+        node_row = session.get(Node, creds["node_id"])
+        assert node_row is not None
+        assert node_row.total_blocked == 4
+        assert node_row.total_requests == 120
+        assert node_row.total_dropped == 7
+        assert node_row.synced_etag == etag1
 
     # Add a /24 ban that contains an allowlisted IP, plus a trusted_proxy, and invalidate cache
     now = int(time.time())
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO decisions(target, scope, action, reason, source, created_at, expires_at)
-            VALUES ('203.0.113.0/24', 'cidr', 'ban', 'test cidr', 'manual', ?, ?)
-            """,
-            (now, now + 3600),
+    with db.fairway_tx() as session:
+        session.add(
+            Decision(
+                target="203.0.113.0/24",
+                scope="cidr",
+                action="ban",
+                reason="test cidr",
+                source="manual",
+                created_at=now,
+                expires_at=now + 3600,
+            )
         )
-        conn.execute(
-            """
-            INSERT INTO allowlists(cidr, kind, note, created_at)
-            VALUES ('203.0.113.10/32', 'allow', 'exempt host', ?)
-            """,
-            (now,),
+        session.add(
+            Allowlist(
+                cidr="203.0.113.10/32",
+                kind="allow",
+                note="exempt host",
+                created_at=now,
+            )
         )
-        conn.execute(
-            """
-            INSERT INTO allowlists(cidr, kind, note, created_at)
-            VALUES ('173.245.48.0/20', 'trusted_proxy', 'Cloudflare', ?)
-            """,
-            (now,),
+        session.add(
+            Allowlist(
+                cidr="173.245.48.0/20",
+                kind="trusted_proxy",
+                note="Cloudflare",
+                created_at=now,
+            )
         )
     cache.mark_dirty()
 
@@ -244,15 +271,13 @@ def test_events_gzip_ingestion_and_limits(client, fairway_ctx):
     assert resp.status_code == 202
     assert resp.get_json()["accepted"] == 1
 
-    logs_conn = fairway_ctx["db"].get_logs_conn()
-    row = logs_conn.execute(
-        "SELECT node_name, ip, path, status, ref_id FROM access_logs WHERE ref_id = 'fw-deadbeef'"
-    ).fetchone()
-    assert row is not None
-    assert row["node_name"] == "edge-ev"
-    assert row["ip"] == "198.51.100.7"
-    assert row["path"] == "/.env"
-    assert row["status"] == 403
+    with fairway_ctx["db"].logs_session() as session:
+        row = session.scalar(select(AccessLog).where(AccessLog.ref_id == "fw-deadbeef"))
+        assert row is not None
+        assert row.node_name == "edge-ev"
+        assert row.ip == "198.51.100.7"
+        assert row.path == "/.env"
+        assert row.status == 403
 
     # Reject > 1000 events
     too_many = gzip.compress(
@@ -332,9 +357,11 @@ def test_sync_cache_decisions_reuse_collapsed_blocklists(fairway_ctx, monkeypatc
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES ('spamhaus_drop_v4', '203.0.113.0/24', 'cidr')"
+    with db.fairway_tx() as session:
+        session.add(
+            BlocklistEntry(
+                blocklist_id="spamhaus_drop_v4", target="203.0.113.0/24", scope="cidr"
+            )
         )
     cache.mark_blocklists_dirty()
 
@@ -355,13 +382,17 @@ def test_sync_cache_decisions_reuse_collapsed_blocklists(fairway_ctx, monkeypatc
 
     # Adding a decision only marks decisions dirty; lookups & snapshot rebuild must NOT reload blocklists
     now = int(time.time())
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO decisions(target, scope, action, reason, source, created_at, expires_at)
-            VALUES ('198.51.100.55', 'ip', 'ban', 'test', 'manual', ?, ?)
-            """,
-            (now, now + 3600),
+    with db.fairway_tx() as session:
+        session.add(
+            Decision(
+                target="198.51.100.55",
+                scope="ip",
+                action="ban",
+                reason="test",
+                source="manual",
+                created_at=now,
+                expires_at=now + 3600,
+            )
         )
     cache.mark_decisions_dirty()
 
@@ -375,20 +406,26 @@ def test_sync_payload_includes_methods_hosts_and_header_name(client, fairway_ctx
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO url_rules(
-                id, name, category, target, header_name, match_type, patterns_json,
-                methods_json, include_hosts_json, exclude_hosts_json, action,
-                count_threshold, count_window_sec, ban_duration_sec, enabled, dry_run
+    with db.fairway_tx() as session:
+        session.add(
+            URLRule(
+                id="rule_hdr_sync",
+                name="Referer JNDI",
+                category="injection",
+                target="header",
+                header_name="Referer",
+                match_type="contains_ci",
+                patterns_json='["${jndi:"]',
+                methods_json='["POST"]',
+                include_hosts_json='["*.app.example.com"]',
+                exclude_hosts_json='["staging.app.example.com"]',
+                action="instant_ban",
+                count_threshold=1,
+                count_window_sec=300,
+                ban_duration_sec=86400,
+                enabled=1,
+                dry_run=0,
             )
-            VALUES (
-                'rule_hdr_sync', 'Referer JNDI', 'injection', 'header', 'Referer',
-                'contains_ci', '["${jndi:"]', '["POST"]', '["*.app.example.com"]',
-                '["staging.app.example.com"]', 'instant_ban', 1, 300, 86400, 1, 0
-            )
-            """
         )
     cache.mark_rules_dirty()
 
@@ -450,24 +487,24 @@ def test_events_validation_invalid_ip_ref_id_and_malformed_numbers(client, fairw
     assert resp.status_code == 202
     assert resp.get_json()["accepted"] == 2
 
-    rows = (
-        fairway_ctx["db"]
-        .get_logs_conn()
-        .execute(
-            "SELECT ip, ts, status, latency_ms, ref_id FROM access_logs WHERE node_name = 'edge-validate' ORDER BY id"
+    with fairway_ctx["db"].logs_session() as session:
+        rows = list(
+            session.scalars(
+                select(AccessLog)
+                .where(AccessLog.node_name == "edge-validate")
+                .order_by(AccessLog.id)
+            )
         )
-        .fetchall()
-    )
-    assert len(rows) == 2
-    assert rows[0]["ip"] == "198.51.100.88"
-    assert rows[0]["ts"] > 0
-    assert rows[0]["status"] == 200
-    assert rows[0]["latency_ms"] == 0
-    assert rows[0]["ref_id"] == ""
-    assert rows[1]["ip"] == "2001:db8::1"
-    assert rows[1]["status"] == 403
-    assert rows[1]["latency_ms"] == 12
-    assert rows[1]["ref_id"] == "fw-Ab12cD34"
+        assert len(rows) == 2
+        assert rows[0].ip == "198.51.100.88"
+        assert rows[0].ts > 0
+        assert rows[0].status == 200
+        assert rows[0].latency_ms == 0
+        assert rows[0].ref_id == ""
+        assert rows[1].ip == "2001:db8::1"
+        assert rows[1].status == 403
+        assert rows[1].latency_ms == 12
+        assert rows[1].ref_id == "fw-Ab12cD34"
 
 
 def test_events_bounded_chunked_body_without_content_length(client, monkeypatch):
@@ -521,13 +558,10 @@ def test_revoked_node_cannot_self_reactivate_via_enroll(client, fairway_ctx):
     assert r1.status_code == 200
     node_id = r1.get_json()["node_id"]
 
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE nodes SET status = 'revoked' WHERE id = ?", (node_id,))
-    old_hash = (
-        db.get_fairway_conn()
-        .execute("SELECT api_key_hash FROM nodes WHERE id = ?", (node_id,))
-        .fetchone()["api_key_hash"]
-    )
+    with db.fairway_tx() as session:
+        session.execute(update(Node).where(Node.id == node_id).values(status="revoked"))
+    with db.fairway_session() as session:
+        old_hash = session.scalar(select(Node.api_key_hash).where(Node.id == node_id))
 
     # Attempting to re-enroll a revoked node must return 403 and keep it revoked
     r2 = client.post(
@@ -537,17 +571,15 @@ def test_revoked_node_cannot_self_reactivate_via_enroll(client, fairway_ctx):
     assert r2.status_code == 403
     assert r2.get_json()["status"] == "revoked"
 
-    row = (
-        db.get_fairway_conn()
-        .execute("SELECT status, api_key_hash FROM nodes WHERE id = ?", (node_id,))
-        .fetchone()
-    )
-    assert row["status"] == "revoked"
-    assert row["api_key_hash"] == old_hash
+    with db.fairway_session() as session:
+        row = session.get(Node, node_id)
+        assert row is not None
+        assert row.status == "revoked"
+        assert row.api_key_hash == old_hash
 
     # Once an admin explicitly re-activates it, key rotation works again
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE nodes SET status = 'active' WHERE id = ?", (node_id,))
+    with db.fairway_tx() as session:
+        session.execute(update(Node).where(Node.id == node_id).values(status="active"))
     r3 = client.post(
         "/api/v1/nodes/enroll",
         json={"enroll_token": "enr_test_secret_token", "node_name": "edge-rev-test"},
@@ -563,13 +595,16 @@ def test_heartbeat_tracker_restores_deltas_on_db_failure(fairway_ctx):
 
     db = fairway_ctx["db"]
     now = int(time.time())
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO nodes(id, name, api_key_hash, status, last_seen, created_at)
-            VALUES ('nd_hb_fail', 'edge-hb-fail', 'hbhash', 'active', 0, ?)
-            """,
-            (now,),
+    with db.fairway_tx() as session:
+        session.add(
+            Node(
+                id="nd_hb_fail",
+                name="edge-hb-fail",
+                api_key_hash="hbhash",
+                status="active",
+                last_seen=0,
+                created_at=now,
+            )
         )
 
     tracker = HeartbeatTracker()
@@ -595,17 +630,13 @@ def test_heartbeat_tracker_restores_deltas_on_db_failure(fairway_ctx):
 
     # Subsequent real flush commits combined totals cleanly
     assert tracker.flush_to_db(db) == 1
-    row = (
-        db.get_fairway_conn()
-        .execute(
-            "SELECT total_blocked, total_requests, total_dropped, synced_etag FROM nodes WHERE id = 'nd_hb_fail'"
-        )
-        .fetchone()
-    )
-    assert row["total_blocked"] == 4
-    assert row["total_requests"] == 60
-    assert row["total_dropped"] == 3
-    assert row["synced_etag"] == "v2-bbbb"
+    with db.fairway_session() as session:
+        row = session.get(Node, "nd_hb_fail")
+        assert row is not None
+        assert row.total_blocked == 4
+        assert row.total_requests == 60
+        assert row.total_dropped == 3
+        assert row.synced_etag == "v2-bbbb"
 
 
 def test_sync_payload_separates_cloudflare_proxies_from_generic_trusted_proxies(client, fairway_ctx):
@@ -615,14 +646,22 @@ def test_sync_payload_separates_cloudflare_proxies_from_generic_trusted_proxies(
     cache = fairway_ctx["cache"]
     now = int(time.time())
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.0/24', 'trusted_proxy', 'Internal ALB', ?)",
-            (now,),
-        )
-        conn.execute(
-            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('173.245.48.0/20', 'trusted_proxy', ?, ?)",
-            (CF_AUTO_NOTE, now),
+    with db.fairway_tx() as session:
+        session.add_all(
+            [
+                Allowlist(
+                    cidr="198.51.100.0/24",
+                    kind="trusted_proxy",
+                    note="Internal ALB",
+                    created_at=now,
+                ),
+                Allowlist(
+                    cidr="173.245.48.0/20",
+                    kind="trusted_proxy",
+                    note=CF_AUTO_NOTE,
+                    created_at=now,
+                ),
+            ]
         )
     cache.mark_allowlists_dirty()
 
@@ -657,8 +696,8 @@ def test_app_security_headers_max_content_length_and_secret_fallback(app, client
 
     # Even if flask_secret_key is wiped in DB, fallback is random, never hardcoded
     db = app.extensions["fairway"]["db"]
-    with db.fairway_tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = 'flask_secret_key'")
+    with db.fairway_tx() as session:
+        session.execute(delete(Setting).where(Setting.key == "flask_secret_key"))
     cfg = Config.from_env(
         {
             "data_dir": str(tmp_path / "fallback_test"),

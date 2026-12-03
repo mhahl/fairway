@@ -45,6 +45,12 @@
           <td class="whitespace-nowrap">
             {% if row.action == 'blocked' %}
               <span class="px-2 py-0.5 rounded-full text-[10px] bg-error/15 text-error border border-error/25">blocked</span>
+            {% elif row.action == 'challenge_issued' %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-info/15 text-info border border-info/25">pow_issued</span>
+            {% elif row.action == 'challenge_passed' %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-success/15 text-success border border-success/25">pow_passed</span>
+            {% elif row.action == 'challenge_failed' %}
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-error/15 text-error border border-error/25">pow_failed</span>
             {% elif row.action.startswith('dry_run') %}
               <span class="px-2 py-0.5 rounded-full text-[10px] bg-warning/15 text-warning border border-warning/25">{{ row.action }}</span>
             {% else %}
@@ -62,9 +68,17 @@
             <div class="inline-flex items-center gap-1 opacity-75 group-hover:opacity-100">
               <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
                 <input type="hidden" name="target" value="{{ row.ip }}">
+                <input type="hidden" name="action" value="ban">
                 <input type="hidden" name="duration_sec" value="86400">
                 <input type="hidden" name="reason" value="Banned from access logs">
                 <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-error hover:bg-error/15" title="Ban IP 24h">Ban</button>
+              </form>
+              <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
+                <input type="hidden" name="target" value="{{ row.ip }}">
+                <input type="hidden" name="action" value="challenge">
+                <input type="hidden" name="duration_sec" value="86400">
+                <input type="hidden" name="reason" value="PoW challenged from access logs">
+                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-info hover:bg-info/15" title="PoW Challenge IP 24h">PoW</button>
               </form>
               <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" class="inline">
                 <input type="hidden" name="cidr" value="{{ row.ip }}">

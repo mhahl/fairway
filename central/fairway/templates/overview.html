@@ -27,6 +27,7 @@
       <div class="flex items-center gap-4 text-xs">
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>Total Requests</span>
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-error"></span>Blocked</span>
+        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-info"></span>PoW Challenged</span>
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-warning"></span>Alerts</span>
       </div>
     </div>
@@ -133,6 +134,7 @@
           primaryFill: 'rgba(75, 107, 251, 0.22)',
           error: '#dc2626',
           errorFill: 'rgba(220, 38, 38, 0.16)',
+          info: '#0284c7',
           warning: '#d97706',
           tooltipBg: '#ffffff',
           tooltipBorder: 'rgba(24, 26, 42, 0.15)',
@@ -147,6 +149,7 @@
         primaryFill: 'rgba(56, 189, 248, 0.24)',
         error: '#fb7085',
         errorFill: 'rgba(251, 112, 133, 0.24)',
+        info: '#0ea5e9',
         warning: '#f4bf50',
         tooltipBg: '#0f172a',
         tooltipBorder: 'rgba(148, 163, 184, 0.22)',
@@ -189,6 +192,17 @@
             backgroundColor: makeGrad(pal.errorFill),
             borderWidth: 2,
             fill: true,
+            tension: 0.35,
+            pointRadius: 0,
+            pointHoverRadius: 4
+          },
+          {
+            label: 'PoW Challenged',
+            data: [],
+            borderColor: pal.info,
+            backgroundColor: 'transparent',
+            borderWidth: 1.75,
+            fill: false,
             tension: 0.35,
             pointRadius: 0,
             pointHoverRadius: 4
@@ -244,7 +258,8 @@
       chart.data.datasets[0].backgroundColor = makeGrad(p.primaryFill);
       chart.data.datasets[1].borderColor = p.error;
       chart.data.datasets[1].backgroundColor = makeGrad(p.errorFill);
-      chart.data.datasets[2].borderColor = p.warning;
+      chart.data.datasets[2].borderColor = p.info;
+      chart.data.datasets[3].borderColor = p.warning;
       chart.options.plugins.tooltip.backgroundColor = p.tooltipBg;
       chart.options.plugins.tooltip.borderColor = p.tooltipBorder;
       chart.options.plugins.tooltip.titleColor = p.tooltipTitle;
@@ -262,7 +277,8 @@
           chart.data.labels = d.labels;
           chart.data.datasets[0].data = d.total;
           chart.data.datasets[1].data = d.blocked;
-          chart.data.datasets[2].data = d.alerts;
+          chart.data.datasets[2].data = d.challenged || [];
+          chart.data.datasets[3].data = d.alerts;
           chart.update('none');
         })
         .catch(function () {});

@@ -15,6 +15,10 @@ import time
 from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
+from sqlalchemy import case, insert, select, update
+
+from .db import scalar_max
+from .models import AccessLog, Node
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +191,7 @@ class HeartbeatTracker:
         requests_delta: int,
         now: int | None = None,
         *,
+        challenged_delta: int = 0,
         dropped_delta: int = 0,
         synced_etag: str = "",
     ) -> None:
@@ -198,6 +203,7 @@ class HeartbeatTracker:
                 self._pending[node_id] = {
                     "last_seen": ts,
                     "blocked": max(0, blocked_delta),
+                    "challenged": max(0, challenged_delta),
                     "requests": max(0, requests_delta),
                     "dropped": max(0, dropped_delta),
                     "synced_etag": etag_clean,
@@ -205,6 +211,7 @@ class HeartbeatTracker:
             else:
                 entry["last_seen"] = max(entry["last_seen"], ts)
                 entry["blocked"] += max(0, blocked_delta)
+                entry["challenged"] += max(0, challenged_delta)
                 entry["requests"] += max(0, requests_delta)
                 entry["dropped"] += max(0, dropped_delta)
                 if etag_clean:
@@ -223,6 +230,7 @@ class HeartbeatTracker:
             entry = self._pending.get(node_id)
             if entry is not None:
                 entry["blocked"] = 0
+                entry["challenged"] = 0
                 entry["requests"] = 0
                 entry["dropped"] = 0
 
@@ -234,28 +242,23 @@ class HeartbeatTracker:
             self._pending = {}
 
         try:
-            with db.fairway_tx() as conn:
+            with db.fairway_tx() as session:
                 for node_id, vals in batch.items():
-                    conn.execute(
-                        """
-                        UPDATE nodes
-                        SET last_seen = MAX(last_seen, ?),
-                            total_blocked = total_blocked + ?,
-                            total_requests = total_requests + ?,
-                            total_dropped = total_dropped + ?,
-                            synced_etag = CASE WHEN ? != '' THEN ? ELSE synced_etag END,
-                            offline_notified = 0
-                        WHERE id = ?
-                        """,
-                        (
-                            vals["last_seen"],
-                            vals["blocked"],
-                            vals["requests"],
-                            vals["dropped"],
-                            vals["synced_etag"],
-                            vals["synced_etag"],
-                            node_id,
-                        ),
+                    etag_val = vals["synced_etag"]
+                    session.execute(
+                        update(Node)
+                        .where(Node.id == node_id)
+                        .values(
+                            last_seen=scalar_max(Node.last_seen, vals["last_seen"]),
+                            total_blocked=Node.total_blocked + vals["blocked"],
+                            total_challenged=Node.total_challenged + vals.get("challenged", 0),
+                            total_requests=Node.total_requests + vals["requests"],
+                            total_dropped=Node.total_dropped + vals["dropped"],
+                            synced_etag=case(
+                                (etag_val != "", etag_val), else_=Node.synced_etag
+                            ),
+                            offline_notified=0,
+                        )
                     )
         except Exception:
             with self._lock:
@@ -266,6 +269,7 @@ class HeartbeatTracker:
                     else:
                         cur["last_seen"] = max(cur["last_seen"], vals["last_seen"])
                         cur["blocked"] += vals["blocked"]
+                        cur["challenged"] = cur.get("challenged", 0) + vals.get("challenged", 0)
                         cur["requests"] += vals["requests"]
                         cur["dropped"] += vals["dropped"]
                         if not cur["synced_etag"] and vals["synced_etag"]:
@@ -303,17 +307,17 @@ def _authenticate_node():
 
     key_hash = _hash_key(token)
     db = _ctx()["db"]
-    row = db.get_fairway_conn().execute(
-        "SELECT id, name, status FROM nodes WHERE api_key_hash = ?",
-        (key_hash,),
-    ).fetchone()
+    with db.fairway_session() as session:
+        row = session.execute(
+            select(Node.id, Node.name, Node.status).where(Node.api_key_hash == key_hash)
+        ).mappings().first()
     if row is None:
         return None, (jsonify({"error": "unauthorized"}), 401)
     if row["status"] in ("pending", "revoked"):
         return None, (jsonify({"status": row["status"]}), 403)
     if row["status"] != "active":
         return None, (jsonify({"status": row["status"]}), 403)
-    return row, None
+    return dict(row), None
 
 
 @api_bp.post("/nodes/enroll")
@@ -351,45 +355,38 @@ def enroll_node():
     now = int(time.time())
 
     revoked_existing = False
-    with db.fairway_tx() as conn:
-        existing = conn.execute(
-            "SELECT id, status FROM nodes WHERE name = ?", (node_name,)
-        ).fetchone()
+    with db.fairway_tx() as session:
+        existing = session.scalar(select(Node).where(Node.name == node_name))
         if existing is not None:
-            if existing["status"] == "revoked":
+            if existing.status == "revoked":
                 revoked_existing = True
             else:
-                node_id = existing["id"]
-                if existing["status"] == "pending" and auto_approve:
+                node_id = existing.id
+                if existing.status == "pending" and auto_approve:
                     new_status = "active"
                 else:
-                    new_status = existing["status"]
-                conn.execute(
-                    """
-                    UPDATE nodes
-                    SET api_key_hash = ?,
-                        status = ?,
-                        caddy_version = ?,
-                        plugin_version = ?,
-                        last_seen = ?,
-                        offline_notified = 0
-                    WHERE id = ?
-                    """,
-                    (api_key_hash, new_status, caddy_version, plugin_version, now, node_id),
-                )
+                    new_status = existing.status
+                existing.api_key_hash = api_key_hash
+                existing.status = new_status
+                existing.caddy_version = caddy_version
+                existing.plugin_version = plugin_version
+                existing.last_seen = now
+                existing.offline_notified = 0
                 status = new_status
         else:
             node_id = "nd_" + secrets.token_hex(12)
             status = "active" if auto_approve else "pending"
-            conn.execute(
-                """
-                INSERT INTO nodes(
-                    id, name, api_key_hash, status, caddy_version,
-                    plugin_version, last_seen, created_at
+            session.add(
+                Node(
+                    id=node_id,
+                    name=node_name,
+                    api_key_hash=api_key_hash,
+                    status=status,
+                    caddy_version=caddy_version,
+                    plugin_version=plugin_version,
+                    last_seen=now,
+                    created_at=now,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (node_id, node_name, api_key_hash, status, caddy_version, plugin_version, now, now),
             )
 
     if revoked_existing:
@@ -407,6 +404,7 @@ def sync_state():
     ctx = _ctx()
     heartbeats: HeartbeatTracker = ctx["heartbeats"]
     blocked_delta = _parse_int_header("X-Fairway-Blocked-Delta")
+    challenged_delta = _parse_int_header("X-Fairway-Challenged-Delta")
     requests_delta = _parse_int_header("X-Fairway-Requests-Delta")
     dropped_delta = _parse_int_header("X-Fairway-Dropped-Events")
 
@@ -424,6 +422,7 @@ def sync_state():
         node["id"],
         blocked_delta,
         requests_delta,
+        challenged_delta=challenged_delta,
         dropped_delta=dropped_delta,
         synced_etag=reported_etag,
     )
@@ -480,7 +479,7 @@ def ingest_events():
     engine = ctx.get("engine")
 
     now = int(time.time())
-    rows_to_insert: list[tuple] = []
+    rows_to_insert: list[dict[str, Any]] = []
     enriched_events: list[dict] = []
 
     for ev in events:
@@ -521,23 +520,23 @@ def ingest_events():
             country, asn_org = geoip.lookup(ip)
 
         rows_to_insert.append(
-            (
-                ts,
-                node["id"],
-                node["name"],
-                ip,
-                country,
-                host,
-                method,
-                path,
-                query,
-                status,
-                latency_ms,
-                ua,
-                rule_id,
-                action,
-                ref_id,
-            )
+            {
+                "ts": ts,
+                "node_id": node["id"],
+                "node_name": node["name"],
+                "ip": ip,
+                "country": country,
+                "host": host,
+                "method": method,
+                "path": path,
+                "query": query,
+                "status": status,
+                "latency_ms": latency_ms,
+                "ua": ua,
+                "rule_id": rule_id,
+                "action": action,
+                "ref_id": ref_id,
+            }
         )
         enriched_events.append(
             {
@@ -559,17 +558,8 @@ def ingest_events():
         )
 
     if rows_to_insert:
-        with db.logs_tx() as conn:
-            conn.executemany(
-                """
-                INSERT INTO access_logs(
-                    ts, node_id, node_name, ip, country, host, method, path,
-                    query, status, latency_ms, ua, rule_id, action, ref_id
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows_to_insert,
-            )
+        with db.logs_tx() as session:
+            session.execute(insert(AccessLog), rows_to_insert)
 
     if engine is not None and enriched_events:
         engine.process_batch(node["name"], enriched_events)

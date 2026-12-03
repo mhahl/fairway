@@ -2,7 +2,19 @@
 
 import time
 import pytest
+from sqlalchemy import func, select, update
+
 from fairway.feeds import CircuitBreakerError, parse_feed_lines, refresh_blocklist, sync_cloudflare_ips, validate_feed_delta
+from fairway.models import (
+    AccessLog,
+    Alert,
+    Allowlist,
+    Blocklist,
+    BlocklistEntry,
+    Decision,
+    Node,
+    OffenseHistory,
+)
 from fairway.scheduler import Scheduler
 
 
@@ -47,11 +59,17 @@ def test_circuit_breaker_rejects_broad_empty_and_spike(fairway_ctx, monkeypatch)
         validate_feed_delta([("198.51.100.1/32", "ip")] * 3005, prev_count=1001)
 
     # Simulate prior valid entries, then a corrupted empty feed keeping old entries intact
-    with db.fairway_tx() as conn:
-        conn.execute(
-            "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES ('spamhaus_drop_v4', '203.0.113.0/24', 'cidr')"
+    with db.fairway_tx() as session:
+        session.add(
+            BlocklistEntry(
+                blocklist_id="spamhaus_drop_v4", target="203.0.113.0/24", scope="cidr"
+            )
         )
-        conn.execute("UPDATE blocklists SET entry_count = 1 WHERE id = 'spamhaus_drop_v4'")
+        session.execute(
+            update(Blocklist)
+            .where(Blocklist.id == "spamhaus_drop_v4")
+            .values(entry_count=1)
+        )
 
     monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: ["# empty now"])
     ok, msg = refresh_blocklist(db, cache, "spamhaus_drop_v4")
@@ -59,14 +77,18 @@ def test_circuit_breaker_rejects_broad_empty_and_spike(fairway_ctx, monkeypatch)
     assert "0 entries" in msg
 
     # Old entry must still exist!
-    cnt = db.get_fairway_conn().execute(
-        "SELECT COUNT(*) FROM blocklist_entries WHERE blocklist_id = 'spamhaus_drop_v4'"
-    ).fetchone()[0]
-    assert cnt == 1
-    bl = db.get_fairway_conn().execute(
-        "SELECT last_error FROM blocklists WHERE id = 'spamhaus_drop_v4'"
-    ).fetchone()
-    assert "0 entries" in bl["last_error"]
+    with db.fairway_session() as session:
+        cnt = int(
+            session.scalar(
+                select(func.count())
+                .select_from(BlocklistEntry)
+                .where(BlocklistEntry.blocklist_id == "spamhaus_drop_v4")
+            )
+            or 0
+        )
+        assert cnt == 1
+        bl = session.get(Blocklist, "spamhaus_drop_v4")
+        assert bl is not None and "0 entries" in bl.last_error
 
 
 def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
@@ -83,32 +105,40 @@ def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
     ok, _ = sync_cloudflare_ips(db, cache)
     assert ok
 
-    tp = db.get_fairway_conn().execute(
-        "SELECT cidr FROM allowlists WHERE kind = 'trusted_proxy'"
-    ).fetchall()
-    assert {r["cidr"] for r in tp} == {"173.245.48.0/20", "103.21.244.0/22", "2400:cb00::/32"}
+    with db.fairway_session() as session:
+        tp = set(
+            session.scalars(
+                select(Allowlist.cidr).where(Allowlist.kind == "trusted_proxy")
+            )
+        )
+    assert tp == {"173.245.48.0/20", "103.21.244.0/22", "2400:cb00::/32"}
 
     # Scheduler expires active decisions when their expires_at passes and invalidates cache
     now = int(time.time())
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO decisions(target, scope, action, reason, source, created_at, expires_at)
-            VALUES ('198.51.100.99', 'ip', 'ban', 'soon-expired', 'manual', ?, ?)
-            """,
-            (now, now + 5),
+    with db.fairway_tx() as session:
+        session.add(
+            Decision(
+                target="198.51.100.99",
+                scope="ip",
+                action="ban",
+                reason="soon-expired",
+                source="manual",
+                created_at=now,
+                expires_at=now + 5,
+            )
         )
     cache.mark_dirty()
     etag_before = cache.get_etag()
 
     # Disable blocklist network fetches during scheduler tick test
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE blocklists SET enabled = 0")
+    with db.fairway_tx() as session:
+        session.execute(update(Blocklist).values(enabled=0))
 
     sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats)
     sched.tick(now_wall=now + 10, now_mono=100.0)
     sched.stop()
-    assert db.get_fairway_conn().execute("SELECT COUNT(*) FROM decisions WHERE target = '198.51.100.99'").fetchone()[0] == 0
+    with db.fairway_session() as session:
+        assert session.scalar(select(Decision).where(Decision.target == "198.51.100.99")) is None
     assert cache.get_etag() != etag_before
 
 
@@ -118,10 +148,14 @@ def test_cloudflare_sync_removes_retired_cidrs_and_preserves_custom_proxies(fair
     now = int(time.time())
 
     # Add a custom non-Cloudflare trusted proxy
-    with db.fairway_tx() as conn:
-        conn.execute(
-            "INSERT INTO allowlists(cidr, kind, note, created_at) VALUES ('198.51.100.0/24', 'trusted_proxy', 'Custom LB', ?)",
-            (now,),
+    with db.fairway_tx() as session:
+        session.add(
+            Allowlist(
+                cidr="198.51.100.0/24",
+                kind="trusted_proxy",
+                note="Custom LB",
+                created_at=now,
+            )
         )
 
     # First sync has 2 IPv4 ranges
@@ -140,12 +174,12 @@ def test_cloudflare_sync_removes_retired_cidrs_and_preserves_custom_proxies(fair
     ok, _ = sync_cloudflare_ips(db, cache)
     assert ok
 
-    tp = {
-        r["cidr"]
-        for r in db.get_fairway_conn().execute(
-            "SELECT cidr FROM allowlists WHERE kind = 'trusted_proxy'"
-        ).fetchall()
-    }
+    with db.fairway_session() as session:
+        tp = set(
+            session.scalars(
+                select(Allowlist.cidr).where(Allowlist.kind == "trusted_proxy")
+            )
+        )
     assert tp == {"173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32", "198.51.100.0/24"}
 
 
@@ -157,26 +191,29 @@ def test_scheduler_prunes_alerts_and_respects_heartbeat_overlay(fairway_ctx):
     now = int(time.time())
 
     db.set_setting("notify_on_node_offline", "true")
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE blocklists SET enabled = 0")
-        conn.execute(
-            """
-            INSERT INTO nodes(id, name, api_key_hash, status, last_seen, created_at)
-            VALUES ('nd_live', 'edge-live', 'hash1', 'active', ?, ?)
-            """,
-            (now - 200, now - 500),
+    with db.fairway_tx() as session:
+        session.execute(update(Blocklist).values(enabled=0))
+        session.add(
+            Node(
+                id="nd_live",
+                name="edge-live",
+                api_key_hash="hash1",
+                status="active",
+                last_seen=now - 200,
+                created_at=now - 500,
+            )
         )
-        conn.execute(
-            """
-            INSERT INTO alerts(ip, scenario, created_at) VALUES ('198.51.100.1', 'old_sc', ?), ('198.51.100.2', 'new_sc', ?)
-            """,
-            (now - 40 * 86400, now - 10),
+        session.add_all(
+            [
+                Alert(ip="198.51.100.1", scenario="old_sc", created_at=now - 40 * 86400),
+                Alert(ip="198.51.100.2", scenario="new_sc", created_at=now - 10),
+            ]
         )
-        conn.execute(
-            """
-            INSERT INTO offense_history(ip, offense_count, last_ban_at) VALUES ('198.51.100.1', 3, ?), ('198.51.100.2', 1, ?)
-            """,
-            (now - 10 * 86400, now - 60),
+        session.add_all(
+            [
+                OffenseHistory(ip="198.51.100.1", offense_count=3, last_ban_at=now - 10 * 86400),
+                OffenseHistory(ip="198.51.100.2", offense_count=1, last_ban_at=now - 60),
+            ]
         )
 
     # Record a fresh RAM heartbeat so node is actually online even before flush
@@ -188,8 +225,9 @@ def test_scheduler_prunes_alerts_and_respects_heartbeat_overlay(fairway_ctx):
     alerts_del, off_del = sched.prune_old_alerts_and_history(now=now)
     sched.stop()
 
-    row = db.get_fairway_conn().execute("SELECT offline_notified FROM nodes WHERE id = 'nd_live'").fetchone()
-    assert row["offline_notified"] == 0
+    with db.fairway_session() as session:
+        node = session.get(Node, "nd_live")
+        assert node is not None and node.offline_notified == 0
     assert alerts_del == 1
     assert off_del == 1
 
@@ -232,12 +270,19 @@ def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO blocklists(id, name, kind, url, format, auth_header, enabled, refresh_minutes, min_score)
-            VALUES ('auth_feed', 'Auth Feed', 'http', 'https://feeds.example.test/list.json', 'json', 'Key: secret-token-1', 1, 60, 0)
-            """
+    with db.fairway_tx() as session:
+        session.add(
+            Blocklist(
+                id="auth_feed",
+                name="Auth Feed",
+                kind="http",
+                url="https://feeds.example.test/list.json",
+                format="json",
+                auth_header="Key: secret-token-1",
+                enabled=1,
+                refresh_minutes=60,
+                min_score=0,
+            )
         )
 
     calls = []
@@ -295,9 +340,15 @@ def test_http_304_conditional_fetch_and_auth_header(fairway_ctx, monkeypatch):
     assert calls[1]["If-Modified-Since"] == "Wed, 01 Jan 2026 00:00:00 GMT"
     assert all(r.closed for r in responses)
 
-    cnt = db.get_fairway_conn().execute(
-        "SELECT COUNT(*) FROM blocklist_entries WHERE blocklist_id = 'auth_feed'"
-    ).fetchone()[0]
+    with db.fairway_session() as session:
+        cnt = int(
+            session.scalar(
+                select(func.count())
+                .select_from(BlocklistEntry)
+                .where(BlocklistEntry.blocklist_id == "auth_feed")
+            )
+            or 0
+        )
     assert cnt == 1
 
 
@@ -309,8 +360,12 @@ def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch
     cache = fairway_ctx["cache"]
 
     # Seed spike scenario: prev_count = 1001, new feed has 3500 entries (>3x)
-    with db.fairway_tx() as conn:
-        conn.execute("UPDATE blocklists SET entry_count = 1001 WHERE id = 'spamhaus_drop_v4'")
+    with db.fairway_tx() as session:
+        session.execute(
+            update(Blocklist)
+            .where(Blocklist.id == "spamhaus_drop_v4")
+            .values(entry_count=1001)
+        )
 
     big_feed = [f"198.18.{i // 256}.{i % 256}" for i in range(3500)]
     monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: big_feed)
@@ -329,14 +384,30 @@ def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch
             "198.51.100.0\t198.51.100.127\t64500\tYY\tOTHER-NET",
         ]
     )
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO blocklists(id, name, kind, url, format, enabled, refresh_minutes, min_score)
-            VALUES
-              ('geo_xx', 'Block XX', 'geo_country', 'XX', 'lines', 1, 1440, 0),
-              ('geo_asn_64500', 'Block AS64500', 'geo_asn', 'AS64500', 'lines', 1, 1440, 0)
-            """
+    with db.fairway_tx() as session:
+        session.add_all(
+            [
+                Blocklist(
+                    id="geo_xx",
+                    name="Block XX",
+                    kind="geo_country",
+                    url="XX",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=1440,
+                    min_score=0,
+                ),
+                Blocklist(
+                    id="geo_asn_64500",
+                    name="Block AS64500",
+                    kind="geo_asn",
+                    url="AS64500",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=1440,
+                    min_score=0,
+                ),
+            ]
         )
 
     ok_cc, _ = refresh_blocklist(db, cache, "geo_xx", geoip=geo)
@@ -351,17 +422,32 @@ def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch
 
     # Log traffic for impact preview & 24h hit attribution
     now = int(time.time())
-    with db.logs_tx() as conn:
-        conn.executemany(
-            """
-            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
-            VALUES (?, 'n1', 'edge', ?, 'XX', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
-            """,
+    with db.logs_tx() as session:
+        session.add_all(
             [
-                (now - 60, "203.0.113.77"),
-                (now - 30, "203.0.113.77"),
-                (now - 20, "127.0.0.1"),
-            ],
+                AccessLog(
+                    ts=ts_val,
+                    node_id="n1",
+                    node_name="edge",
+                    ip=ip_val,
+                    country="XX",
+                    host="app.test",
+                    method="GET",
+                    path="/",
+                    query="",
+                    status=403,
+                    latency_ms=1,
+                    ua="ua",
+                    rule_id="",
+                    action="blocked",
+                    ref_id="",
+                )
+                for ts_val, ip_val in [
+                    (now - 60, "203.0.113.77"),
+                    (now - 30, "203.0.113.77"),
+                    (now - 20, "127.0.0.1"),
+                ]
+            ]
         )
 
     hits = compute_feed_hits_24h(db)
@@ -524,25 +610,59 @@ def test_cached_blocklist_cidr_index_nested_overlap_and_hits_cache(fairway_ctx):
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
 
-    with db.fairway_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO blocklists(id, name, kind, url, format, enabled, refresh_minutes, min_score)
-            VALUES
-              ('bl_wide', 'Wide Net', 'http', 'https://example.test/wide.txt', 'lines', 1, 60, 0),
-              ('bl_mid', 'Mid Net', 'http', 'https://example.test/mid.txt', 'lines', 1, 60, 0),
-              ('bl_exact', 'Exact Host', 'http', 'https://example.test/exact.txt', 'lines', 1, 60, 0),
-              ('bl_v6', 'IPv6 Net', 'http', 'https://example.test/v6.txt', 'lines', 1, 60, 0)
-            """
-        )
-        conn.executemany(
-            "INSERT INTO blocklist_entries(blocklist_id, target, scope) VALUES (?, ?, ?)",
+    with db.fairway_tx() as session:
+        session.add_all(
             [
-                ("bl_wide", "203.0.0.0/16", "cidr"),
-                ("bl_mid", "203.0.113.0/24", "cidr"),
-                ("bl_exact", "203.0.113.77/32", "ip"),
-                ("bl_v6", "2001:db8::/32", "cidr"),
-            ],
+                Blocklist(
+                    id="bl_wide",
+                    name="Wide Net",
+                    kind="http",
+                    url="https://example.test/wide.txt",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=60,
+                    min_score=0,
+                ),
+                Blocklist(
+                    id="bl_mid",
+                    name="Mid Net",
+                    kind="http",
+                    url="https://example.test/mid.txt",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=60,
+                    min_score=0,
+                ),
+                Blocklist(
+                    id="bl_exact",
+                    name="Exact Host",
+                    kind="http",
+                    url="https://example.test/exact.txt",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=60,
+                    min_score=0,
+                ),
+                Blocklist(
+                    id="bl_v6",
+                    name="IPv6 Net",
+                    kind="http",
+                    url="https://example.test/v6.txt",
+                    format="lines",
+                    enabled=1,
+                    refresh_minutes=60,
+                    min_score=0,
+                ),
+            ]
+        )
+        session.flush()
+        session.add_all(
+            [
+                BlocklistEntry(blocklist_id="bl_wide", target="203.0.0.0/16", scope="cidr"),
+                BlocklistEntry(blocklist_id="bl_mid", target="203.0.113.0/24", scope="cidr"),
+                BlocklistEntry(blocklist_id="bl_exact", target="203.0.113.77/32", scope="ip"),
+                BlocklistEntry(blocklist_id="bl_v6", target="2001:db8::/32", scope="cidr"),
+            ]
         )
     cache.mark_blocklists_dirty()
 
@@ -564,13 +684,25 @@ def test_cached_blocklist_cidr_index_nested_overlap_and_hits_cache(fairway_ctx):
 
     # 24h feed hits attribution + 30s TTL cache + invalidation on mark_blocklists_dirty()
     now = int(time.time())
-    with db.logs_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
-            VALUES (?, 'n1', 'edge', '203.0.113.77', 'US', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
-            """,
-            (now - 10,),
+    with db.logs_tx() as session:
+        session.add(
+            AccessLog(
+                ts=now - 10,
+                node_id="n1",
+                node_name="edge",
+                ip="203.0.113.77",
+                country="US",
+                host="app.test",
+                method="GET",
+                path="/",
+                query="",
+                status=403,
+                latency_ms=1,
+                ua="ua",
+                rule_id="",
+                action="blocked",
+                ref_id="",
+            )
         )
     hits1 = compute_feed_hits_24h(db, cache=cache)
     assert hits1["bl_wide"] == 1
@@ -578,13 +710,25 @@ def test_cached_blocklist_cidr_index_nested_overlap_and_hits_cache(fairway_ctx):
     assert hits1["bl_exact"] == 1
 
     # Add another log entry inside same 30s bucket -> served from 30s cache until dirty
-    with db.logs_tx() as conn:
-        conn.execute(
-            """
-            INSERT INTO access_logs(ts, node_id, node_name, ip, country, host, method, path, query, status, latency_ms, ua, rule_id, action, ref_id)
-            VALUES (?, 'n1', 'edge', '203.0.113.77', 'US', 'app.test', 'GET', '/', '', 403, 1, 'ua', '', 'blocked', '')
-            """,
-            (now - 5,),
+    with db.logs_tx() as session:
+        session.add(
+            AccessLog(
+                ts=now - 5,
+                node_id="n1",
+                node_name="edge",
+                ip="203.0.113.77",
+                country="US",
+                host="app.test",
+                method="GET",
+                path="/",
+                query="",
+                status=403,
+                latency_ms=1,
+                ua="ua",
+                rule_id="",
+                action="blocked",
+                ref_id="",
+            )
         )
     hits_cached = compute_feed_hits_24h(db, cache=cache)
     assert hits_cached["bl_exact"] == 1

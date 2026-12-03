@@ -152,12 +152,18 @@
   <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
     <div>
       <h2 class="text-sm font-semibold">Backup &amp; Configuration</h2>
+      {% if db_is_sqlite %}
       <p class="text-xs text-base-content/55">Download an online SQLite snapshot of <code class="font-mono">fairway.db</code> or export declarative YAML config.</p>
+      {% else %}
+      <p class="text-xs text-base-content/55">Running on <code class="font-mono">{{ db_backend }}</code>. Use <code class="font-mono">pg_dump</code> for full database backups or export declarative YAML config below.</p>
+      {% endif %}
     </div>
     <div class="flex flex-wrap gap-2">
+      {% if db_is_sqlite %}
       <a href="{{ url_for('ui.download_db_backup') }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
         {{ icon('download', 'w-3.5 h-3.5') }} Download fairway.db
       </a>
+      {% endif %}
       <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-primary gap-1.5">
         {{ icon('download', 'w-3.5 h-3.5') }} Export YAML Config
       </a>

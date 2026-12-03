@@ -1,0 +1,104 @@
+version: 1
+# High-confidence public IP/CIDR threat feeds.
+# The first six feeds have very low false-positive rates and are enabled by default;
+# broader feeds below start disabled so you can preview 24h traffic impact before enabling.
+blocklists:
+  - id: spamhaus_drop_v4
+    name: Spamhaus DROP (IPv4)
+    kind: http
+    format: lines
+    url: https://www.spamhaus.org/drop/drop.txt
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: spamhaus_drop_v6
+    name: Spamhaus DROP (IPv6)
+    kind: http
+    format: lines
+    url: https://www.spamhaus.org/drop/dropv6.txt
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: firehol_l1
+    name: FireHOL Level 1
+    kind: http
+    format: lines
+    url: https://raw.githubusercontent.com/ktsaou/blocklist-ipsets/master/firehol_level1.netset
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: ipsum_l3
+    name: IPsum (Score >= 3)
+    kind: http
+    format: lines
+    url: https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 3
+
+  - id: blocklist_de_apache
+    name: Blocklist.de (Apache)
+    kind: http
+    format: lines
+    url: https://lists.blocklist.de/lists/apache.txt
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: blocklist_de_bots
+    name: Blocklist.de (Bots)
+    kind: http
+    format: lines
+    url: https://lists.blocklist.de/lists/bots.txt
+    action: ban
+    enabled: true
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: cins_army
+    name: CINS Army
+    kind: http
+    format: lines
+    url: https://cinsscore.com/list/ci-badguys.txt
+    action: ban
+    enabled: false
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: et_compromised
+    name: Emerging Threats Compromised
+    kind: http
+    format: lines
+    url: https://rules.emergingthreats.net/blockrules/compromised-ips.txt
+    action: ban
+    enabled: false
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: abusech_feodo
+    name: Abuse.ch Feodo Tracker (Botnet C2)
+    kind: http
+    format: lines
+    url: https://feodotracker.abuse.ch/downloads/ipblocklist.txt
+    action: ban
+    enabled: false
+    refresh_minutes: 60
+    min_score: 0
+
+  - id: dshield_top
+    name: SANS DShield Top Attackers
+    kind: http
+    format: lines
+    url: https://feeds.dshield.org/block.txt
+    action: ban
+    enabled: false
+    refresh_minutes: 60
+    min_score: 0

@@ -52,7 +52,15 @@
     </select>
 
     <select name="action" aria-label="Filter by action" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
-      {% for val, lbl in [('all', 'All Actions'), ('blocked', 'Blocked'), ('dry_run', 'Dry-Run'), ('allow', 'Allowed')] %}
+      {% for val, lbl in [
+        ('all', 'All Actions'),
+        ('blocked', 'Blocked'),
+        ('challenge_issued', 'PoW Challenged'),
+        ('challenge_passed', 'PoW Passed'),
+        ('challenge_failed', 'PoW Failed'),
+        ('dry_run', 'Dry-Run'),
+        ('allow', 'Allowed')
+      ] %}
       <option value="{{ val }}" {{ 'selected' if selected_action == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>

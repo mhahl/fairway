@@ -1,0 +1,243 @@
+"""SQLAlchemy 2.0 ORM models for Fairway state (fairway.db / Postgres) and logs (logs.db / Postgres)."""
+
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, Text, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# INTEGER PRIMARY KEY AUTOINCREMENT on SQLite; 64-bit BIGINT identity on PostgreSQL
+PKBigInt = BigInteger().with_variant(Integer(), "sqlite")
+
+
+class FairwayBase(DeclarativeBase):
+    """Declarative base for Fairway control-plane state tables."""
+
+
+class LogsBase(DeclarativeBase):
+    """Declarative base for high-churn access log telemetry."""
+
+
+class Node(FairwayBase):
+    __tablename__ = "nodes"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    api_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
+    caddy_version: Mapped[str] = mapped_column(Text, nullable=True, default="", server_default="")
+    plugin_version: Mapped[str] = mapped_column(Text, nullable=True, default="", server_default="")
+    last_seen: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    total_blocked: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    total_challenged: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    total_requests: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    total_dropped: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    synced_etag: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    offline_notified: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class Decision(FairwayBase):
+    __tablename__ = "decisions"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    target: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    scope: Mapped[str] = mapped_column(Text, nullable=False)
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    scenario: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    asn_org: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    offense_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+Index("idx_decisions_expires", Decision.expires_at)
+Index("idx_decisions_source", Decision.source)
+
+
+class Alert(FairwayBase):
+    __tablename__ = "alerts"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    ip: Mapped[str] = mapped_column(Text, nullable=False)
+    country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    asn_org: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    scenario: Mapped[str] = mapped_column(Text, nullable=False)
+    node_name: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    host: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    events_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    sample_urls_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    user_agent: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    ref_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    decision_id: Mapped[int | None] = mapped_column(
+        PKBigInt, ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+Index("idx_alerts_created", Alert.created_at.desc())
+Index("idx_alerts_ip", Alert.ip)
+
+
+class Blocklist(FairwayBase):
+    __tablename__ = "blocklists"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="http", server_default="http")
+    url: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    format: Mapped[str] = mapped_column(Text, nullable=False, default="lines", server_default="lines")
+    auth_header: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    refresh_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
+    min_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    entry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    etag: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    last_modified: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    last_fetched: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+
+class BlocklistEntry(FairwayBase):
+    __tablename__ = "blocklist_entries"
+
+    blocklist_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("blocklists.id", ondelete="CASCADE"), primary_key=True
+    )
+    target: Mapped[str] = mapped_column(Text, primary_key=True)
+    scope: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+Index("idx_bl_entries_target", BlocklistEntry.target)
+
+
+class URLRule(FairwayBase):
+    __tablename__ = "url_rules"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(Text, nullable=False, default="custom", server_default="custom")
+    target: Mapped[str] = mapped_column(Text, nullable=False)
+    header_name: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    match_type: Mapped[str] = mapped_column(Text, nullable=False)
+    patterns_json: Mapped[str] = mapped_column(Text, nullable=False)
+    methods_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    action: Mapped[str] = mapped_column(
+        Text, nullable=False, default="instant_ban", server_default="instant_ban"
+    )
+    challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    count_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
+    count_window_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=300, server_default="300")
+    ban_duration_sec: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=86400, server_default="86400"
+    )
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    dry_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class Scenario(FairwayBase):
+    __tablename__ = "scenarios"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    threshold: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_sec: Mapped[int] = mapped_column(Integer, nullable=False)
+    distinct_paths: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    ignore_static_assets: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_paths_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    ban_duration_sec: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=14400, server_default="14400"
+    )
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    dry_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class Allowlist(FairwayBase):
+    __tablename__ = "allowlists"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    cidr: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="allow", server_default="allow")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class OffenseHistory(FairwayBase):
+    __tablename__ = "offense_history"
+
+    ip: Mapped[str] = mapped_column(Text, primary_key=True)
+    offense_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    last_ban_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class PowPolicy(FairwayBase):
+    __tablename__ = "pow_policies"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=4, server_default="4")
+    include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exempt_paths_json: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default='["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]',
+        server_default='["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]',
+    )
+    exempt_user_agents_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    exempt_static_assets: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    dry_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class Setting(FairwayBase):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AccessLog(LogsBase):
+    __tablename__ = "access_logs"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    ts: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    node_id: Mapped[str] = mapped_column(Text, nullable=False)
+    node_name: Mapped[str] = mapped_column(Text, nullable=False)
+    ip: Mapped[str] = mapped_column(Text, nullable=False)
+    country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    host: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    method: Mapped[str] = mapped_column(Text, nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    query: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    status: Mapped[int] = mapped_column(Integer, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    ua: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    rule_id: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="allow", server_default="allow")
+    ref_id: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+
+Index("idx_logs_ts", AccessLog.ts.desc())
+Index("idx_logs_ip_ts", AccessLog.ip, AccessLog.ts.desc())
+Index(
+    "idx_logs_ref",
+    AccessLog.ref_id,
+    sqlite_where=text("ref_id != ''"),
+    postgresql_where=text("ref_id != ''"),
+)
+Index("idx_logs_host_ts", AccessLog.host, AccessLog.ts.desc())

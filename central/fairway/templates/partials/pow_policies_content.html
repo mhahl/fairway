@@ -1,0 +1,193 @@
+{% from 'partials/_icons.html' import icon %}
+
+{% if tab == 'yaml' %}
+<div
+  class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden"
+  x-data="{
+    loadYamlFile(evt) {
+      const f = evt.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => { this.$refs.powYamlArea.value = reader.result || ''; };
+      reader.readAsText(f);
+      evt.target.value = '';
+    }
+  }"
+>
+  <div class="px-5 py-3 border-b border-base-content/10 flex flex-wrap items-center justify-between gap-3 bg-base-200/40">
+    <div>
+      <h2 class="text-sm font-semibold">PoW Shield YAML Configuration</h2>
+      <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">pow</code> (non-secret) and <code class="font-mono">pow_policies</code>. <code class="font-mono">pow_secret</code> is never exported.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" @change="loadYamlFile($event)" class="hidden">
+      <button type="button" @click="$refs.powYamlFileInput.click()" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
+        {{ icon('upload', 'w-3.5 h-3.5') }} Load File
+      </button>
+      <button type="button" @click="copyText($refs.powYamlArea.value, $el)" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
+        {{ icon('copy', 'w-3.5 h-3.5') }} Copy
+      </button>
+      <a href="{{ url_for('ui.export_pow_yaml_route') }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
+        {{ icon('download', 'w-3.5 h-3.5') }} Download
+      </a>
+    </div>
+  </div>
+
+  <form class="p-5 space-y-4">
+    <textarea
+      x-ref="powYamlArea"
+      name="yaml_text"
+      rows="20"
+      spellcheck="false"
+      @keydown.tab.prevent="handleYamlTab($event)"
+      aria-label="PoW Shield YAML configuration editor"
+      class="textarea w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+    >{{ yaml_doc }}</textarea>
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <label class="label cursor-pointer gap-2 py-0">
+        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs checkbox-primary">
+        <span class="text-xs text-base-content/75">Replace existing PoW policies (uncheck to merge/upsert only)</span>
+      </label>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.validate_pow_yaml_editor') }}"
+          hx-include="closest form"
+          hx-target="#pow-yaml-result"
+          class="btn btn-sm btn-ghost border border-base-content/15"
+        >Validate &amp; Diff</button>
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.apply_pow_yaml_editor') }}"
+          hx-include="closest form"
+          hx-target="#pow-yaml-result"
+          class="btn btn-sm btn-primary"
+        >Apply YAML</button>
+      </div>
+    </div>
+    <div id="pow-yaml-result"></div>
+  </form>
+</div>
+
+{% else %}
+<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+  {% if policies %}
+  <div class="overflow-x-auto">
+    <table class="table table-sm w-full">
+      <thead>
+        <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+          <th>Policy</th>
+          <th>Difficulty</th>
+          <th>Host Scope</th>
+          <th>Exemptions</th>
+          <th>Mode</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-base-content/5">
+        {% for p in policies %}
+        <tr class="hover:bg-base-200/40 {{ 'opacity-75' if not p.enabled }}">
+          <td>
+            <div class="font-semibold text-xs">{{ p.name }}</div>
+            <div class="flex items-center gap-1.5 mt-1">
+              <span class="font-mono text-[10px] text-base-content/50">{{ p.id }}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10 text-base-content/60">
+                {{ 'exact' if p.specificity == 'exact' else ('wildcard' if p.specificity == 'wildcard' else 'catch-all') }}
+              </span>
+            </div>
+          </td>
+          <td class="whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded-full text-xs font-mono tabular-nums bg-info/15 text-info border border-info/25">D{{ p.difficulty }}</span>
+          </td>
+          <td>
+            <div class="flex flex-wrap items-center gap-1">
+              {% if p.include_hosts %}
+                {% for h in p.include_hosts %}
+                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">{{ h }}</span>
+                {% endfor %}
+              {% else %}
+                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 text-base-content/70">* (all hosts)</span>
+              {% endif %}
+              {% if p.exclude_hosts %}
+                {% for eh in p.exclude_hosts %}
+                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-error/15 text-error border border-error/25" title="Excluded host">!{{ eh }}</span>
+                {% endfor %}
+              {% endif %}
+            </div>
+          </td>
+          <td>
+            <div class="flex flex-wrap items-center gap-1 text-[11px] text-base-content/65">
+              {% if p.exempt_static_assets %}
+              <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">static</span>
+              {% endif %}
+              {% for ep in p.exempt_paths[:4] %}
+              <span class="font-mono px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">{{ ep }}</span>
+              {% endfor %}
+              {% if p.exempt_paths|length > 4 %}
+              <span class="font-mono text-[10px] text-base-content/45">+{{ p.exempt_paths|length - 4 }} paths</span>
+              {% endif %}
+              {% if p.exempt_user_agents %}
+              <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">{{ p.exempt_user_agents|length }} UA</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="whitespace-nowrap">
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
+                hx-vals='{"toggle": "enabled"}'
+                hx-target="#pow-policies-wrap"
+                class="btn btn-xs {{ 'btn-success' if p.enabled else 'btn-ghost border border-base-content/15' }}"
+              >{{ 'ON' if p.enabled else 'OFF' }}</button>
+              <button
+                type="button"
+                hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
+                hx-vals='{"toggle": "dry_run"}'
+                hx-target="#pow-policies-wrap"
+                class="btn btn-xs {{ 'bg-warning/15 text-warning border border-warning/25' if p.dry_run else 'btn-ghost border border-base-content/15' }}"
+              >Dry-Run</button>
+            </div>
+          </td>
+          <td class="text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1">
+              <button
+                type="button"
+                hx-get="{{ url_for('ui.partial_edit_pow_policy_modal', policy_id=p.id) }}"
+                hx-target="#pow-modal-slot"
+                class="btn btn-xs btn-ghost border border-base-content/15"
+                title="Edit Policy"
+              >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
+              <button
+                type="button"
+                hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id) }}"
+                hx-target="#pow-policies-wrap"
+                hx-confirm="Delete PoW Shield policy '{{ p.name }}'?"
+                class="btn btn-xs btn-ghost border border-base-content/15 hover:text-error"
+                title="Delete Policy"
+              >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="py-16 px-6 text-center space-y-3">
+    <div class="w-12 h-12 rounded-xl bg-info/15 text-info border border-info/25 flex items-center justify-center mx-auto">
+      {{ icon('shield', 'w-6 h-6') }}
+    </div>
+    <h3 class="text-sm font-semibold">No PoW Shield policies configured yet</h3>
+    <p class="text-xs text-base-content/55 max-w-md mx-auto">Create a named Shield policy to protect specific domains (e.g. <code class="font-mono">git.example.com</code> at D5) or all hosts with SHA-256 Proof-of-Work challenges.</p>
+    <button
+      type="button"
+      hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"
+      hx-target="#pow-modal-slot"
+      class="btn btn-sm btn-primary gap-1.5"
+    >{{ icon('plus', 'w-4 h-4') }} Create First Shield Policy</button>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
