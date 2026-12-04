@@ -57,11 +57,31 @@
     <div class="grid grid-cols-2 gap-3 text-xs">
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Scenario</div>
-        <div class="mt-1 font-mono tabular-nums font-medium text-primary">{{ alert.scenario }}</div>
+        <div class="mt-1 font-mono tabular-nums font-medium text-primary truncate">
+          {% if alert.scenario_url %}
+          <a
+            href="{{ alert.scenario_url }}"
+            title="{{ alert.scenario_title or alert.scenario }}"
+            class="hover:underline inline-flex items-center gap-1 max-w-full"
+          ><span class="truncate">{{ alert.scenario }}</span></a>
+          {% else %}
+          {{ alert.scenario }}
+          {% endif %}
+        </div>
       </div>
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Security Engine</div>
-        <div class="mt-1 font-mono tabular-nums">{{ alert.node_name or '-' }}</div>
+        <div class="mt-1 font-mono tabular-nums truncate">
+          {% if alert.node_name and alert.node_url %}
+          <a
+            href="{{ alert.node_url }}"
+            title="Inspect security engine {{ alert.node_name }}"
+            class="text-primary hover:underline inline-flex items-center gap-1 max-w-full"
+          ><span class="truncate">{{ alert.node_name }}</span></a>
+          {% else %}
+          {{ alert.node_name or '-' }}
+          {% endif %}
+        </div>
       </div>
       <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10">
         <div class="text-[11px] uppercase tracking-wider text-base-content/50">Target Host</div>

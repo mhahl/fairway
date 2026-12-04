@@ -553,11 +553,15 @@ class SyncCache:
             ).all()
         policies: list[dict] = []
         for r in pol_rows:
+            pol_mode = str(r.mode or "auto").strip().lower()
+            if pol_mode not in ("auto", "interactive"):
+                pol_mode = "auto"
             policies.append(
                 {
                     "id": r.id,
                     "name": r.name,
                     "difficulty": max(1, min(8, int(r.difficulty or 4))),
+                    "mode": pol_mode,
                     "include_hosts": json.loads(r.include_hosts_json or "[]"),
                     "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
                     "exempt_paths": json.loads(r.exempt_paths_json or "[]"),
@@ -567,9 +571,14 @@ class SyncCache:
                 }
             )
 
+        default_mode = str(settings.get("pow_default_mode", "auto") or "auto").strip().lower()
+        if default_mode not in ("auto", "interactive"):
+            default_mode = "auto"
+
         sync_pow = {
             "secret": str(settings.get("pow_secret", "") or ""),
             "default_difficulty": _int_s("pow_default_difficulty", 4, 1, 8),
+            "default_mode": default_mode,
             "cookie_ttl_sec": _int_s("pow_cookie_ttl_sec", 86400, 60, 30 * 86400),
             "challenge_ttl_sec": _int_s("pow_challenge_ttl_sec", 300, 30, 3600),
             "page_title": str(

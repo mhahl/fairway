@@ -8,6 +8,7 @@
   data-public-url="{{ public_url }}"
   data-health-filter="{{ health_filter }}"
   data-q="{{ q }}"
+  data-inspect-drawer-url="{{ inspect_drawer_url or '' }}"
   data-logs-url="{{ url_for('ui.logs') }}"
   data-alerts-url="{{ url_for('ui.alerts') }}"
   x-data="fairwayNodesPage($el)"
@@ -332,6 +333,9 @@ function fairwayNodesPage(el) {
     },
     init() {
       this.syncLiveFlag();
+      if (el.dataset.inspectDrawerUrl) {
+        this.$nextTick(() => this.openInspector(el.dataset.inspectDrawerUrl));
+      }
     },
     syncLiveFlag() {
       window.__fairwayNodesLive = Boolean(this.livePoll && !this.nodeMenu.open);

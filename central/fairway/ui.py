@@ -604,6 +604,96 @@ def partial_alerts_table():
     return render_template("partials/alerts_table.html", **data)
 
 
+def _resolve_scenario_links(
+    session, raw_ids: list[str]
+) -> dict[str, tuple[str | None, str]]:
+    """Map scenario / rule / policy identifiers to (target_url, tooltip) pairs."""
+    unique_ids = sorted({str(x).strip() for x in raw_ids if x and str(x).strip()})
+    if not unique_ids:
+        return {}
+
+    scenarios_by_id = {
+        r["id"]: r["name"]
+        for r in session.execute(
+            select(Scenario.id, Scenario.name).where(Scenario.id.in_(unique_ids))
+        ).mappings().all()
+    }
+    rules_by_id = {
+        r["id"]: r["name"]
+        for r in session.execute(
+            select(URLRule.id, URLRule.name).where(URLRule.id.in_(unique_ids))
+        ).mappings().all()
+    }
+    policies_by_id = {
+        r["id"]: r["name"]
+        for r in session.execute(
+            select(PowPolicy.id, PowPolicy.name).where(PowPolicy.id.in_(unique_ids))
+        ).mappings().all()
+    }
+
+    resolved: dict[str, tuple[str | None, str]] = {}
+    for sid in unique_ids:
+        if sid in scenarios_by_id:
+            resolved[sid] = (
+                url_for("ui.rules", tab="scenarios", q=sid),
+                f"View behavioral scenario: {scenarios_by_id[sid]}",
+            )
+        elif sid in rules_by_id:
+            resolved[sid] = (
+                url_for("ui.rules", tab="url_rules", q=sid),
+                f"View URL rule: {rules_by_id[sid]}",
+            )
+        elif sid in policies_by_id:
+            resolved[sid] = (
+                url_for("ui.compute_challenge"),
+                f"View Compute Challenge policy: {policies_by_id[sid]}",
+            )
+        elif sid == "subnet_escalation":
+            resolved[sid] = (
+                url_for("ui.rules", tab="scenarios"),
+                "View Subnet Escalation settings",
+            )
+        elif sid == "decision_challenge":
+            resolved[sid] = (
+                url_for("ui.decisions", action="challenge"),
+                "View active challenge decisions",
+            )
+        elif sid in ("pow_verify", "caddyfile_challenge"):
+            resolved[sid] = (
+                url_for("ui.compute_challenge"),
+                "View Compute Challenge settings",
+            )
+        elif sid.startswith(("rule_", "preset_")):
+            resolved[sid] = (
+                url_for("ui.rules", tab="url_rules", q=sid),
+                "View in URL & Header Rules",
+            )
+        elif sid not in ("manual_ban", "manual_challenge"):
+            resolved[sid] = (
+                url_for("ui.rules", tab="scenarios", q=sid),
+                "View in Behavioral Scenarios",
+            )
+        else:
+            resolved[sid] = (None, "")
+    return resolved
+
+
+def _resolve_node_link(session, node_name: str, node_id: str = "") -> str | None:
+    """Return a deep-link to Security Engines filtered to (and inspecting) the matching engine."""
+    clean_name = (node_name or "").strip()
+    clean_id = (node_id or "").strip()
+    node_obj = None
+    if clean_id:
+        node_obj = session.get(Node, clean_id)
+    if node_obj is None and clean_name:
+        node_obj = session.scalar(select(Node).where(Node.name == clean_name))
+    if node_obj is not None:
+        return url_for("ui.nodes", q=node_obj.name, inspect=node_obj.id)
+    if clean_name:
+        return url_for("ui.nodes", q=clean_name)
+    return None
+
+
 @ui_bp.get("/partials/alerts/<int:alert_id>")
 def partial_alert_drawer(alert_id: int):
     db = _ctx()["db"]
@@ -618,10 +708,15 @@ def partial_alert_drawer(alert_id: int):
             .outerjoin(Decision, Decision.id == Alert.decision_id)
             .where(Alert.id == alert_id)
         ).first()
-    if row is None:
-        return "<div class='p-6 text-sm text-base-content/60'>Alert not found.</div>", 404
-    alert_obj, dec_exp, offense_count, dec_reason = row
-    alert = _model_dict(alert_obj)
+        if row is None:
+            return "<div class='p-6 text-sm text-base-content/60'>Alert not found.</div>", 404
+        alert_obj, dec_exp, offense_count, dec_reason = row
+        alert = _model_dict(alert_obj)
+        scenario_map = _resolve_scenario_links(session, [alert.get("scenario") or ""])
+        sc_url, sc_title = scenario_map.get((alert.get("scenario") or "").strip(), (None, ""))
+        alert["scenario_url"] = sc_url
+        alert["scenario_title"] = sc_title
+        alert["node_url"] = _resolve_node_link(session, alert.get("node_name") or "")
     alert["decision_expires_at"] = dec_exp
     alert["offense_count"] = offense_count
     alert["decision_reason"] = dec_reason
@@ -1203,11 +1298,41 @@ def _query_logs(*, include_hosts: bool = True):
             else []
         )
 
-    if include_hosts:
+    rule_ids = [r["rule_id"] for r in logs if r.get("rule_id")]
+    if include_hosts or rule_ids or logs:
         with db.fairway_session() as s_session:
-            nodes = list(s_session.scalars(select(Node.name).order_by(Node.name)).all())
+            nodes = (
+                list(s_session.scalars(select(Node.name).order_by(Node.name)).all())
+                if include_hosts
+                else []
+            )
+            rule_link_map = _resolve_scenario_links(s_session, rule_ids) if rule_ids else {}
+            existing_nodes_by_id = {
+                r["id"]: r["name"]
+                for r in s_session.execute(select(Node.id, Node.name)).mappings().all()
+            }
+            existing_nodes_by_name = {name: nid for nid, name in existing_nodes_by_id.items()}
     else:
         nodes = []
+        rule_link_map = {}
+        existing_nodes_by_id = {}
+        existing_nodes_by_name = {}
+
+    for row in logs:
+        rid = (row.get("rule_id") or "").strip()
+        r_url, r_title = rule_link_map.get(rid, (None, ""))
+        row["rule_url"] = r_url
+        row["rule_title"] = r_title
+        nid = (row.get("node_id") or "").strip()
+        nname = (row.get("node_name") or "").strip()
+        if nid and nid in existing_nodes_by_id:
+            row["node_url"] = url_for("ui.nodes", q=existing_nodes_by_id[nid], inspect=nid)
+        elif nname and nname in existing_nodes_by_name:
+            row["node_url"] = url_for("ui.nodes", q=nname, inspect=existing_nodes_by_name[nname])
+        elif nname:
+            row["node_url"] = url_for("ui.nodes", q=nname)
+        else:
+            row["node_url"] = None
 
     has_filters = bool(q or host or node or status_grp != "all" or action != "all")
 
@@ -1502,6 +1627,13 @@ def _query_nodes():
                 continue
         nodes.append(item)
 
+    inspect_id = (request.args.get("inspect") or "").strip()
+    inspect_drawer_url = (
+        url_for("ui.partial_node_drawer", node_id=inspect_id)
+        if inspect_id and any(item["id"] == inspect_id for item in all_nodes)
+        else ""
+    )
+
     enroll_token = ctx["db"].get_setting("enroll_token", "")
     auto_approve = ctx["db"].get_setting("auto_approve_nodes", "true").lower() == "true"
     return {
@@ -1512,6 +1644,7 @@ def _query_nodes():
         "synced_active": synced_active,
         "health_filter": health_filter,
         "q": q,
+        "inspect_drawer_url": inspect_drawer_url,
         "enroll_token": enroll_token,
         "auto_approve": auto_approve,
         "fleet_etag": fleet_etag,
@@ -1557,6 +1690,13 @@ def partial_node_drawer(node_id: str):
                 .limit(5)
             ).mappings().all()
         ]
+        sc_links = _resolve_scenario_links(
+            session, [a.get("scenario") or "" for a in recent_alerts]
+        )
+        for a in recent_alerts:
+            sc_url, sc_title = sc_links.get((a.get("scenario") or "").strip(), (None, ""))
+            a["scenario_url"] = sc_url
+            a["scenario_title"] = sc_title
 
     now = int(time.time())
     since_24h = now - 86400
@@ -3928,11 +4068,12 @@ def update_notifications():
 
 
 # ---------------------------------------------------------------------------
-# 9. PoW Shield Policies, Global Settings & Live Preview
+# 9. Compute Challenge Policies, Global Settings & Live Preview
 # ---------------------------------------------------------------------------
 
-STARTER_POW_POLICY_YAML = """name: Public Web Shield
+STARTER_POW_POLICY_YAML = """name: Public Web Compute Challenge
 difficulty: 4
+mode: auto
 include_hosts:
   - app.example.com
 exclude_hosts: []
@@ -3959,6 +4100,10 @@ def _validate_pow_policy_form(form) -> tuple[dict[str, Any] | None, str | None]:
     if difficulty < 1 or difficulty > 8:
         return None, "Difficulty must be between 1 and 8"
 
+    mode = (form.get("mode", "auto") or "auto").strip().lower()
+    if mode not in ("auto", "interactive"):
+        return None, "Mode must be 'auto' or 'interactive'"
+
     include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
     exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
     raw_exempt_paths = form.get("exempt_paths", "")
@@ -3976,6 +4121,7 @@ def _validate_pow_policy_form(form) -> tuple[dict[str, Any] | None, str | None]:
     return {
         "name": name,
         "difficulty": difficulty,
+        "mode": mode,
         "include_hosts": include_hosts,
         "exclude_hosts": exclude_hosts,
         "exempt_paths": exempt_paths,
@@ -4013,11 +4159,15 @@ def _query_pow(*, tab_override: str | None = None):
                 specificity = "wildcard"
             else:
                 specificity = "exact"
+            pol_mode = str(r.mode or "auto").strip().lower()
+            if pol_mode not in ("auto", "interactive"):
+                pol_mode = "auto"
             policies.append(
                 {
                     "id": r.id,
                     "name": r.name,
                     "difficulty": int(r.difficulty or 4),
+                    "mode": pol_mode,
                     "include_hosts": inc,
                     "exclude_hosts": exc,
                     "exempt_paths": json.loads(r.exempt_paths_json or "[]"),
@@ -4098,9 +4248,9 @@ def _query_pow(*, tab_override: str | None = None):
 
 
 @ui_bp.get("/pow")
-def pow_shield():
+def compute_challenge():
     data = _query_pow()
-    return render_template("pow.html", page="pow", page_title="PoW Shield", **data)
+    return render_template("pow.html", page="pow", page_title="Compute Challenge", **data)
 
 
 @ui_bp.get("/partials/pow/content")
@@ -4130,10 +4280,14 @@ def partial_edit_pow_policy_modal(policy_id: str):
         row = _model_dict(row_obj) if row_obj is not None else None
     if row is None:
         return Response("PoW policy not found", status=404)
+    pol_mode = str(row.get("mode") or "auto").strip().lower()
+    if pol_mode not in ("auto", "interactive"):
+        pol_mode = "auto"
     policy = {
         "id": row["id"],
         "name": row["name"],
         "difficulty": int(row["difficulty"] or 4),
+        "mode": pol_mode,
         "include_hosts": json.loads(row["include_hosts_json"] or "[]"),
         "exclude_hosts": json.loads(row["exclude_hosts_json"] or "[]"),
         "exempt_paths": json.loads(row["exempt_paths_json"] or "[]"),
@@ -4174,6 +4328,7 @@ def create_pow_policy():
                 id=pol_id,
                 name=parsed["name"],
                 difficulty=parsed["difficulty"],
+                mode=parsed["mode"],
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
                 exempt_paths_json=json.dumps(parsed["exempt_paths"]),
@@ -4211,6 +4366,7 @@ def edit_pow_policy(policy_id: str):
             .values(
                 name=parsed["name"],
                 difficulty=parsed["difficulty"],
+                mode=parsed["mode"],
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
                 exempt_paths_json=json.dumps(parsed["exempt_paths"]),
@@ -4303,6 +4459,17 @@ def update_pow_policy(policy_id: str):
                 .where(PowPolicy.id == policy_id)
                 .values(dry_run=case((PowPolicy.dry_run == 1, 0), else_=1))
             )
+        elif toggle == "mode":
+            session.execute(
+                update(PowPolicy)
+                .where(PowPolicy.id == policy_id)
+                .values(
+                    mode=case(
+                        (PowPolicy.mode == "interactive", "auto"),
+                        else_="interactive",
+                    )
+                )
+            )
     ctx["cache"].mark_pow_dirty()
     return _render_with_toast(
         "partials/pow_policies_content.html",
@@ -4394,6 +4561,9 @@ def update_pow_settings():
     db = ctx["db"]
     managed = db.managed_setting_keys()
     default_difficulty = _parse_int(request.form.get("pow_default_difficulty"), 4, min_val=1, max_val=8)
+    default_mode = (request.form.get("pow_default_mode", "auto") or "auto").strip().lower()
+    if default_mode not in ("auto", "interactive"):
+        default_mode = "auto"
     cookie_ttl_sec = _parse_int(request.form.get("pow_cookie_ttl_sec"), 86400, min_val=60, max_val=30 * 86400)
     challenge_ttl_sec = _parse_int(request.form.get("pow_challenge_ttl_sec"), 300, min_val=30, max_val=3600)
     page_title = (request.form.get("pow_page_title", "").strip() or "Verifying your browser")[:120]
@@ -4404,6 +4574,7 @@ def update_pow_settings():
 
     updates = {
         "pow_default_difficulty": str(default_difficulty),
+        "pow_default_mode": default_mode,
         "pow_cookie_ttl_sec": str(cookie_ttl_sec),
         "pow_challenge_ttl_sec": str(challenge_ttl_sec),
         "pow_page_title": page_title,
@@ -4417,7 +4588,7 @@ def update_pow_settings():
         resp = Response("", status=200)
         resp.headers.update(_toast_headers("PoW settings saved & queued for fleet sync", "success"))
         return resp
-    return redirect(url_for("ui.pow_shield"))
+    return redirect(url_for("ui.compute_challenge"))
 
 
 @ui_bp.post("/pow/rotate-secret")
@@ -4427,7 +4598,7 @@ def rotate_pow_secret():
     if "pow_secret" not in db.managed_setting_keys():
         db.set_setting("pow_secret", secrets.token_hex(32))
         ctx["cache"].mark_pow_dirty()
-    return redirect(url_for("ui.pow_shield", tab="settings"))
+    return redirect(url_for("ui.compute_challenge", tab="settings"))
 
 
 @ui_bp.get("/pow/preview")
@@ -4441,6 +4612,9 @@ def pow_challenge_preview():
         min_val=1,
         max_val=8,
     )
+    mode = (request.args.get("mode") or s.get("pow_default_mode", "auto") or "auto").strip().lower()
+    if mode not in ("auto", "interactive"):
+        mode = "auto"
     title = request.args.get("title") or s.get("pow_page_title", "Verifying your browser")
     subtitle = request.args.get("subtitle") or s.get(
         "pow_page_subtitle", "Automated anti-scraper check powered by Fairway."
@@ -4452,6 +4626,8 @@ def pow_challenge_preview():
         page_title=title,
         page_subtitle=subtitle,
         difficulty=difficulty,
+        mode=mode,
+        interactive=(mode == "interactive"),
         challenge=preview_challenge,
         ref_id=preview_ref,
     )

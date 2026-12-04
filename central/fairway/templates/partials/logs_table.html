@@ -195,12 +195,14 @@
               <div class="lg:col-span-12 flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-[11px] text-base-content/70">
                 <div class="flex items-center gap-1.5">
                   <span class="uppercase tracking-wider text-base-content/50">Rule ID:</span>
-                  {% if row.rule_id %}
+                  {% if row.rule_id and row.rule_url %}
                   <a
-                    href="{{ url_for('ui.rules') }}"
+                    href="{{ row.rule_url }}"
                     class="badge badge-xs badge-soft badge-secondary font-mono hover:underline"
-                    title="View rules and scenarios"
+                    title="{{ row.rule_title or 'View rule or scenario' }}"
                   >{{ row.rule_id }}</a>
+                  {% elif row.rule_id %}
+                  <span class="badge badge-xs badge-soft badge-secondary font-mono">{{ row.rule_id }}</span>
                   {% else %}
                   <span class="font-mono text-base-content/45">none</span>
                   {% endif %}
@@ -210,8 +212,16 @@
                   <span class="font-mono tabular-nums">{{ row.ts|fmt_utc }}</span>
                 </div>
                 <div class="flex items-center gap-1.5">
-                  <span class="uppercase tracking-wider text-base-content/50">Node:</span>
-                  <span class="font-mono">{{ row.node_name }}</span>
+                  <span class="uppercase tracking-wider text-base-content/50">Security Engine:</span>
+                  {% if row.node_name and row.node_url %}
+                  <a
+                    href="{{ row.node_url }}"
+                    class="font-mono text-primary hover:underline"
+                    title="Inspect security engine {{ row.node_name }}"
+                  >{{ row.node_name }}</a>
+                  {% else %}
+                  <span class="font-mono">{{ row.node_name or '-' }}</span>
+                  {% endif %}
                 </div>
                 <div class="flex items-center gap-1.5">
                   <span class="uppercase tracking-wider text-base-content/50">Latency:</span>

@@ -13,13 +13,13 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
       <a
-        href="{{ url_for('ui.pow_shield', tab='policies') }}"
+        href="{{ url_for('ui.compute_challenge', tab='policies') }}"
         class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'policies' else '' }}"
       >
-        Shield Policies <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_policies }})</span>
+        Challenge Policies <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_policies }})</span>
       </a>
       <a
-        href="{{ url_for('ui.pow_shield', tab='settings') }}"
+        href="{{ url_for('ui.compute_challenge', tab='settings') }}"
         class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'settings' else '' }}"
       >
         Settings &amp; Secret
@@ -30,11 +30,11 @@
       <!-- Visual | YAML View Switcher -->
       <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-xs">
         <a
-          href="{{ url_for('ui.pow_shield', tab=(from_tab if tab == 'yaml' else tab)) }}"
+          href="{{ url_for('ui.compute_challenge', tab=(from_tab if tab == 'yaml' else tab)) }}"
           class="px-2.5 py-1 rounded-md font-medium transition-colors {{ 'bg-primary text-primary-content' if tab != 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
         >Visual</a>
         <a
-          href="{{ url_for('ui.pow_shield', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
+          href="{{ url_for('ui.compute_challenge', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
           class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors {{ 'bg-primary text-primary-content' if tab == 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
         >YAML</a>
       </div>
@@ -53,7 +53,7 @@
         hx-target="#pow-modal-slot"
         class="btn btn-sm btn-primary gap-1.5"
       >
-        {{ icon('plus', 'w-4 h-4') }} Add Shield Policy
+        {{ icon('plus', 'w-4 h-4') }} Add Challenge Policy
       </button>
     </div>
   </div>
@@ -95,10 +95,10 @@
       <strong class="text-base-content font-semibold">Policy Precedence:</strong>
       Most-specific host match wins (<code class="font-mono">exact host</code> &gt; <code class="font-mono">*.wildcard</code> &gt; <code class="font-mono">catch-all</code>), tie-broken by highest difficulty. The winning policy owns its exemptions and difficulty.
     </span>
-    <span class="font-mono text-[11px] text-base-content/50">Default: D{{ s.pow_default_difficulty or 4 }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
+    <span class="font-mono text-[11px] text-base-content/50">Default: D{{ s.pow_default_difficulty or 4 }} &middot; {{ (s.pow_default_mode or 'auto')|capitalize }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
   </div>
 
-  <!-- Full-Width Shield Policies Table -->
+  <!-- Full-Width Challenge Policies Table -->
   <div id="pow-policies-wrap">
     {% include 'partials/pow_policies_content.html' %}
   </div>
@@ -112,7 +112,7 @@
     </div>
 
     <form hx-post="{{ url_for('ui.update_pow_settings') }}" hx-swap="none" class="space-y-4 text-xs">
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
         <div>
           <label for="pow-default-diff" class="font-medium text-base-content/75">Default Difficulty (leading hex zeros)</label>
           <select id="pow-default-diff" name="pow_default_difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
@@ -129,6 +129,15 @@
             ] %}
             <option value="{{ d }}" {{ 'selected' if cur_diff == d }}>{{ hint }}</option>
             {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="pow-default-mode" class="font-medium text-base-content/75">Default Challenge Mode</label>
+          {% set cur_mode = s.pow_default_mode or 'auto' %}
+          <select id="pow-default-mode" name="pow_default_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background PoW)</option>
+            <option value="interactive" {{ 'selected' if cur_mode == 'interactive' }}>Interactive (click to verify + PoW)</option>
           </select>
         </div>
 
@@ -211,11 +220,11 @@
         <span class="text-[11px] font-mono text-base-content/50">Optional local override</span>
       </div>
       <p class="text-xs text-base-content/55">
-        Enable Proof-of-Work directly on a Caddy site block (applies when no central Shield policy matches the host):
+        Enable Proof-of-Work directly on a Caddy site block (applies when no central Compute Challenge policy matches the host):
       </p>
       <pre class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto text-base-content/80">protected.example.com {
     fairway {
-        challenge 4
+        challenge 4 interactive
         exempt_path /api/webhooks/ /rss.xml
     }
     reverse_proxy app:8080

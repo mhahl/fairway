@@ -62,7 +62,7 @@ Every incoming request is evaluated completely in memory with zero synchronous c
 3. **Allowlist check:** Allowlisted IPs/CIDRs bypass all IP bans, URL rules, and PoW challenges.
 4. **Hard IP/CIDR ban check:** Checks the 60-second `localBanCache` and the compiled `bart.Lite` trie + exact IP map from the active `atomic.Pointer[MatcherState]`. Hard bans always supersede PoW challenges (including `/.well-known/fairway/pow/verify`).
 5. **Internal PoW Verify endpoint:** `POST /.well-known/fairway/pow/verify` verifies stateless HMAC-signed SHA-256 PoW solutions (`SHA-256(challenge:nonce)` with `N` leading hex zeros), checks the single-use replay cache, sets a host-only `HttpOnly` `SameSite=Lax` `_fairway_pow` cookie bound to `Host + User-Agent + /24 (IPv4) or /64 (IPv6)`, and never forwards to upstream.
-6. **URL/header rule & unified PoW challenge gate:** Evaluates compiled rules ordered by enforcement precedence (`instant_ban` > `block_and_count` > `challenge` > `log_only` > `dry_run`), IP/CIDR `challenge` decisions/blocklists, and named PoW Shield policies (`pow_policies`, most-specific host match wins: exact > wildcard > catch-all) / Caddyfile `fairway challenge`. Missing/invalid pass cookies receive a `200 OK` pure-JS Web Worker HTML interstitial (for browser `GET`s) or a strict `429 Too Many Requests` JSON denial (`{"error":"challenge_required","ref":"fw-..."}`) for non-HTML/non-`GET` clients.
+6. **URL/header rule & unified PoW challenge gate:** Evaluates compiled rules ordered by enforcement precedence (`instant_ban` > `block_and_count` > `challenge` > `log_only` > `dry_run`), IP/CIDR `challenge` decisions/blocklists, and named Compute Challenge policies (`pow_policies`, most-specific host match wins: exact > wildcard > catch-all, supporting `auto` or `interactive` click-to-verify modes) / Caddyfile `fairway challenge [difficulty] [auto|interactive]`. Missing/invalid pass cookies receive a `200 OK` pure-JS Web Worker HTML interstitial (for browser `GET`s) or a strict `429 Too Many Requests` JSON denial (`{"error":"challenge_required","ref":"fw-..."}`) for non-HTML/non-`GET` clients.
 7. **Non-blocking telemetry:** Wraps the response writer to record final status code (including Caddy `HandlerError` statuses) and latency without buffering the body, then pushes an `AccessEvent` into an 8,192-slot channel.
 
 ---
@@ -194,6 +194,7 @@ Authenticated via `Authorization: Bearer sk_node_...`.
     "pow": {
       "secret": "<64-hex-char fleet HMAC signing key>",
       "default_difficulty": 4,
+      "default_mode": "auto",
       "cookie_ttl_sec": 86400,
       "challenge_ttl_sec": 300,
       "page_title": "Verifying your browser",
@@ -201,8 +202,9 @@ Authenticated via `Authorization: Bearer sk_node_...`.
       "policies": [
         {
           "id": "pol_git",
-          "name": "Git Shield",
+          "name": "Git Compute Challenge",
           "difficulty": 5,
+          "mode": "interactive",
           "include_hosts": ["git.example.com"],
           "exclude_hosts": [],
           "exempt_paths": ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"],

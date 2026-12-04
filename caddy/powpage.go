@@ -8,11 +8,12 @@ import (
 )
 
 type powClientConfig struct {
-	Challenge  string `json:"challenge"`
-	Difficulty int    `json:"difficulty"`
-	VerifyURL  string `json:"verify_url"`
-	Redir      string `json:"redir"`
-	RefID      string `json:"ref"`
+	Challenge   string `json:"challenge"`
+	Difficulty  int    `json:"difficulty"`
+	Interactive bool   `json:"interactive,omitempty"`
+	VerifyURL   string `json:"verify_url"`
+	Redir       string `json:"redir"`
+	RefID       string `json:"ref"`
 }
 
 // writePowChallengeResponse writes either the 200 OK HTML PoW interstitial (for browser GETs)
@@ -24,6 +25,7 @@ func writePowChallengeResponse(
 	cfg CompiledPowConfig,
 	challenge string,
 	difficulty int,
+	interactive bool,
 	refID string,
 ) int {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -38,16 +40,26 @@ func writePowChallengeResponse(
 		safeRedir := sanitizeRedirectTarget(redir)
 
 		clientCfgBytes, _ := json.Marshal(powClientConfig{
-			Challenge:  challenge,
-			Difficulty: difficulty,
-			VerifyURL:  powVerifyPath,
-			Redir:      safeRedir,
-			RefID:      refID,
+			Challenge:   challenge,
+			Difficulty:  difficulty,
+			Interactive: interactive,
+			VerifyURL:   powVerifyPath,
+			Redir:       safeRedir,
+			RefID:       refID,
 		})
 
 		title := html.EscapeString(cfg.PageTitle)
 		subtitle := html.EscapeString(cfg.PageSubtitle)
 		escapedRef := html.EscapeString(refID)
+
+		interactDisplay := "none"
+		progressDisplay := "block"
+		initialStatus := "Verifying&hellip;"
+		if interactive {
+			interactDisplay = "block"
+			progressDisplay = "none"
+			initialStatus = "Click to begin verification"
+		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'")
@@ -60,6 +72,9 @@ func writePowChallengeResponse(
 			title,
 			title,
 			subtitle,
+			interactDisplay,
+			progressDisplay,
+			initialStatus,
 			escapedRef,
 			string(clientCfgBytes),
 		)
@@ -163,6 +178,36 @@ const powChallengeHTMLTemplate = `<!doctype html>
     min-height: 1.25rem;
   }
   .status.err { color: var(--err); }
+  .interact { margin-bottom: 0.85rem; }
+  .verify-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+    width: 100%%;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--track);
+    color: var(--text);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .verify-btn:hover { border-color: var(--accent); }
+  .verify-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .verify-btn:disabled { opacity: 0.6; cursor: default; }
+  .chk-box {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1.5px solid var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
   .actions { margin-top: 1rem; display: none; }
   .btn {
     padding: 6px 14px;
@@ -195,8 +240,16 @@ const powChallengeHTMLTemplate = `<!doctype html>
     <h1>%s</h1>
     <p class="sub">%s</p>
     <div id="fw-js-box">
-      <div class="track"><div id="fw-bar" class="bar"></div></div>
-      <div id="fw-status" class="status">Verifying&hellip;</div>
+      <div id="fw-interact" class="interact" style="display:%s;">
+        <button id="fw-verify-btn" type="button" class="verify-btn">
+          <span class="chk-box" aria-hidden="true"></span>
+          <span>Verify you are human</span>
+        </button>
+      </div>
+      <div id="fw-progress" style="display:%s;">
+        <div class="track"><div id="fw-bar" class="bar"></div></div>
+      </div>
+      <div id="fw-status" class="status">%s</div>
       <div id="fw-actions" class="actions">
         <button id="fw-retry" type="button" class="btn">Try again</button>
       </div>
@@ -211,12 +264,18 @@ const powChallengeHTMLTemplate = `<!doctype html>
   <script>
   (function () {
     var cfgEl = document.getElementById("fairway-pow-cfg");
+    var interactEl = document.getElementById("fw-interact");
+    var verifyBtn = document.getElementById("fw-verify-btn");
+    var progressEl = document.getElementById("fw-progress");
     var barEl = document.getElementById("fw-bar");
     var statusEl = document.getElementById("fw-status");
     var actionsEl = document.getElementById("fw-actions");
     var retryBtn = document.getElementById("fw-retry");
     if (!cfgEl) return;
     var cfg = JSON.parse(cfgEl.textContent);
+    var loadedAt = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    var lastInputKind = "pointer";
+    var interactionMeta = null;
 
     var K = new Uint32Array([
       0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -281,6 +340,7 @@ const powChallengeHTMLTemplate = `<!doctype html>
       "nonce+=step;}};";
 
     var solved = false;
+    var started = false;
     var workers = [];
 
     function stopWorkers() {
@@ -292,6 +352,7 @@ const powChallengeHTMLTemplate = `<!doctype html>
 
     function fail(msg) {
       stopWorkers();
+      if (progressEl) progressEl.style.display = "block";
       barEl.className = "bar err";
       statusEl.className = "status err";
       statusEl.textContent = msg || "Verification failed.";
@@ -303,11 +364,15 @@ const powChallengeHTMLTemplate = `<!doctype html>
       solved = true;
       stopWorkers();
       statusEl.textContent = "Finishing up\u2026";
+      var bodyObj = { challenge: cfg.challenge, nonce: nonce, redir: cfg.redir };
+      if (cfg.interactive && interactionMeta) {
+        bodyObj.meta = interactionMeta;
+      }
       fetch(cfg.verify_url, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ challenge: cfg.challenge, nonce: nonce, redir: cfg.redir })
+        body: JSON.stringify(bodyObj)
       }).then(function (resp) {
         return resp.json().then(function (data) { return { ok: resp.ok, data: data }; });
       }).then(function (res) {
@@ -344,35 +409,75 @@ const powChallengeHTMLTemplate = `<!doctype html>
       step();
     }
 
-    try {
-      if (typeof Worker === "undefined" || typeof Blob === "undefined") {
+    function startSolve() {
+      if (started || solved) return;
+      started = true;
+      if (interactEl) interactEl.style.display = "none";
+      if (progressEl) progressEl.style.display = "block";
+      statusEl.className = "status";
+      statusEl.textContent = "Verifying\u2026";
+      try {
+        if (typeof Worker === "undefined" || typeof Blob === "undefined") {
+          runMainThreadFallback();
+          return;
+        }
+        var blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "application/javascript" }));
+        var threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 8));
+        for (var i = 0; i < threads; i++) {
+          var w = new Worker(blobUrl);
+          w.onmessage = function (ev) {
+            if (solved) return;
+            var d = ev.data || {};
+            if (d.found) {
+              URL.revokeObjectURL(blobUrl);
+              submitSolution(d.nonce);
+            }
+          };
+          w.onerror = function () {
+            if (!solved) {
+              stopWorkers();
+              URL.revokeObjectURL(blobUrl);
+              runMainThreadFallback();
+            }
+          };
+          w.postMessage({ challenge: cfg.challenge, difficulty: cfg.difficulty, start: i, step: threads });
+          workers.push(w);
+        }
+      } catch (e) {
         runMainThreadFallback();
-        return;
       }
-      var blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "application/javascript" }));
-      var threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 8));
-      for (var i = 0; i < threads; i++) {
-        var w = new Worker(blobUrl);
-        w.onmessage = function (ev) {
-          if (solved) return;
-          var d = ev.data || {};
-          if (d.found) {
-            URL.revokeObjectURL(blobUrl);
-            submitSolution(d.nonce);
-          }
+    }
+
+    if (cfg.interactive && verifyBtn) {
+      verifyBtn.addEventListener("pointerdown", function (ev) {
+        lastInputKind = (ev.pointerType === "touch") ? "touch" : "pointer";
+      });
+      verifyBtn.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") lastInputKind = "keyboard";
+      });
+      verifyBtn.addEventListener("click", function (ev) {
+        if (!ev.isTrusted) {
+          statusEl.className = "status err";
+          statusEl.textContent = "Please click the button directly to verify.";
+          return;
+        }
+        if (document.hidden || (document.visibilityState && document.visibilityState !== "visible")) {
+          statusEl.className = "status err";
+          statusEl.textContent = "Please return to this tab and try again.";
+          return;
+        }
+        var nowTs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        interactionMeta = {
+          trusted: true,
+          visible: true,
+          interaction: lastInputKind,
+          elapsed_ms: Math.max(0, Math.round(nowTs - loadedAt))
         };
-        w.onerror = function () {
-          if (!solved) {
-            stopWorkers();
-            URL.revokeObjectURL(blobUrl);
-            runMainThreadFallback();
-          }
-        };
-        w.postMessage({ challenge: cfg.challenge, difficulty: cfg.difficulty, start: i, step: threads });
-        workers.push(w);
-      }
-    } catch (e) {
-      runMainThreadFallback();
+        verifyBtn.disabled = true;
+        startSolve();
+      });
+    } else {
+      startSolve();
     }
   })();
   </script>

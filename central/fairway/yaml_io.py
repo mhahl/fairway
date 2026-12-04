@@ -57,6 +57,7 @@ VALID_SCENARIO_KINDS = {
 }
 VALID_ALLOWLIST_KINDS = {"allow", "trusted_proxy"}
 VALID_CONFIG_SYNC_MODES = {"seed", "merge", "reconcile"}
+VALID_POW_MODES = {"auto", "interactive"}
 DEFAULT_POW_EXEMPT_PATHS = ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]
 
 
@@ -222,6 +223,11 @@ def _validate_data(data: Any) -> dict:
         p_diff = int(pol.get("difficulty", 4))
         if p_diff < 1 or p_diff > 8:
             raise ValueError(f"pow_policy {pol.get('id')} difficulty must be 1..8")
+        p_mode = str(pol.get("mode", "auto") or "auto").strip().lower()
+        if p_mode not in VALID_POW_MODES:
+            raise ValueError(
+                f"pow_policy {pol.get('id')} mode must be one of {sorted(VALID_POW_MODES)}"
+            )
         for list_field in ("include_hosts", "exclude_hosts", "exempt_paths", "exempt_user_agents"):
             val = pol.get(list_field, [])
             if val is not None and not isinstance(val, list):
@@ -235,6 +241,10 @@ def _validate_data(data: Any) -> dict:
             dd = int(pow_cfg["default_difficulty"])
             if dd < 1 or dd > 8:
                 raise ValueError("pow.default_difficulty must be 1..8")
+        if "default_mode" in pow_cfg:
+            dm = str(pow_cfg["default_mode"] or "auto").strip().lower()
+            if dm not in VALID_POW_MODES:
+                raise ValueError(f"pow.default_mode must be one of {sorted(VALID_POW_MODES)}")
         if "cookie_ttl_sec" in pow_cfg:
             ct = int(pow_cfg["cookie_ttl_sec"])
             if ct < 60 or ct > 30 * 86400:
@@ -452,10 +462,14 @@ def _apply_validated_data(
             for u in (pol.get("exempt_user_agents") or [])
             if str(u).strip()
         ]
+        p_mode = str(pol.get("mode", "auto") or "auto").strip().lower()
+        if p_mode not in VALID_POW_MODES:
+            p_mode = "auto"
         stmt = db.upsert(PowPolicy).values(
             id=str(pol["id"]),
             name=str(pol["name"]).strip(),
             difficulty=max(1, min(8, int(pol.get("difficulty", 4)))),
+            mode=p_mode,
             include_hosts_json=json.dumps(inc_hosts),
             exclude_hosts_json=json.dumps(exc_hosts),
             exempt_paths_json=json.dumps(exempt_paths),
@@ -470,6 +484,7 @@ def _apply_validated_data(
                 set_={
                     "name": stmt.excluded.name,
                     "difficulty": stmt.excluded.difficulty,
+                    "mode": stmt.excluded.mode,
                     "include_hosts_json": stmt.excluded.include_hosts_json,
                     "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
                     "exempt_paths_json": stmt.excluded.exempt_paths_json,
@@ -486,6 +501,7 @@ def _apply_validated_data(
         pow_cfg = data["pow"]
         setting_map = {
             "default_difficulty": "pow_default_difficulty",
+            "default_mode": "pow_default_mode",
             "cookie_ttl_sec": "pow_cookie_ttl_sec",
             "challenge_ttl_sec": "pow_challenge_ttl_sec",
             "page_title": "pow_page_title",
@@ -657,10 +673,14 @@ def scenario_row_to_yaml_dict(r) -> dict[str, Any]:
 
 
 def pow_policy_row_to_yaml_dict(r) -> dict[str, Any]:
+    pol_mode = str(_val(r, "mode", "auto") or "auto").strip().lower()
+    if pol_mode not in VALID_POW_MODES:
+        pol_mode = "auto"
     return {
         "id": _val(r, "id"),
         "name": _val(r, "name"),
         "difficulty": int(_val(r, "difficulty") or 4),
+        "mode": pol_mode,
         "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
         "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
         "exempt_paths": json.loads(_val(r, "exempt_paths_json") or "[]"),
@@ -681,10 +701,14 @@ def export_pow_yaml(db) -> str:
     with db.fairway_session() as session:
         pol_rows = session.scalars(select(PowPolicy).order_by(PowPolicy.id)).all()
     policies = [pow_policy_row_to_yaml_dict(r) for r in pol_rows]
+    default_mode = str(s.get("pow_default_mode", "auto") or "auto").strip().lower()
+    if default_mode not in VALID_POW_MODES:
+        default_mode = "auto"
     doc = {
         "version": 1,
         "pow": {
             "default_difficulty": int(s.get("pow_default_difficulty", "4") or 4),
+            "default_mode": default_mode,
             "cookie_ttl_sec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
             "challenge_ttl_sec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
             "page_title": s.get("pow_page_title", "Verifying your browser"),
@@ -741,6 +765,10 @@ def export_yaml(db) -> str:
         {"cidr": r["cidr"], "kind": r["kind"], "note": r["note"]} for r in al_rows
     ]
 
+    default_mode = str(s.get("pow_default_mode", "auto") or "auto").strip().lower()
+    if default_mode not in VALID_POW_MODES:
+        default_mode = "auto"
+
     doc = {
         "version": 1,
         "blocklists": blocklists,
@@ -748,6 +776,7 @@ def export_yaml(db) -> str:
         "scenarios": scenarios,
         "pow": {
             "default_difficulty": int(s.get("pow_default_difficulty", "4") or 4),
+            "default_mode": default_mode,
             "cookie_ttl_sec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
             "challenge_ttl_sec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
             "page_title": s.get("pow_page_title", "Verifying your browser"),
@@ -971,7 +1000,7 @@ def upsert_pow_policy_from_yaml(
     expected_id: str | None = None,
     cache=None,
 ) -> list[str]:
-    """Parse, validate, and upsert one or more PoW Shield policies from YAML."""
+    """Parse, validate, and upsert one or more Compute Challenge policies from YAML."""
     parsed = yaml.safe_load(yaml_text)
     if isinstance(parsed, dict) and "pow_policies" in parsed:
         pol_list = parsed.get("pow_policies")

@@ -56,6 +56,7 @@ def test_postgres_schema_migration_idempotent(clean_backend):
             conn.execute(text("ALTER TABLE url_rules DROP COLUMN IF EXISTS challenge_difficulty"))
             conn.execute(text("ALTER TABLE scenarios DROP COLUMN IF EXISTS action"))
             conn.execute(text("ALTER TABLE scenarios DROP COLUMN IF EXISTS challenge_difficulty"))
+            conn.execute(text("ALTER TABLE pow_policies DROP COLUMN IF EXISTS mode"))
             conn.execute(
                 text(
                     "INSERT INTO blocklists(id, name, url) "
@@ -78,6 +79,8 @@ def test_postgres_schema_migration_idempotent(clean_backend):
         assert "challenge_difficulty" in {c["name"] for c in insp.get_columns("url_rules")}
         sc_cols = {c["name"] for c in insp.get_columns("scenarios")}
         assert {"action", "challenge_difficulty"} <= sc_cols
+        assert "mode" in {c["name"] for c in insp.get_columns("pow_policies")}
+        assert db.get_setting("pow_default_mode") == "auto"
         with db.fairway_session() as session:
             assert (
                 session.scalar(
@@ -143,12 +146,13 @@ def test_sync_snapshot_splits_ban_and_challenge_and_tracks_heartbeat(client, fai
                 expires_at=now + 3600,
             )
         )
-        # Enabled PoW Shield policy
+        # Enabled Compute Challenge policy
         session.add(
             PowPolicy(
                 id="pol_git",
                 name="Git Shield",
                 difficulty=5,
+                mode="interactive",
                 include_hosts_json='["git.example.com"]',
                 exempt_paths_json='["/api/v1/"]',
                 enabled=1,
@@ -184,10 +188,12 @@ def test_sync_snapshot_splits_ban_and_challenge_and_tracks_heartbeat(client, fai
     assert any(other_ip in ipaddress.ip_network(c) for c in payload["decisions"]["challenge_cidrs"])
 
     assert payload["pow"]["default_difficulty"] == 4
+    assert payload["pow"]["default_mode"] == "auto"
     assert len(payload["pow"]["secret"]) == 64
     pol_by_id = {p["id"]: p for p in payload["pow"]["policies"]}
     assert "pol_git" in pol_by_id
     assert pol_by_id["pol_git"]["difficulty"] == 5
+    assert pol_by_id["pol_git"]["mode"] == "interactive"
 
     # Verify challenged delta flushed to nodes table
     heartbeats.flush_to_db(db)
@@ -280,6 +286,7 @@ def test_yaml_io_pow_and_never_exports_secret(fairway_ctx):
 version: 1
 pow:
   default_difficulty: 5
+  default_mode: interactive
   cookie_ttl_sec: 43200
   challenge_ttl_sec: 180
   page_title: Custom Shield Check
@@ -288,6 +295,7 @@ pow_policies:
   - id: pol_blog
     name: Blog Shield
     difficulty: 4
+    mode: interactive
     include_hosts:
       - blog.example.com
     exclude_hosts: []
@@ -330,7 +338,9 @@ url_rules:
     assert "pow_secret" not in full_exported
     parsed_pow = yaml.safe_load(pow_exported)
     assert parsed_pow["pow"]["default_difficulty"] == 5
+    assert parsed_pow["pow"]["default_mode"] == "interactive"
     assert parsed_pow["pow_policies"][0]["id"] == "pol_blog"
+    assert parsed_pow["pow_policies"][0]["mode"] == "interactive"
 
     # Curated pow_shield preset pack discovers & installs cleanly
     presets_dir = default_presets_dir()
@@ -346,21 +356,31 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
     headers = {"X-CSRF-Token": csrf, "HX-Request": "true"}
 
     # 1. /pow tabs and /pow/preview render
-    assert client.get("/pow").status_code == 200
+    pow_resp = client.get("/pow")
+    assert pow_resp.status_code == 200
+    assert b"Compute Challenge" in pow_resp.data
+    assert b"PoW Shield" not in pow_resp.data
     assert client.get("/pow?tab=settings").status_code == 200
     assert client.get("/pow?tab=yaml").status_code == 200
     prev = client.get("/pow/preview")
     assert prev.status_code == 200
     assert b"fairway-pow-preview-cfg" in prev.data
     assert b"Verifying your browser" in prev.data
+    assert b"Back to Compute Challenge" in prev.data
 
-    # 2. Create, edit, toggle, and delete a PoW Shield policy
+    prev_inter = client.get("/pow/preview?mode=interactive")
+    assert prev_inter.status_code == 200
+    assert b'id="fw-verify-btn"' in prev_inter.data
+    assert b"Verify you are human" in prev_inter.data
+
+    # 2. Create, edit, toggle, and delete a Compute Challenge policy
     etag_before = fairway_ctx["cache"].get_etag()
     resp = client.post(
         "/pow/policies",
         data={
             "name": "Forge Shield",
             "difficulty": "5",
+            "mode": "interactive",
             "include_hosts": "git.example.com",
             "exempt_paths": "/robots.txt\n/api/v1/",
             "exempt_static_assets": "1",
@@ -369,6 +389,7 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
     )
     assert resp.status_code == 200
     assert b"Forge Shield" in resp.data
+    assert b"interactive" in resp.data
     assert fairway_ctx["cache"].get_etag() != etag_before
 
     # 3. Update global PoW settings + rotate signing secret
@@ -377,6 +398,7 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
         "/pow/settings",
         data={
             "pow_default_difficulty": "5",
+            "pow_default_mode": "interactive",
             "pow_cookie_ttl_sec": "43200",
             "pow_challenge_ttl_sec": "240",
             "pow_page_title": "Browser Check",
@@ -386,6 +408,7 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
     )
     assert resp_s.status_code == 200
     assert fairway_ctx["db"].get_setting("pow_default_difficulty") == "5"
+    assert fairway_ctx["db"].get_setting("pow_default_mode") == "interactive"
 
     resp_rot = client.post("/pow/rotate-secret", data={"csrf_token": csrf})
     assert resp_rot.status_code == 302

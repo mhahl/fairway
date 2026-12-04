@@ -190,7 +190,10 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, fairway_ctx):
         alert_id = alert.id
     r_drawer = client.get(f"/partials/alerts/{alert_id}")
     assert r_drawer.status_code == 200
-    assert "fw-1234abcd" in r_drawer.get_data(as_text=True)
+    drawer_html = r_drawer.get_data(as_text=True)
+    assert "fw-1234abcd" in drawer_html
+    assert 'href="/rules?tab=url_rules&amp;q=rule_env_probe"' in drawer_html
+    assert 'href="/nodes?q=edge-1"' in drawer_html
 
     # Reject PCRE lookahead regex (incompatible with Caddy Go RE2)
     r_bad_re2 = client.post(
@@ -919,6 +922,12 @@ def test_security_engines_filters_drawer_actions_and_enrollment(client, fairway_
     assert "app.example.com" in d_html
     assert "203.0.113.55" in d_html
     assert "50.0%" in d_html
+    assert 'href="/rules?tab=' in d_html
+
+    # Deep-link to /nodes?q=...&inspect=nd_on preloads the inspector drawer URL
+    r_nodes_inspect = client.get("/nodes?q=edge-eu-01&inspect=nd_on")
+    assert r_nodes_inspect.status_code == 200
+    assert 'data-inspect-drawer-url="/partials/nodes/nd_on"' in r_nodes_inspect.get_data(as_text=True)
 
     # 4. Approve All Pending approves pending nodes without touching revoked nodes
     r_app_all = client.post("/nodes/approve-all", headers=hdrs)
@@ -1766,7 +1775,7 @@ def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway
     assert client.post("/rules/url/bulk-action", data={"op": "enable", "ids": ""}, headers=hdrs).status_code == 400
     assert client.post("/rules/url/bulk-action", data={"op": "enable", "ids": "x"}).status_code == 403
 
-    # 3. Security Engines, Alerts, PoW Shield, and Allowlists Blueprint checks
+    # 3. Security Engines, Alerts, Compute Challenge, and Allowlists Blueprint checks
     nodes_html = client.get("/nodes").get_data(as_text=True)
     assert "openNodeMenu($event, $el)" in nodes_html
     assert "openInspector($el.dataset.drawerUrl)" in nodes_html

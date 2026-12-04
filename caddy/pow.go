@@ -22,6 +22,11 @@ const (
 	powCookieName            = "_fairway_pow"
 	powVerifyPath            = "/.well-known/fairway/pow/verify"
 	powTokenVersion          = "v1"
+	powTokenVersionV2        = "v2"
+	powModeAuto              = "auto"
+	powModeInteractive       = "interactive"
+	minInteractiveElapsedMs  = 50
+	maxInteractiveElapsedMs  = 3600000
 	minPowDifficulty         = 1
 	maxPowDifficulty         = 8
 	defaultPowDifficulty     = 4
@@ -50,6 +55,7 @@ type PowPolicyPayload struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	Difficulty       int      `json:"difficulty"`
+	Mode             string   `json:"mode,omitempty"`
 	IncludeHosts     []string `json:"include_hosts"`
 	ExcludeHosts     []string `json:"exclude_hosts"`
 	ExemptPaths      []string `json:"exempt_paths"`
@@ -62,6 +68,7 @@ type PowPolicyPayload struct {
 type PowConfigPayload struct {
 	Secret            string             `json:"secret"`
 	DefaultDifficulty int                `json:"default_difficulty"`
+	DefaultMode       string             `json:"default_mode,omitempty"`
 	CookieTTLSec      int                `json:"cookie_ttl_sec"`
 	ChallengeTTLSec   int                `json:"challenge_ttl_sec"`
 	PageTitle         string             `json:"page_title"`
@@ -69,11 +76,12 @@ type PowConfigPayload struct {
 	Policies          []PowPolicyPayload `json:"policies"`
 }
 
-// CompiledPowPolicy is an immutable, pre-compiled PoW Shield policy.
+// CompiledPowPolicy is an immutable, pre-compiled Compute Challenge policy.
 type CompiledPowPolicy struct {
 	ID               string
 	Name             string
 	Difficulty       int
+	Interactive      bool
 	IncludeHosts     hostMatcher
 	ExcludeHosts     hostMatcher
 	ExemptPaths      []string
@@ -84,13 +92,28 @@ type CompiledPowPolicy struct {
 
 // CompiledPowConfig holds immutable fleet PoW settings and compiled policies.
 type CompiledPowConfig struct {
-	Secret            []byte
-	DefaultDifficulty int
-	CookieTTLSec      int
-	ChallengeTTLSec   int
-	PageTitle         string
-	PageSubtitle      string
-	Policies          []CompiledPowPolicy
+	Secret             []byte
+	DefaultDifficulty  int
+	DefaultInteractive bool
+	CookieTTLSec       int
+	ChallengeTTLSec    int
+	PageTitle          string
+	PageSubtitle       string
+	Policies           []CompiledPowPolicy
+}
+
+func normalizePowMode(raw, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case powModeInteractive:
+		return powModeInteractive
+	case powModeAuto:
+		return powModeAuto
+	default:
+		if strings.EqualFold(strings.TrimSpace(fallback), powModeInteractive) {
+			return powModeInteractive
+		}
+		return powModeAuto
+	}
 }
 
 func clampPowDifficulty(d, fallback int) int {
@@ -124,6 +147,7 @@ func compilePowConfig(p *PowConfigPayload) CompiledPowConfig {
 		}
 	}
 	cfg.DefaultDifficulty = clampPowDifficulty(p.DefaultDifficulty, defaultPowDifficulty)
+	cfg.DefaultInteractive = normalizePowMode(p.DefaultMode, powModeAuto) == powModeInteractive
 	if p.CookieTTLSec >= 60 && p.CookieTTLSec <= 30*86400 {
 		cfg.CookieTTLSec = p.CookieTTLSec
 	}
@@ -157,6 +181,7 @@ func compilePowConfig(p *PowConfigPayload) CompiledPowConfig {
 			ID:               pol.ID,
 			Name:             pol.Name,
 			Difficulty:       clampPowDifficulty(pol.Difficulty, cfg.DefaultDifficulty),
+			Interactive:      normalizePowMode(pol.Mode, powModeAuto) == powModeInteractive,
 			IncludeHosts:     compileHostMatcher(pol.IncludeHosts),
 			ExcludeHosts:     compileHostMatcher(pol.ExcludeHosts),
 			ExemptPaths:      exemptPaths,
@@ -203,6 +228,10 @@ func signPowPayload(secret []byte, domain, body string) string {
 }
 
 func issuePowChallenge(secret []byte, difficulty, ttlSec int, host, ua string, clientIP netip.Addr, nowUnix int64) string {
+	return issuePowChallengeWithMode(secret, difficulty, ttlSec, host, ua, clientIP, nowUnix, false)
+}
+
+func issuePowChallengeWithMode(secret []byte, difficulty, ttlSec int, host, ua string, clientIP netip.Addr, nowUnix int64, interactive bool) string {
 	diff := clampPowDifficulty(difficulty, defaultPowDifficulty)
 	if ttlSec < 30 {
 		ttlSec = defaultPowChallengeTTL
@@ -212,24 +241,42 @@ func issuePowChallenge(secret []byte, difficulty, ttlSec int, host, ua string, c
 	nonceHex := hex.EncodeToString(nonceBytes[:])
 	bindHash := computePowBindHash(secret, host, ua, clientIP)
 	exp := nowUnix + int64(ttlSec)
-	body := fmt.Sprintf("%s.%d.%d.%d.%s.%s", powTokenVersion, nowUnix, exp, diff, nonceHex, bindHash)
+	var body string
+	if interactive {
+		body = fmt.Sprintf("%s.%d.%d.%d.1.%s.%s", powTokenVersionV2, nowUnix, exp, diff, nonceHex, bindHash)
+	} else {
+		body = fmt.Sprintf("%s.%d.%d.%d.%s.%s", powTokenVersion, nowUnix, exp, diff, nonceHex, bindHash)
+	}
 	sig := signPowPayload(secret, "chal", body)
 	return body + "." + sig
 }
 
 func issuePowPassCookieValue(secret []byte, difficulty, ttlSec int, host, ua string, clientIP netip.Addr, nowUnix int64) string {
+	return issuePowPassCookieValueWithMode(secret, difficulty, ttlSec, host, ua, clientIP, nowUnix, false)
+}
+
+func issuePowPassCookieValueWithMode(secret []byte, difficulty, ttlSec int, host, ua string, clientIP netip.Addr, nowUnix int64, interactive bool) string {
 	diff := clampPowDifficulty(difficulty, defaultPowDifficulty)
 	if ttlSec < 60 {
 		ttlSec = defaultPowCookieTTLSec
 	}
 	bindHash := computePowBindHash(secret, host, ua, clientIP)
 	exp := nowUnix + int64(ttlSec)
-	body := fmt.Sprintf("%s.%d.%d.%d.%s", powTokenVersion, nowUnix, exp, diff, bindHash)
+	var body string
+	if interactive {
+		body = fmt.Sprintf("%s.%d.%d.%d.1.%s", powTokenVersionV2, nowUnix, exp, diff, bindHash)
+	} else {
+		body = fmt.Sprintf("%s.%d.%d.%d.%s", powTokenVersion, nowUnix, exp, diff, bindHash)
+	}
 	sig := signPowPayload(secret, "pass", body)
 	return body + "." + sig
 }
 
 func verifyPowCookie(r *http.Request, secret []byte, host, ua string, clientIP netip.Addr, requiredDifficulty int, nowUnix int64) bool {
+	return verifyPowCookieWithMode(r, secret, host, ua, clientIP, requiredDifficulty, false, nowUnix)
+}
+
+func verifyPowCookieWithMode(r *http.Request, secret []byte, host, ua string, clientIP netip.Addr, requiredDifficulty int, requireInteractive bool, nowUnix int64) bool {
 	if r == nil || len(secret) == 0 {
 		return false
 	}
@@ -237,15 +284,39 @@ func verifyPowCookie(r *http.Request, secret []byte, host, ua string, clientIP n
 	if err != nil || c == nil || c.Value == "" {
 		return false
 	}
-	return verifyPowCookieValue(c.Value, secret, host, ua, clientIP, requiredDifficulty, nowUnix)
+	return verifyPowCookieValueWithMode(c.Value, secret, host, ua, clientIP, requiredDifficulty, requireInteractive, nowUnix)
 }
 
 func verifyPowCookieValue(val string, secret []byte, host, ua string, clientIP netip.Addr, requiredDifficulty int, nowUnix int64) bool {
+	return verifyPowCookieValueWithMode(val, secret, host, ua, clientIP, requiredDifficulty, false, nowUnix)
+}
+
+func verifyPowCookieValueWithMode(val string, secret []byte, host, ua string, clientIP netip.Addr, requiredDifficulty int, requireInteractive bool, nowUnix int64) bool {
 	if len(secret) == 0 || val == "" || len(val) > maxPowChallengeLen {
 		return false
 	}
 	parts := strings.Split(val, ".")
-	if len(parts) != 6 || parts[0] != powTokenVersion {
+	var (
+		interactive bool
+		bindPart    string
+		sigPart     string
+		body        string
+	)
+	switch {
+	case len(parts) == 6 && parts[0] == powTokenVersion:
+		interactive = false
+		bindPart = parts[4]
+		sigPart = parts[5]
+		body = strings.Join(parts[:5], ".")
+	case len(parts) == 7 && parts[0] == powTokenVersionV2:
+		if parts[4] != "0" && parts[4] != "1" {
+			return false
+		}
+		interactive = parts[4] == "1"
+		bindPart = parts[5]
+		sigPart = parts[6]
+		body = strings.Join(parts[:6], ".")
+	default:
 		return false
 	}
 	iat, err1 := strconv.ParseInt(parts[1], 10, 64)
@@ -260,24 +331,27 @@ func verifyPowCookieValue(val string, secret []byte, host, ua string, clientIP n
 	if diff < requiredDifficulty {
 		return false
 	}
+	if requireInteractive && !interactive {
+		return false
+	}
 	if nowUnix < iat-powClockSkewSec || nowUnix > exp {
 		return false
 	}
-	body := strings.Join(parts[:5], ".")
 	expectedSig := signPowPayload(secret, "pass", body)
-	if !hmac.Equal([]byte(parts[5]), []byte(expectedSig)) {
+	if !hmac.Equal([]byte(sigPart), []byte(expectedSig)) {
 		return false
 	}
 	expectedBind := computePowBindHash(secret, host, ua, clientIP)
-	return hmac.Equal([]byte(parts[4]), []byte(expectedBind))
+	return hmac.Equal([]byte(bindPart), []byte(expectedBind))
 }
 
 type parsedPowChallenge struct {
-	iat        int64
-	exp        int64
-	difficulty int
-	nonceHex   string
-	bindHash   string
+	iat         int64
+	exp         int64
+	difficulty  int
+	interactive bool
+	nonceHex    string
+	bindHash    string
 }
 
 func parseAndVerifyPowChallenge(challenge string, secret []byte, host, ua string, clientIP netip.Addr, nowUnix int64) (parsedPowChallenge, error) {
@@ -288,7 +362,30 @@ func parseAndVerifyPowChallenge(challenge string, secret []byte, host, ua string
 		return parsedPowChallenge{}, errors.New("invalid challenge length")
 	}
 	parts := strings.Split(challenge, ".")
-	if len(parts) != 7 || parts[0] != powTokenVersion {
+	var (
+		interactive bool
+		noncePart   string
+		bindPart    string
+		sigPart     string
+		body        string
+	)
+	switch {
+	case len(parts) == 7 && parts[0] == powTokenVersion:
+		interactive = false
+		noncePart = parts[4]
+		bindPart = parts[5]
+		sigPart = parts[6]
+		body = strings.Join(parts[:6], ".")
+	case len(parts) == 8 && parts[0] == powTokenVersionV2:
+		if parts[4] != "0" && parts[4] != "1" {
+			return parsedPowChallenge{}, errors.New("invalid challenge mode")
+		}
+		interactive = parts[4] == "1"
+		noncePart = parts[5]
+		bindPart = parts[6]
+		sigPart = parts[7]
+		body = strings.Join(parts[:7], ".")
+	default:
 		return parsedPowChallenge{}, errors.New("malformed challenge token")
 	}
 	iat, err1 := strconv.ParseInt(parts[1], 10, 64)
@@ -300,27 +397,27 @@ func parseAndVerifyPowChallenge(challenge string, secret []byte, host, ua string
 	if diff < minPowDifficulty || diff > maxPowDifficulty {
 		return parsedPowChallenge{}, errors.New("invalid challenge difficulty")
 	}
-	if len(parts[4]) != 32 || len(parts[5]) != 32 || len(parts[6]) != 64 {
+	if len(noncePart) != 32 || len(bindPart) != 32 || len(sigPart) != 64 {
 		return parsedPowChallenge{}, errors.New("invalid challenge encoding")
 	}
-	body := strings.Join(parts[:6], ".")
 	expectedSig := signPowPayload(secret, "chal", body)
-	if !hmac.Equal([]byte(parts[6]), []byte(expectedSig)) {
+	if !hmac.Equal([]byte(sigPart), []byte(expectedSig)) {
 		return parsedPowChallenge{}, errors.New("invalid challenge signature")
 	}
 	if nowUnix < iat-powClockSkewSec || nowUnix > exp {
 		return parsedPowChallenge{}, errors.New("challenge expired")
 	}
 	expectedBind := computePowBindHash(secret, host, ua, clientIP)
-	if !hmac.Equal([]byte(parts[5]), []byte(expectedBind)) {
+	if !hmac.Equal([]byte(bindPart), []byte(expectedBind)) {
 		return parsedPowChallenge{}, errors.New("challenge client binding mismatch")
 	}
 	return parsedPowChallenge{
-		iat:        iat,
-		exp:        exp,
-		difficulty: diff,
-		nonceHex:   parts[4],
-		bindHash:   parts[5],
+		iat:         iat,
+		exp:         exp,
+		difficulty:  diff,
+		interactive: interactive,
+		nonceHex:    noncePart,
+		bindHash:    bindPart,
 	}, nil
 }
 
@@ -358,7 +455,39 @@ func hasLeadingHexZeros(sum [32]byte, difficulty int) bool {
 	return true
 }
 
+type powInteractionMeta struct {
+	Trusted     bool   `json:"trusted"`
+	Visible     bool   `json:"visible"`
+	Interaction string `json:"interaction"`
+	ElapsedMs   int64  `json:"elapsed_ms"`
+}
+
+func validatePowInteractionMeta(meta *powInteractionMeta) error {
+	if meta == nil {
+		return errors.New("interactive verification required")
+	}
+	if !meta.Trusted {
+		return errors.New("untrusted interaction")
+	}
+	if !meta.Visible {
+		return errors.New("page not visible during interaction")
+	}
+	switch strings.ToLower(strings.TrimSpace(meta.Interaction)) {
+	case "pointer", "touch", "keyboard":
+	default:
+		return errors.New("invalid interaction type")
+	}
+	if meta.ElapsedMs < minInteractiveElapsedMs || meta.ElapsedMs > maxInteractiveElapsedMs {
+		return errors.New("invalid interaction timing")
+	}
+	return nil
+}
+
 func verifyPowSolution(challenge, nonce string, secret []byte, host, ua string, clientIP netip.Addr, nowUnix int64, replay *powReplayCache) (parsedPowChallenge, error) {
+	return verifyPowSolutionWithMeta(challenge, nonce, secret, host, ua, clientIP, nowUnix, replay, nil)
+}
+
+func verifyPowSolutionWithMeta(challenge, nonce string, secret []byte, host, ua string, clientIP netip.Addr, nowUnix int64, replay *powReplayCache, meta *powInteractionMeta) (parsedPowChallenge, error) {
 	if !isPrintableASCIINonce(nonce) {
 		return parsedPowChallenge{}, errors.New("invalid nonce")
 	}
@@ -369,6 +498,11 @@ func verifyPowSolution(challenge, nonce string, secret []byte, host, ua string, 
 	sum := sha256.Sum256([]byte(challenge + ":" + nonce))
 	if !hasLeadingHexZeros(sum, parsed.difficulty) {
 		return parsedPowChallenge{}, errors.New("insufficient proof of work")
+	}
+	if parsed.interactive {
+		if err := validatePowInteractionMeta(meta); err != nil {
+			return parsedPowChallenge{}, err
+		}
 	}
 	if replay != nil && !replay.Consume(parsed.nonceHex, parsed.exp, nowUnix) {
 		return parsedPowChallenge{}, errors.New("challenge already redeemed")
@@ -501,9 +635,10 @@ func (a *App) activePowConfig(state *MatcherState) (CompiledPowConfig, []byte) {
 }
 
 type powVerifyPayload struct {
-	Challenge string `json:"challenge"`
-	Nonce     string `json:"nonce"`
-	Redir     string `json:"redir"`
+	Challenge string              `json:"challenge"`
+	Nonce     string              `json:"nonce"`
+	Redir     string              `json:"redir"`
+	Meta      *powInteractionMeta `json:"meta,omitempty"`
 }
 
 func (a *App) handlePowVerify(w http.ResponseWriter, r *http.Request, state *MatcherState, clientIP netip.Addr, clientIPStr, host, ua string, nowUnix int64) {
@@ -544,10 +679,19 @@ func (a *App) handlePowVerify(w http.ResponseWriter, r *http.Request, state *Mat
 		payload.Challenge = vals.Get("challenge")
 		payload.Nonce = vals.Get("nonce")
 		payload.Redir = vals.Get("redir")
+		if vals.Has("trusted") || vals.Has("interaction") {
+			elapsedMs, _ := strconv.ParseInt(vals.Get("elapsed_ms"), 10, 64)
+			payload.Meta = &powInteractionMeta{
+				Trusted:     vals.Get("trusted") == "true" || vals.Get("trusted") == "1",
+				Visible:     vals.Get("visible") == "true" || vals.Get("visible") == "1",
+				Interaction: vals.Get("interaction"),
+				ElapsedMs:   elapsedMs,
+			}
+		}
 	}
 
 	powCfg, secret := a.activePowConfig(state)
-	parsed, err := verifyPowSolution(payload.Challenge, payload.Nonce, secret, host, ua, clientIP, nowUnix, a.powReplay)
+	parsed, err := verifyPowSolutionWithMeta(payload.Challenge, payload.Nonce, secret, host, ua, clientIP, nowUnix, a.powReplay, payload.Meta)
 	if err != nil {
 		refID := newRefID()
 		w.Header().Set("X-Fairway-Ref", refID)
@@ -575,7 +719,7 @@ func (a *App) handlePowVerify(w http.ResponseWriter, r *http.Request, state *Mat
 		return
 	}
 
-	cookieVal := issuePowPassCookieValue(secret, parsed.difficulty, powCfg.CookieTTLSec, host, ua, clientIP, nowUnix)
+	cookieVal := issuePowPassCookieValueWithMode(secret, parsed.difficulty, powCfg.CookieTTLSec, host, ua, clientIP, nowUnix, parsed.interactive)
 	http.SetCookie(w, &http.Cookie{
 		Name:     powCookieName,
 		Value:    cookieVal,

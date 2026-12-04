@@ -164,11 +164,12 @@ func (a *App) clearCredentialsIfMatching(usedAPIKey string) {
 
 // Middleware is the per-site Caddy HTTP handler delegating to the shared Fairway App.
 type Middleware struct {
-	DryRun              bool     `json:"dry_run,omitempty"`
-	Disabled            bool     `json:"disabled,omitempty"`
-	Challenge           bool     `json:"challenge,omitempty"`
-	ChallengeDifficulty int      `json:"challenge_difficulty,omitempty"`
-	ExemptPaths         []string `json:"exempt_paths,omitempty"`
+	DryRun               bool     `json:"dry_run,omitempty"`
+	Disabled             bool     `json:"disabled,omitempty"`
+	Challenge            bool     `json:"challenge,omitempty"`
+	ChallengeDifficulty  int      `json:"challenge_difficulty,omitempty"`
+	ChallengeInteractive bool     `json:"challenge_interactive,omitempty"`
+	ExemptPaths          []string `json:"exempt_paths,omitempty"`
 
 	app                 *App
 	compiledExemptPaths []string
@@ -342,6 +343,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 		needChallenge := false
 		dryRunChallenge := false
 		reqDifficulty := 0
+		reqInteractive := false
 		challengeRuleID := ""
 
 		if state != nil {
@@ -379,6 +381,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 						if ruleDiff > reqDifficulty {
 							reqDifficulty = ruleDiff
 						}
+						if powCfg.DefaultInteractive {
+							reqInteractive = true
+						}
 						challengeRuleID = rule.ID
 					} else {
 						dryRunChallenge = true
@@ -396,6 +401,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 					if powCfg.DefaultDifficulty > reqDifficulty {
 						reqDifficulty = powCfg.DefaultDifficulty
 					}
+					if powCfg.DefaultInteractive {
+						reqInteractive = true
+					}
 					if challengeRuleID == "" {
 						challengeRuleID = "decision_challenge"
 					}
@@ -404,13 +412,16 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				}
 			}
 
-			polMatched, polExempt, polDryRun, polDiff, polID := state.MatchPowPolicy(r, host)
+			polMatched, polExempt, polDryRun, polDiff, polInteractive, polID := state.MatchPowPolicy(r, host)
 			if polMatched {
 				if !polExempt {
 					if !polDryRun && !effectiveDryRun {
 						needChallenge = true
 						if polDiff > reqDifficulty {
 							reqDifficulty = polDiff
+						}
+						if polInteractive {
+							reqInteractive = true
 						}
 						if challengeRuleID == "" {
 							challengeRuleID = polID
@@ -430,6 +441,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 						if cDiff > reqDifficulty {
 							reqDifficulty = cDiff
 						}
+						if m.ChallengeInteractive || powCfg.DefaultInteractive {
+							reqInteractive = true
+						}
 						if challengeRuleID == "" {
 							challengeRuleID = "caddyfile_challenge"
 						}
@@ -447,6 +461,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				if !effectiveDryRun {
 					needChallenge = true
 					reqDifficulty = cDiff
+					reqInteractive = m.ChallengeInteractive || powCfg.DefaultInteractive
 					challengeRuleID = "caddyfile_challenge"
 				} else {
 					dryRunChallenge = true
@@ -457,10 +472,10 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 
 		if needChallenge {
 			reqDifficulty = clampPowDifficulty(reqDifficulty, powCfg.DefaultDifficulty)
-			if !verifyPowCookie(r, powSecret, host, ua, clientIP, reqDifficulty, nowUnix) {
+			if !verifyPowCookieWithMode(r, powSecret, host, ua, clientIP, reqDifficulty, reqInteractive, nowUnix) {
 				refID := newRefID()
-				chal := issuePowChallenge(powSecret, reqDifficulty, powCfg.ChallengeTTLSec, host, ua, clientIP, nowUnix)
-				statusCode := writePowChallengeResponse(w, r, powCfg, chal, reqDifficulty, refID)
+				chal := issuePowChallengeWithMode(powSecret, reqDifficulty, powCfg.ChallengeTTLSec, host, ua, clientIP, nowUnix, reqInteractive)
+				statusCode := writePowChallengeResponse(w, r, powCfg, chal, reqDifficulty, reqInteractive, refID)
 				a.challengedDelta.Add(1)
 				a.enqueueEvent(AccessEvent{
 					Ts:        nowUnix,
@@ -525,7 +540,41 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	return err
 }
 
-// UnmarshalCaddyfile parses `fairway [dry_run|off|challenge]` and block subdirectives.
+func parseChallengeArgs(d *caddyfile.Dispenser, m *Middleware) error {
+	m.Challenge = true
+	seenDiff := false
+	seenMode := false
+	for d.NextArg() {
+		arg := strings.ToLower(strings.TrimSpace(d.Val()))
+		switch arg {
+		case powModeInteractive:
+			if seenMode {
+				return d.ArgErr()
+			}
+			m.ChallengeInteractive = true
+			seenMode = true
+		case powModeAuto:
+			if seenMode {
+				return d.ArgErr()
+			}
+			m.ChallengeInteractive = false
+			seenMode = true
+		default:
+			if seenDiff {
+				return d.ArgErr()
+			}
+			diff, err := strconv.Atoi(arg)
+			if err != nil || diff < minPowDifficulty || diff > maxPowDifficulty {
+				return d.Errf("fairway challenge difficulty must be between %d and %d (or 'auto'/'interactive')", minPowDifficulty, maxPowDifficulty)
+			}
+			m.ChallengeDifficulty = diff
+			seenDiff = true
+		}
+	}
+	return nil
+}
+
+// UnmarshalCaddyfile parses `fairway [dry_run|off|challenge [difficulty] [auto|interactive]]` and block subdirectives.
 func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	for d.Next() {
 		if d.NextArg() {
@@ -535,13 +584,8 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			case "off":
 				m.Disabled = true
 			case "challenge":
-				m.Challenge = true
-				if d.NextArg() {
-					diff, err := strconv.Atoi(d.Val())
-					if err != nil || diff < minPowDifficulty || diff > maxPowDifficulty {
-						return d.Errf("fairway challenge difficulty must be between %d and %d", minPowDifficulty, maxPowDifficulty)
-					}
-					m.ChallengeDifficulty = diff
+				if err := parseChallengeArgs(d, m); err != nil {
+					return err
 				}
 			default:
 				return d.ArgErr()
@@ -557,16 +601,8 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			case "off":
 				m.Disabled = true
 			case "challenge":
-				m.Challenge = true
-				if d.NextArg() {
-					diff, err := strconv.Atoi(d.Val())
-					if err != nil || diff < minPowDifficulty || diff > maxPowDifficulty {
-						return d.Errf("fairway challenge difficulty must be between %d and %d", minPowDifficulty, maxPowDifficulty)
-					}
-					m.ChallengeDifficulty = diff
-				}
-				if d.NextArg() {
-					return d.ArgErr()
+				if err := parseChallengeArgs(d, m); err != nil {
+					return err
 				}
 			case "exempt_path":
 				args := d.RemainingArgs()

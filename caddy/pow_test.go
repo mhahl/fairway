@@ -148,6 +148,7 @@ func TestMatchPowPolicySpecificityAndTraversalSafety(t *testing.T) {
 					ID:               "pol_exact",
 					Name:             "Exact Git",
 					Difficulty:       5,
+					Mode:             "interactive",
 					IncludeHosts:     []string{"git.example.com"},
 					ExemptPaths:      []string{"/api/v1/"},
 					ExemptUserAgents: []string{"UptimeKuma"},
@@ -157,23 +158,23 @@ func TestMatchPowPolicySpecificityAndTraversalSafety(t *testing.T) {
 		},
 	})
 
-	// Exact host beats wildcard and catch-all, and owns its exemptions
+	// Exact host beats wildcard and catch-all, and owns its exemptions and interactive mode
 	rExact := httptest.NewRequest(http.MethodGet, "https://git.example.com/repo", nil)
-	matched, exempt, _, diff, id := state.MatchPowPolicy(rExact, "git.example.com")
-	if !matched || exempt || diff != 5 || id != "pol_exact" {
-		t.Fatalf("exact match got (%v,%v,%d,%s), want (true,false,5,pol_exact)", matched, exempt, diff, id)
+	matched, exempt, _, diff, interactive, id := state.MatchPowPolicy(rExact, "git.example.com")
+	if !matched || exempt || diff != 5 || !interactive || id != "pol_exact" {
+		t.Fatalf("exact match got (%v,%v,%d,%v,%s), want (true,false,5,true,pol_exact)", matched, exempt, diff, interactive, id)
 	}
 
 	// Exact host exemption works
 	rExactExempt := httptest.NewRequest(http.MethodGet, "https://git.example.com/api/v1/repos", nil)
-	matched, exempt, _, _, id = state.MatchPowPolicy(rExactExempt, "git.example.com")
+	matched, exempt, _, _, _, id = state.MatchPowPolicy(rExactExempt, "git.example.com")
 	if !matched || !exempt || id != "pol_exact" {
 		t.Fatalf("expected pol_exact to exempt /api/v1/, got matched=%v exempt=%v id=%s", matched, exempt, id)
 	}
 
 	// Path traversal cannot abuse /api/v1/ exemption to bypass PoW on /admin
 	rTraversal := httptest.NewRequest(http.MethodGet, "https://git.example.com/api/v1/../../admin", nil)
-	matched, exempt, _, _, _ = state.MatchPowPolicy(rTraversal, "git.example.com")
+	matched, exempt, _, _, _, _ = state.MatchPowPolicy(rTraversal, "git.example.com")
 	if !matched || exempt {
 		t.Fatalf("path traversal should NOT be exempted (matched=%v exempt=%v)", matched, exempt)
 	}
@@ -181,23 +182,23 @@ func TestMatchPowPolicySpecificityAndTraversalSafety(t *testing.T) {
 	// UA exemption on exact host
 	rUA := httptest.NewRequest(http.MethodGet, "https://git.example.com/repo", nil)
 	rUA.Header.Set("User-Agent", "UptimeKuma/1.23")
-	_, exempt, _, _, _ = state.MatchPowPolicy(rUA, "git.example.com")
+	_, exempt, _, _, _, _ = state.MatchPowPolicy(rUA, "git.example.com")
 	if !exempt {
 		t.Fatalf("expected UptimeKuma UA to be exempt")
 	}
 
 	// Wildcard beats catch-all
 	rWild := httptest.NewRequest(http.MethodGet, "https://blog.example.com/post", nil)
-	matched, exempt, _, diff, id = state.MatchPowPolicy(rWild, "blog.example.com")
-	if !matched || exempt || diff != 4 || id != "pol_wildcard" {
-		t.Fatalf("wildcard match got (%v,%v,%d,%s), want (true,false,4,pol_wildcard)", matched, exempt, diff, id)
+	matched, exempt, _, diff, interactive, id = state.MatchPowPolicy(rWild, "blog.example.com")
+	if !matched || exempt || diff != 4 || interactive || id != "pol_wildcard" {
+		t.Fatalf("wildcard match got (%v,%v,%d,%v,%s), want (true,false,4,false,pol_wildcard)", matched, exempt, diff, interactive, id)
 	}
 
 	// Catch-all catches other domains
 	rOther := httptest.NewRequest(http.MethodGet, "https://other.org/page", nil)
-	matched, exempt, _, _, id = state.MatchPowPolicy(rOther, "other.org")
-	if !matched || exempt || id != "pol_catchall" {
-		t.Fatalf("catchall match got (%v,%v,%s), want (true,false,pol_catchall)", matched, exempt, id)
+	matched, exempt, _, _, interactive, id = state.MatchPowPolicy(rOther, "other.org")
+	if !matched || exempt || interactive || id != "pol_catchall" {
+		t.Fatalf("catchall match got (%v,%v,%v,%s), want (true,false,false,pol_catchall)", matched, exempt, interactive, id)
 	}
 }
 
@@ -419,14 +420,24 @@ func TestCaddyfileChallengeDirectiveAndSyncHeader(t *testing.T) {
 		t.Fatalf("unexpected middleware config: %+v", m)
 	}
 
-	// Shorthand `fairway challenge 3`
+	// Shorthand `fairway challenge 3 interactive`
 	var m2 Middleware
-	d2 := caddyfile.NewTestDispenser(`fairway challenge 3`)
+	d2 := caddyfile.NewTestDispenser(`fairway challenge 3 interactive`)
 	if err := m2.UnmarshalCaddyfile(d2); err != nil {
 		t.Fatalf("shorthand challenge parse failed: %v", err)
 	}
-	if !m2.Challenge || m2.ChallengeDifficulty != 3 {
+	if !m2.Challenge || m2.ChallengeDifficulty != 3 || !m2.ChallengeInteractive {
 		t.Fatalf("unexpected shorthand config: %+v", m2)
+	}
+
+	// Shorthand `fairway challenge interactive`
+	var m3 Middleware
+	d3 := caddyfile.NewTestDispenser(`fairway challenge interactive`)
+	if err := m3.UnmarshalCaddyfile(d3); err != nil {
+		t.Fatalf("interactive shorthand parse failed: %v", err)
+	}
+	if !m3.Challenge || m3.ChallengeDifficulty != 0 || !m3.ChallengeInteractive {
+		t.Fatalf("unexpected interactive shorthand config: %+v", m3)
 	}
 
 	// Verify X-Fairway-Challenged-Delta is sent on sync and restored on error
@@ -452,5 +463,155 @@ func TestCaddyfileChallengeDirectiveAndSyncHeader(t *testing.T) {
 	}
 	if app.challengedDelta.Load() != 0 {
 		t.Fatalf("expected challengedDelta reset to 0 after successful sync")
+	}
+}
+
+func TestPowInteractiveModeAndCookieStepUp(t *testing.T) {
+	secretHex := hex.EncodeToString(bytes.Repeat([]byte{0x77}, 32))
+	app := &App{
+		cfg:                Config{BlockMode: "html", BlockStatus: 403, LogStaticAssets: true},
+		localBans:          newLocalBanCache(localInstantBanTTL),
+		powReplay:          newPowReplayCache(),
+		ephemeralPowSecret: bytes.Repeat([]byte{0x22}, 32),
+		eventsCh:           make(chan AccessEvent, 64),
+	}
+	app.state.Store(BuildMatcherState(SyncPayload{
+		ETag: "v1-interactive",
+		Pow: &PowConfigPayload{
+			Secret:            secretHex,
+			DefaultDifficulty: 2,
+			DefaultMode:       "auto",
+			CookieTTLSec:      3600,
+			ChallengeTTLSec:   300,
+			PageTitle:         "Human Check",
+			PageSubtitle:      "Click to continue.",
+			Policies: []PowPolicyPayload{
+				{
+					ID:           "pol_interactive",
+					Name:         "Interactive App",
+					Difficulty:   2,
+					Mode:         "interactive",
+					IncludeHosts: []string{"strict.example.com"},
+					ExemptStatic: true,
+				},
+			},
+		},
+	}))
+
+	m := &Middleware{app: app}
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("STRICT_OK"))
+		return nil
+	})
+
+	// 1. An auto-solved v1 pass cookie MUST NOT bypass an interactive policy
+	autoCookieVal := issuePowPassCookieValueWithMode(bytes.Repeat([]byte{0x77}, 32), 2, 3600, "strict.example.com", "Mozilla/5.0 Test", netip.MustParseAddr("203.0.113.30"), time.Now().Unix(), false)
+	reqAutoCookie := httptest.NewRequest(http.MethodGet, "https://strict.example.com/private", nil)
+	reqAutoCookie.RemoteAddr = "203.0.113.30:4000"
+	reqAutoCookie.Header.Set("Accept", "text/html")
+	reqAutoCookie.Header.Set("User-Agent", "Mozilla/5.0 Test")
+	reqAutoCookie.AddCookie(&http.Cookie{Name: powCookieName, Value: autoCookieVal})
+	recInter := httptest.NewRecorder()
+	if err := m.ServeHTTP(recInter, reqAutoCookie, next); err != nil {
+		t.Fatalf("ServeHTTP err: %v", err)
+	}
+	if recInter.Code != http.StatusOK || strings.Contains(recInter.Body.String(), "STRICT_OK") {
+		t.Fatalf("expected interactive interstitial step-up, got %d %q", recInter.Code, recInter.Body.String())
+	}
+	htmlBody := recInter.Body.String()
+	if !strings.Contains(htmlBody, `id="fw-verify-btn"`) || !strings.Contains(htmlBody, `"interactive":true`) {
+		t.Fatalf("interactive interstitial missing button or interactive config")
+	}
+
+	cfgRe := regexp.MustCompile(`<script id="fairway-pow-cfg" type="application/json">([^<]+)</script>`)
+	matches := cfgRe.FindStringSubmatch(htmlBody)
+	if len(matches) != 2 {
+		t.Fatalf("could not extract fairway-pow-cfg JSON")
+	}
+	var clientCfg powClientConfig
+	if err := json.Unmarshal([]byte(matches[1]), &clientCfg); err != nil {
+		t.Fatalf("failed to parse client cfg JSON: %v", err)
+	}
+	if !clientCfg.Interactive {
+		t.Fatalf("expected clientCfg.Interactive == true")
+	}
+	nonce := solveTestPow(clientCfg.Challenge, clientCfg.Difficulty)
+
+	// 2. Submitting without interaction meta is rejected (403)
+	badCases := []struct {
+		name string
+		meta *powInteractionMeta
+	}{
+		{"missing_meta", nil},
+		{"untrusted", &powInteractionMeta{Trusted: false, Visible: true, Interaction: "pointer", ElapsedMs: 400}},
+		{"hidden", &powInteractionMeta{Trusted: true, Visible: false, Interaction: "pointer", ElapsedMs: 400}},
+		{"bad_kind", &powInteractionMeta{Trusted: true, Visible: true, Interaction: "script", ElapsedMs: 400}},
+		{"too_fast", &powInteractionMeta{Trusted: true, Visible: true, Interaction: "pointer", ElapsedMs: 10}},
+	}
+	for _, tc := range badCases {
+		bodyBytes, _ := json.Marshal(powVerifyPayload{
+			Challenge: clientCfg.Challenge,
+			Nonce:     nonce,
+			Redir:     clientCfg.Redir,
+			Meta:      tc.meta,
+		})
+		reqBad := httptest.NewRequest(http.MethodPost, "https://strict.example.com"+powVerifyPath, bytes.NewReader(bodyBytes))
+		reqBad.RemoteAddr = "203.0.113.30:4000"
+		reqBad.Header.Set("Content-Type", "application/json")
+		reqBad.Header.Set("User-Agent", "Mozilla/5.0 Test")
+		recBad := httptest.NewRecorder()
+		_ = m.ServeHTTP(recBad, reqBad, next)
+		if recBad.Code != http.StatusForbidden {
+			t.Fatalf("%s: got status %d, want 403 (body=%s)", tc.name, recBad.Code, recBad.Body.String())
+		}
+	}
+
+	// 3. Valid keyboard interaction meta succeeds and mints v2 interactive cookie
+	okBody, _ := json.Marshal(powVerifyPayload{
+		Challenge: clientCfg.Challenge,
+		Nonce:     nonce,
+		Redir:     clientCfg.Redir,
+		Meta: &powInteractionMeta{
+			Trusted:     true,
+			Visible:     true,
+			Interaction: "keyboard",
+			ElapsedMs:   420,
+		},
+	})
+	reqOK := httptest.NewRequest(http.MethodPost, "https://strict.example.com"+powVerifyPath, bytes.NewReader(okBody))
+	reqOK.RemoteAddr = "203.0.113.30:4000"
+	reqOK.Header.Set("Content-Type", "application/json")
+	reqOK.Header.Set("User-Agent", "Mozilla/5.0 Test")
+	recOK := httptest.NewRecorder()
+	_ = m.ServeHTTP(recOK, reqOK, next)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("valid interactive verify got %d, want 200 (body=%s)", recOK.Code, recOK.Body.String())
+	}
+	var passCookie *http.Cookie
+	for _, c := range recOK.Result().Cookies() {
+		if c.Name == powCookieName {
+			passCookie = c
+		}
+	}
+	if passCookie == nil || !strings.HasPrefix(passCookie.Value, "v2.") {
+		t.Fatalf("expected v2 interactive pass cookie, got %+v", passCookie)
+	}
+
+	// 4. Follow-up request with v2 interactive cookie reaches upstream
+	reqFollow := httptest.NewRequest(http.MethodGet, "https://strict.example.com/private", nil)
+	reqFollow.RemoteAddr = "203.0.113.31:4000"
+	reqFollow.Header.Set("Accept", "text/html")
+	reqFollow.Header.Set("User-Agent", "Mozilla/5.0 Test")
+	reqFollow.AddCookie(passCookie)
+	recFollow := httptest.NewRecorder()
+	_ = m.ServeHTTP(recFollow, reqFollow, next)
+	if recFollow.Code != http.StatusOK || recFollow.Body.String() != "STRICT_OK" {
+		t.Fatalf("follow-up with v2 interactive cookie failed: %d %q", recFollow.Code, recFollow.Body.String())
+	}
+
+	// 5. v2 interactive cookie also satisfies non-interactive (auto) cookie check
+	if !verifyPowCookieValueWithMode(passCookie.Value, bytes.Repeat([]byte{0x77}, 32), "strict.example.com", "Mozilla/5.0 Test", netip.MustParseAddr("203.0.113.31"), 2, false, time.Now().Unix()) {
+		t.Fatalf("expected v2 interactive cookie to also satisfy auto requirement")
 	}
 }

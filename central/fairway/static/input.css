@@ -6,6 +6,37 @@
     corporate;
 }
 
+/* High-contrast light theme overrides (WCAG AA >= 4.5:1 on white, sidebar, and soft badges) */
+[data-theme="corporate"] {
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(97% 0.003 260);
+  --color-base-300: oklch(93.5% 0.006 260);
+  --color-base-content: oklch(18% 0.024 265);
+  --color-primary: oklch(49% 0.165 250);
+  --color-primary-content: oklch(100% 0 0);
+  --color-secondary: oklch(47% 0.145 285);
+  --color-secondary-content: oklch(100% 0 0);
+  --color-accent: oklch(49% 0.115 185);
+  --color-accent-content: oklch(100% 0 0);
+  --color-info: oklch(49% 0.125 232);
+  --color-info-content: oklch(100% 0 0);
+  --color-success: oklch(47% 0.145 152);
+  --color-success-content: oklch(100% 0 0);
+  --color-warning: oklch(51% 0.135 62);
+  --color-warning-content: oklch(100% 0 0);
+  --color-error: oklch(51% 0.195 25);
+  --color-error-content: oklch(100% 0 0);
+}
+
+[data-theme="corporate"] .badge-soft {
+  background-color: color-mix(in oklab, var(--badge-color, var(--color-base-content)) 12%, var(--color-base-100));
+  border-color: color-mix(in oklab, var(--badge-color, var(--color-base-content)) 28%, var(--color-base-100));
+}
+
+[data-theme="corporate"] .badge-ghost {
+  border-color: var(--color-base-300);
+}
+
 [x-cloak] {
   display: none !important;
 }

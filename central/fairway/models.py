@@ -181,6 +181,7 @@ class PowPolicy(FairwayBase):
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=4, server_default="4")
+    mode: Mapped[str] = mapped_column(Text, nullable=False, default="auto", server_default="auto")
     include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     exempt_paths_json: Mapped[str] = mapped_column(

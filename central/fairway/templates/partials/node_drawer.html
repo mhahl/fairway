@@ -130,7 +130,15 @@
           <div class="min-w-0">
             <span class="mr-1">{{ a.country|country_flag }}</span>
             <span class="font-mono font-semibold">{{ a.ip }}</span>
+            {% if a.scenario_url %}
+            <a
+              href="{{ a.scenario_url }}"
+              title="{{ a.scenario_title or a.scenario }}"
+              class="ml-1.5 font-mono text-[11px] text-primary hover:underline"
+            >{{ a.scenario }}</a>
+            {% else %}
             <span class="ml-1.5 font-mono text-[11px] text-primary">{{ a.scenario }}</span>
+            {% endif %}
           </div>
           <span class="font-mono tabular-nums text-[11px] text-base-content/50 shrink-0">{{ a.created_at|fmt_ts }}</span>
         </div>

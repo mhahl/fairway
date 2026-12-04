@@ -5,7 +5,7 @@
     <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ active_challenges|fmt_num }} PoW &middot; {{ blocklist_cidrs|fmt_num }} feed CIDRs</div>
   </a>
 
-  <a href="{{ url_for('ui.pow_shield') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.compute_challenge') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">PoW Challenges ({{ range_key }})</div>
     <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-info">{{ challenged_reqs|fmt_num }}</div>
     <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ challenged_passed|fmt_num }} passed &middot; {{ alerts_count|fmt_num }} alerts</div>

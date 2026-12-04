@@ -415,11 +415,11 @@ func isPowExemptByLists(r *http.Request, exemptStatic bool, exemptPaths []string
 	return false
 }
 
-// MatchPowPolicy selects the most-specific enabled PoW Shield policy for host:
+// MatchPowPolicy selects the most-specific enabled Compute Challenge policy for host:
 // exact host (2) > wildcard *.example.com (1) > catch-all (0), tie-broken by difficulty DESC then ID ASC.
-func (m *MatcherState) MatchPowPolicy(r *http.Request, host string) (matched bool, exempt bool, dryRun bool, difficulty int, policyID string) {
+func (m *MatcherState) MatchPowPolicy(r *http.Request, host string) (matched bool, exempt bool, dryRun bool, difficulty int, interactive bool, policyID string) {
 	if m == nil || len(m.pow.Policies) == 0 {
-		return false, false, false, 0, ""
+		return false, false, false, 0, false, ""
 	}
 	bestIdx := -1
 	bestSpec := -1
@@ -444,11 +444,11 @@ func (m *MatcherState) MatchPowPolicy(r *http.Request, host string) (matched boo
 		}
 	}
 	if bestIdx == -1 {
-		return false, false, false, 0, ""
+		return false, false, false, 0, false, ""
 	}
 	win := &m.pow.Policies[bestIdx]
 	isExempt := isPowExemptByLists(r, win.ExemptStatic, win.ExemptPaths, win.ExemptUserAgents)
-	return true, isExempt, win.DryRun, win.Difficulty, win.ID
+	return true, isExempt, win.DryRun, win.Difficulty, win.Interactive, win.ID
 }
 
 // MatchURLRule evaluates all compiled URL/header rules against normalized request fields.

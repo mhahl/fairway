@@ -217,6 +217,9 @@ class DatabaseManager:
             self._ensure_column(
                 conn, "scenarios", "challenge_difficulty", "INTEGER NOT NULL DEFAULT 0"
             )
+            self._ensure_column(
+                conn, "pow_policies", "mode", "TEXT NOT NULL DEFAULT 'auto'"
+            )
 
             if self._shared_engine:
                 LogsBase.metadata.create_all(bind=conn)
@@ -245,6 +248,7 @@ class DatabaseManager:
                 "flask_secret_key": secrets.token_hex(32),
                 "pow_secret": secrets.token_hex(32),
                 "pow_default_difficulty": "4",
+                "pow_default_mode": "auto",
                 "pow_cookie_ttl_sec": "86400",
                 "pow_challenge_ttl_sec": "300",
                 "pow_page_title": "Verifying your browser",

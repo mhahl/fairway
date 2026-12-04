@@ -97,6 +97,37 @@
     color: var(--muted);
     min-height: 1.25rem;
   }
+  .status.err { color: var(--err); }
+  .interact { margin-bottom: 0.85rem; }
+  .verify-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--track);
+    color: var(--text);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .verify-btn:hover { border-color: var(--accent); }
+  .verify-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .verify-btn:disabled { opacity: 0.6; cursor: default; }
+  .chk-box {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1.5px solid var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
   .actions { margin-top: 1rem; display: none; }
   .btn {
     padding: 6px 14px;
@@ -120,24 +151,37 @@
 </head>
 <body>
   <div class="preview-bar">
-    <span>Preview (D{{ difficulty }})</span>
+    <span>Preview (D{{ difficulty }} &middot; {{ 'Interactive' if interactive else 'Auto' }})</span>
     <span>&middot;</span>
-    <a href="{{ url_for('ui.pow_shield') }}">&larr; Back to PoW Shield</a>
+    <a href="{{ url_for('ui.pow_challenge_preview', difficulty=difficulty, mode=('auto' if interactive else 'interactive')) }}">Switch to {{ 'Auto' if interactive else 'Interactive' }}</a>
+    <span>&middot;</span>
+    <a href="{{ url_for('ui.compute_challenge') }}">&larr; Back to Compute Challenge</a>
   </div>
   <main class="wrap">
     <h1>{{ page_title }}</h1>
     <p class="sub">{{ page_subtitle }}</p>
-    <div class="track"><div id="fw-bar" class="bar"></div></div>
-    <div id="fw-status" class="status">Verifying&hellip;</div>
+    <div id="fw-interact" class="interact" style="display:{{ 'block' if interactive else 'none' }};">
+      <button id="fw-verify-btn" type="button" class="verify-btn">
+        <span class="chk-box" aria-hidden="true"></span>
+        <span>Verify you are human</span>
+      </button>
+    </div>
+    <div id="fw-progress" style="display:{{ 'none' if interactive else 'block' }};">
+      <div class="track"><div id="fw-bar" class="bar"></div></div>
+    </div>
+    <div id="fw-status" class="status">{{ 'Click to begin verification' if interactive else 'Verifying…' }}</div>
     <div id="fw-actions" class="actions">
       <button id="fw-rerun" type="button" class="btn">Run again</button>
     </div>
     <div class="footer">Fairway &middot; {{ ref_id }}</div>
   </main>
-  <script id="fairway-pow-preview-cfg" type="application/json">{{ {'challenge': challenge, 'difficulty': difficulty}|tojson }}</script>
+  <script id="fairway-pow-preview-cfg" type="application/json">{{ {'challenge': challenge, 'difficulty': difficulty, 'interactive': interactive}|tojson }}</script>
   <script>
   (function () {
     var cfg = JSON.parse(document.getElementById("fairway-pow-preview-cfg").textContent);
+    var interactEl = document.getElementById("fw-interact");
+    var verifyBtn = document.getElementById("fw-verify-btn");
+    var progressEl = document.getElementById("fw-progress");
     var barEl = document.getElementById("fw-bar");
     var statusEl = document.getElementById("fw-status");
     var actionsEl = document.getElementById("fw-actions");
@@ -205,7 +249,8 @@
       "self.postMessage({found:true,nonce:ns});return;}" +
       "nonce+=step;}};";
 
-    var startedAt = performance.now(), solved = false, workers = [];
+    var startedAt = performance.now(), solved = false, started = false, workers = [];
+    var lastInputKind = "pointer";
     function stopWorkers() { for (var i = 0; i < workers.length; i++) { try { workers[i].terminate(); } catch (e) {} } workers = []; }
     function onSolved() {
       if (solved) return;
@@ -213,34 +258,69 @@
       stopWorkers();
       var elapsed = ((performance.now() - startedAt) / 1000).toFixed(2);
       barEl.className = "bar done";
+      statusEl.className = "status";
       statusEl.textContent = "Verified in " + elapsed + "s";
       actionsEl.style.display = "block";
     }
     rerunBtn.addEventListener("click", function () { window.location.reload(); });
 
-    try {
-      var blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "application/javascript" }));
-      var threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 8));
-      for (var i = 0; i < threads; i++) {
-        var w = new Worker(blobUrl);
-        w.onmessage = function (ev) {
-          if (solved) return;
-          var d = ev.data || {};
-          if (d.found) { URL.revokeObjectURL(blobUrl); onSolved(); }
-        };
-        w.postMessage({ challenge: cfg.challenge, difficulty: cfg.difficulty, start: i, step: threads });
-        workers.push(w);
-      }
-    } catch (e) {
-      var prefix = new TextEncoder().encode(cfg.challenge + ":"), nonce = 0;
-      (function step() {
-        if (solved) return;
-        for (var i = 0; i < 2500; i++) {
-          var ns = String(nonce++);
-          if (checkPow(prefix, ns, cfg.difficulty)) { onSolved(); return; }
+    function startSolve() {
+      if (started || solved) return;
+      started = true;
+      startedAt = performance.now();
+      if (interactEl) interactEl.style.display = "none";
+      if (progressEl) progressEl.style.display = "block";
+      statusEl.className = "status";
+      statusEl.textContent = "Verifying\u2026";
+      try {
+        var blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "application/javascript" }));
+        var threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 8));
+        for (var i = 0; i < threads; i++) {
+          var w = new Worker(blobUrl);
+          w.onmessage = function (ev) {
+            if (solved) return;
+            var d = ev.data || {};
+            if (d.found) { URL.revokeObjectURL(blobUrl); onSolved(); }
+          };
+          w.postMessage({ challenge: cfg.challenge, difficulty: cfg.difficulty, start: i, step: threads });
+          workers.push(w);
         }
-        setTimeout(step, 0);
-      })();
+      } catch (e) {
+        var prefix = new TextEncoder().encode(cfg.challenge + ":"), nonce = 0;
+        (function step() {
+          if (solved) return;
+          for (var i = 0; i < 2500; i++) {
+            var ns = String(nonce++);
+            if (checkPow(prefix, ns, cfg.difficulty)) { onSolved(); return; }
+          }
+          setTimeout(step, 0);
+        })();
+      }
+    }
+
+    if (cfg.interactive && verifyBtn) {
+      verifyBtn.addEventListener("pointerdown", function (ev) {
+        lastInputKind = (ev.pointerType === "touch") ? "touch" : "pointer";
+      });
+      verifyBtn.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") lastInputKind = "keyboard";
+      });
+      verifyBtn.addEventListener("click", function (ev) {
+        if (!ev.isTrusted) {
+          statusEl.className = "status err";
+          statusEl.textContent = "Please click the button directly to verify.";
+          return;
+        }
+        if (document.visibilityState && document.visibilityState !== "visible") {
+          statusEl.className = "status err";
+          statusEl.textContent = "Please return to this tab and try again.";
+          return;
+        }
+        verifyBtn.disabled = true;
+        startSolve();
+      });
+    } else {
+      startSolve();
     }
   })();
   </script>

@@ -1,6 +1,6 @@
 # Fairway Seed & Example Rules Library
 
-This directory is a ready-to-use, recursive `FAIRWAY_SEED_DIR` rule library covering modern web attack patterns, behavioral detection scenarios, Proof-of-Work (PoW) Shield policies, threat feeds, and allowlists.
+This directory is a ready-to-use, recursive `FAIRWAY_SEED_DIR` rule library covering modern web attack patterns, behavioral detection scenarios, Compute Challenge (PoW) policies, threat feeds, and allowlists.
 
 Fairway ships with **no hardcoded default rules**. On first boot (when the database configuration tables are empty), `fairway-central` recursively walks `FAIRWAY_SEED_DIR` in deterministic sorted order, validates **every** `.yaml`/`.yml` file (including Go RE2 regex compatibility) before writing anything, and commits the entire seed atomically. Subsequent edits made in the Web Console are preserved across restarts.
 
@@ -68,7 +68,7 @@ Tips:
 
 To add or update individual packs without resetting your database:
 
-1. Open the Web Console → **Rules & Scenarios** (or **PoW Shield** / **Blocklists**) → switch to **YAML**.
+1. Open the Web Console → **Rules & Scenarios** (or **Compute Challenge** / **Blocklists**) → switch to **YAML**.
 2. Click **Load File** and select any file under `deploy/k8s/base/rules/`.
 3. Uncheck **Replace** to merge/upsert alongside existing rules, click **Validate & Diff**, then **Apply YAML**.
 

@@ -1,9 +1,10 @@
 version: 1
-# Global Proof-of-Work defaults and host-scoped Shield policy examples.
+# Global Proof-of-Work defaults and host-scoped Compute Challenge policy examples.
 # Policy precedence: exact host > *.wildcard host > catch-all (*), tie-broken by difficulty.
 # Note: pow_secret is generated per-deployment in fairway.db and never stored in YAML.
 pow:
   default_difficulty: 4
+  default_mode: auto
   cookie_ttl_sec: 86400
   challenge_ttl_sec: 300
   page_title: Verifying your browser
@@ -12,8 +13,9 @@ pow:
 pow_policies:
   # Example exact-host policy for high-value Git forges or wikis (starts in Dry-Run).
   - id: pow_git_forge
-    name: Git Forge PoW Shield (Example)
+    name: Git Forge Compute Challenge (Example)
     difficulty: 5
+    mode: auto
     include_hosts:
       - git.example.com
     exclude_hosts: []
@@ -33,8 +35,9 @@ pow_policies:
 
   # Example wildcard policy for multi-tenant apps, excluding API subdomains (starts in Dry-Run).
   - id: pow_wildcard_apps
-    name: Wildcard App PoW Shield (Example)
+    name: Wildcard App Compute Challenge (Example)
     difficulty: 4
+    mode: auto
     include_hosts:
       - "*.app.example.com"
     exclude_hosts:
@@ -52,10 +55,11 @@ pow_policies:
     enabled: true
     dry_run: true
 
-  # One-click "Under Attack" emergency catch-all Shield (disabled until needed).
+  # One-click "Under Attack" emergency catch-all Compute Challenge (disabled until needed).
   - id: pow_emergency_under_attack
-    name: Emergency Catch-All Shield (Under Attack Mode)
+    name: Emergency Catch-All Challenge (Under Attack Mode)
     difficulty: 5
+    mode: interactive
     include_hosts: []
     exclude_hosts: []
     exempt_paths:
