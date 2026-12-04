@@ -2,7 +2,13 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block content %}
-<div class="space-y-4" x-data="{ banModal: false, duration: '86400', decAction: 'ban' }">
+<div
+  class="space-y-4"
+  x-data="decisionsConsole()"
+  @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'decisions-table-wrap') onTableSwap()"
+  @keydown.escape.window="handleEscape()"
+  @resize.window="closeMenu()"
+>
   <!-- Header Controls -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
@@ -19,58 +25,235 @@
     </button>
   </div>
 
-  <!-- Filter Bar -->
+  <!-- Blueprint Filter Bar -->
   <form
+    id="decisions-filter-form"
+    x-ref="filterForm"
     hx-get="{{ url_for('ui.partial_decisions_table') }}"
     hx-target="#decisions-table-wrap"
-    hx-trigger="change, keyup changed delay:250ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3"
+    hx-indicator="#decisions-loading"
+    hx-trigger="change, refreshDecisions, keyup changed delay:250ms from:input[name='q']"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="tab" value="{{ tab }}">
-    <div class="relative flex-1 min-w-[220px]">
-      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
-      <input type="text" name="q" value="{{ q }}" aria-label="Filter decisions by IP, CIDR, scenario, or reason" placeholder="Filter by IP, CIDR, scenario, or reason..." class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs">
-    </div>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+      <input
+        type="text"
+        name="q"
+        x-model="q"
+        aria-label="Filter decisions by IP, CIDR, scenario, or reason"
+        placeholder="{{ 'Filter by IP, CIDR, scenario, or reason...' if tab == 'active' else 'Search IP (CIDR match) or CIDR substring...' }}"
+        class="grow min-w-0"
+      >
+      <button
+        type="button"
+        x-show="q.length > 0"
+        x-cloak
+        @click="q = ''; triggerFilter()"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        aria-label="Clear search query"
+      >{{ icon('x', 'w-3 h-3') }}</button>
+    </label>
 
     {% if tab == 'active' %}
-    <div class="flex flex-wrap items-center gap-3">
-      <div class="flex flex-wrap items-center gap-1.5">
-        {% for act, lbl in [('all', 'All Actions'), ('ban', 'Bans'), ('challenge', 'PoW Challenges')] %}
-        <label class="cursor-pointer">
-          <input type="radio" name="action" value="{{ act }}" class="hidden peer" {{ 'checked' if action_filter == act }}>
-          <span class="px-2.5 py-1 rounded-lg text-xs border border-base-content/10 bg-base-200 peer-checked:bg-primary/15 peer-checked:text-primary peer-checked:border-primary/30">{{ lbl }}</span>
-        </label>
-        {% endfor %}
-      </div>
-      <div class="flex flex-wrap items-center gap-1.5">
-        {% for src, lbl in [('all', 'All'), ('manual', 'Manual'), ('url_rule', 'URL Rule'), ('scenario', 'Scenario')] %}
-        <label class="cursor-pointer">
-          <input type="radio" name="source" value="{{ src }}" class="hidden peer" {{ 'checked' if source_filter == src }}>
-          <span class="px-2.5 py-1 rounded-lg text-xs border border-base-content/10 bg-base-200 peer-checked:bg-primary/15 peer-checked:text-primary peer-checked:border-primary/30">{{ lbl }}</span>
-        </label>
-        {% endfor %}
-      </div>
-    </div>
+    <select name="action" x-model="actionFilter" aria-label="Filter by enforcement action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+      {% for act, lbl in [('all', 'All Actions'), ('ban', 'Bans'), ('challenge', 'PoW Challenges')] %}
+      <option value="{{ act }}" {{ 'selected' if action_filter == act }}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="source" x-model="sourceFilter" aria-label="Filter by decision source" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+      {% for src, lbl in [('all', 'All Sources'), ('manual', 'Manual'), ('url_rule', 'URL Rule'), ('scenario', 'Scenario')] %}
+      <option value="{{ src }}" {{ 'selected' if source_filter == src }}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
     {% else %}
-    <select name="feed" aria-label="Filter by blocklist feed" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="feed" x-model="feedFilter" aria-label="Filter by blocklist feed" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto max-w-[260px]">
       <option value="">All Enabled Feeds</option>
       {% for f in all_feeds %}
       <option value="{{ f.id }}" {{ 'selected' if feed_filter == f.id }}>{{ f.name }} ({{ f.entry_count|fmt_num }}{{ ', disabled' if not f.enabled else '' }})</option>
       {% endfor %}
     </select>
     {% endif %}
+
+    <button
+      type="button"
+      x-show="hasActiveFilters"
+      x-cloak
+      @click="clearFilters()"
+      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      title="Reset filters"
+    >
+      {{ icon('x', 'w-3.5 h-3.5') }}
+      <span>Clear</span>
+    </button>
+
+    <span id="decisions-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
   </form>
 
   <div id="decisions-table-wrap">
     {% include 'partials/decisions_table.html' %}
   </div>
 
-  <!-- Add Manual Ban Modal -->
+  <!-- Single Shared Floating Row Action Menu (Active Decisions) -->
+  {% if tab == 'active' %}
+  <div
+    x-show="menu.open"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    @click.outside="closeMenu()"
+    class="fixed z-50 w-56"
+    :style="'top:' + menu.top + 'px; left:' + menu.left + 'px;'"
+    role="menu"
+    aria-label="Decision quick actions"
+  >
+    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+      <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
+        <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.target"></span>
+        <span
+          class="badge badge-xs badge-soft font-mono text-[10px]"
+          :class="menu.action === 'challenge' ? 'badge-info' : 'badge-error'"
+          x-text="menu.action"
+        ></span>
+      </li>
+      <li>
+        <a :href="logsUrlFor(menu.target)" @click="closeMenu()" class="gap-2">
+          {{ icon('terminal', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>View Access Logs</span>
+        </a>
+      </li>
+      <li>
+        <button type="button" @click="copyMenuTarget()" class="gap-2">
+          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Copy Target</span>
+        </button>
+      </li>
+      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li>
+        <button type="button" @click="runRowBulkOp('extend', 86400)" class="gap-2">
+          {{ icon('refresh', 'w-3.5 h-3.5 text-primary') }}
+          <span>Extend TTL · 24h</span>
+        </button>
+      </li>
+      <li x-show="menu.action !== 'challenge'">
+        <button type="button" @click="runRowBulkOp('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
+          {{ icon('shield', 'w-3.5 h-3.5') }}
+          <span>Switch to PoW · 24h</span>
+        </button>
+      </li>
+      <li x-show="menu.action === 'challenge'">
+        <button type="button" @click="runRowBulkOp('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
+          {{ icon('ban', 'w-3.5 h-3.5') }}
+          <span>Switch to Ban · 24h</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="allowlistMenuTarget()" class="gap-2 text-success hover:bg-success/15">
+          {{ icon('check', 'w-3.5 h-3.5') }}
+          <span>Allowlist Target</span>
+        </button>
+      </li>
+      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li>
+        <button type="button" @click="runRowBulkOp('revoke', 0)" class="gap-2 text-warning hover:bg-warning/15">
+          {{ icon('trash', 'w-3.5 h-3.5') }}
+          <span>Revoke Decision</span>
+        </button>
+      </li>
+    </ul>
+  </div>
+
+  <!-- Contextual Floating Bulk Action Bar -->
+  <div
+    x-show="selectedCount > 0"
+    x-cloak
+    x-transition.opacity.duration.150ms
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    role="region"
+    aria-label="Bulk decision actions"
+  >
+    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+      <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedCount + (selectedCount === 1 ? ' selected' : ' selected')"></span>
+
+      <select
+        x-model="bulkDuration"
+        aria-label="Bulk TTL duration"
+        class="select select-xs bg-base-200 border-base-content/15 text-xs font-mono w-auto"
+      >
+        <option value="3600">1h</option>
+        <option value="86400">24h</option>
+        <option value="604800">7d</option>
+        <option value="0">Permanent</option>
+      </select>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulk('revoke')"
+          class="btn btn-xs btn-success btn-soft gap-1"
+        >
+          {{ icon('check', 'w-3 h-3') }}
+          <span>Revoke</span>
+        </button>
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulk('extend')"
+          class="btn btn-xs btn-primary btn-soft gap-1"
+        >
+          {{ icon('refresh', 'w-3 h-3') }}
+          <span>Set TTL</span>
+        </button>
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulk('ban')"
+          class="btn btn-xs btn-error btn-soft gap-1"
+        >
+          {{ icon('ban', 'w-3 h-3') }}
+          <span>Ban</span>
+        </button>
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulk('challenge')"
+          class="btn btn-xs btn-info btn-soft gap-1"
+        >
+          {{ icon('shield', 'w-3 h-3') }}
+          <span>PoW</span>
+        </button>
+      </div>
+
+      <div class="h-4 w-px bg-base-content/15 hidden sm:block"></div>
+
+      <button
+        type="button"
+        @click="copySelectedTargets()"
+        class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+        title="Copy selected IP/CIDR targets"
+      >
+        {{ icon('copy', 'w-3 h-3') }}
+        <span class="hidden sm:inline">Copy</span>
+      </button>
+
+      <button
+        type="button"
+        @click="clearSelection()"
+        class="btn btn-xs btn-ghost text-base-content/65 hover:text-base-content"
+        title="Clear selection (Esc)"
+      >Clear</button>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Add Manual Decision Modal -->
   <div x-show="banModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
     <div @click.outside="banModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold">Add Manual Decision</h3>
-        <button type="button" @click="banModal = false" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+        <button type="button" @click="banModal = false" aria-label="Close modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
       <form
         hx-post="{{ url_for('ui.create_decision') }}"
@@ -83,7 +266,7 @@
           <input type="hidden" name="action" :value="decAction">
           <div class="grid grid-cols-2 gap-2 mt-1">
             <button type="button" @click="decAction = 'ban'" class="btn btn-xs border border-base-content/10" :class="decAction === 'ban' ? 'btn-error' : 'btn-ghost'">Hard Ban (403)</button>
-            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border" :class="decAction === 'challenge' ? 'bg-info/15 text-info border-info/25' : 'btn-ghost border-base-content/10'">PoW Challenge</button>
+            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border" :class="decAction === 'challenge' ? 'btn-info btn-soft border-info/30' : 'btn-ghost border-base-content/10'">PoW Challenge</button>
           </div>
         </div>
         <div>
@@ -111,4 +294,281 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const __fairwayDecisionsInit = {{ {
+    'tab': tab,
+    'q': q,
+    'actionFilter': action_filter,
+    'sourceFilter': source_filter,
+    'feedFilter': feed_filter,
+    'bulkUrl': url_for('ui.bulk_decisions_action'),
+    'allowlistQuickUrl': url_for('ui.add_allowlist', quick=1),
+    'logsBaseUrl': url_for('ui.logs'),
+  }|tojson }};
+
+  function decisionsConsole() {
+    return {
+      tab: __fairwayDecisionsInit.tab || 'active',
+      q: __fairwayDecisionsInit.q || '',
+      actionFilter: __fairwayDecisionsInit.actionFilter || 'all',
+      sourceFilter: __fairwayDecisionsInit.sourceFilter || 'all',
+      feedFilter: __fairwayDecisionsInit.feedFilter || '',
+
+      banModal: false,
+      duration: '86400',
+      decAction: 'ban',
+
+      visibleRows: [],
+      selected: {},
+      lastClickedId: null,
+      bulkDuration: '86400',
+      bulkBusy: false,
+
+      menu: {
+        open: false,
+        top: 0,
+        left: 0,
+        id: null,
+        target: '',
+        action: 'ban',
+      },
+
+      init() {
+        this.scanVisibleRows();
+      },
+
+      get hasActiveFilters() {
+        if (this.tab === 'active') {
+          return this.q.trim() !== '' || this.actionFilter !== 'all' || this.sourceFilter !== 'all';
+        }
+        return this.q.trim() !== '' || this.feedFilter !== '';
+      },
+
+      get selectedCount() {
+        return Object.keys(this.selected).length;
+      },
+
+      get selectedIds() {
+        return Object.keys(this.selected);
+      },
+
+      get selectedTargets() {
+        return Object.values(this.selected).filter(Boolean);
+      },
+
+      scanVisibleRows() {
+        const wrap = document.getElementById('decisions-table-wrap');
+        if (!wrap) {
+          this.visibleRows = [];
+          return;
+        }
+        const rows = wrap.querySelectorAll('tr[data-decision-row]');
+        const list = [];
+        const visibleIds = new Set();
+        rows.forEach((tr) => {
+          const id = tr.dataset.decisionId;
+          const target = tr.dataset.decisionTarget || '';
+          if (id) {
+            list.push({ id: id, target: target });
+            visibleIds.add(id);
+          }
+        });
+        this.visibleRows = list;
+
+        const nextSelected = {};
+        let changed = false;
+        for (const [id, target] of Object.entries(this.selected)) {
+          if (visibleIds.has(id)) {
+            nextSelected[id] = target;
+          } else {
+            changed = true;
+          }
+        }
+        if (changed) {
+          this.selected = nextSelected;
+        }
+      },
+
+      onTableSwap() {
+        this.closeMenu();
+        this.scanVisibleRows();
+      },
+
+      triggerFilter() {
+        if (this.$refs.filterForm && window.htmx) {
+          window.htmx.trigger(this.$refs.filterForm, 'refreshDecisions');
+        }
+      },
+
+      clearFilters() {
+        this.q = '';
+        this.actionFilter = 'all';
+        this.sourceFilter = 'all';
+        this.feedFilter = '';
+        this.$nextTick(() => this.triggerFilter());
+      },
+
+      isSelected(id) {
+        return Object.prototype.hasOwnProperty.call(this.selected, String(id));
+      },
+
+      isAllSelected() {
+        if (!this.visibleRows.length) return false;
+        return this.visibleRows.every((r) => this.isSelected(r.id));
+      },
+
+      isSomeSelected() {
+        const n = this.selectedCount;
+        return n > 0 && n < this.visibleRows.length;
+      },
+
+      toggleSelectAll(checked) {
+        if (checked) {
+          const next = {};
+          for (const r of this.visibleRows) {
+            next[r.id] = r.target;
+          }
+          this.selected = next;
+        } else {
+          this.selected = {};
+        }
+        this.lastClickedId = null;
+      },
+
+      toggleRow(id, target, evt) {
+        const key = String(id);
+        const next = Object.assign({}, this.selected);
+        const willSelect = !Object.prototype.hasOwnProperty.call(next, key);
+        if (evt && evt.shiftKey && this.lastClickedId !== null) {
+          const ids = this.visibleRows.map((r) => r.id);
+          const start = ids.indexOf(String(this.lastClickedId));
+          const end = ids.indexOf(key);
+          if (start !== -1 && end !== -1) {
+            const [lo, hi] = start < end ? [start, end] : [end, start];
+            for (let i = lo; i <= hi; i++) {
+              const row = this.visibleRows[i];
+              if (willSelect) next[row.id] = row.target;
+              else delete next[row.id];
+            }
+          }
+        } else if (willSelect) {
+          next[key] = target || '';
+        } else {
+          delete next[key];
+        }
+        this.selected = next;
+        this.lastClickedId = key;
+      },
+
+      clearSelection() {
+        this.selected = {};
+        this.lastClickedId = null;
+      },
+
+      openRowMenu(evt, btn) {
+        const id = Number(btn.dataset.decisionId);
+        if (this.menu.open && this.menu.id === id) {
+          this.closeMenu();
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const menuW = 224;
+        const menuH = 260;
+        let left = rect.right - menuW;
+        if (left < 12) left = 12;
+        if (left + menuW > window.innerWidth - 12) left = window.innerWidth - menuW - 12;
+        let top = rect.bottom + 6;
+        if (top + menuH > window.innerHeight - 12) {
+          top = Math.max(12, rect.top - menuH - 6);
+        }
+        this.menu = {
+          open: true,
+          top: Math.round(top),
+          left: Math.round(left),
+          id: id,
+          target: btn.dataset.decisionTarget || '',
+          action: btn.dataset.decisionAction || 'ban',
+        };
+      },
+
+      closeMenu() {
+        this.menu.open = false;
+      },
+
+      handleEscape() {
+        if (this.menu.open) this.closeMenu();
+        else if (this.banModal) this.banModal = false;
+        else if (this.selectedCount > 0) this.clearSelection();
+      },
+
+      logsUrlFor(target) {
+        return __fairwayDecisionsInit.logsBaseUrl + '?q=' + encodeURIComponent(target || '');
+      },
+
+      copyMenuTarget() {
+        if (this.menu.target) copyText(this.menu.target);
+        this.closeMenu();
+      },
+
+      copySelectedTargets() {
+        if (!this.selectedTargets.length) return;
+        copyText(this.selectedTargets.join('\n'));
+      },
+
+      allowlistMenuTarget() {
+        const target = this.menu.target;
+        this.closeMenu();
+        if (!target || !window.htmx) return;
+        window.htmx.ajax('POST', __fairwayDecisionsInit.allowlistQuickUrl, {
+          swap: 'none',
+          values: { cidr: target, kind: 'allow', note: 'Allowlisted from Active Decisions' },
+        });
+      },
+
+      _submitBulk(op, ids, durationSec) {
+        if (!ids.length || !window.htmx) return;
+        this.bulkBusy = true;
+        Promise.resolve(
+          window.htmx.ajax('POST', __fairwayDecisionsInit.bulkUrl, {
+            target: '#decisions-table-wrap',
+            values: {
+              op: op,
+              ids: ids.join(','),
+              duration_sec: String(durationSec),
+              tab: this.tab,
+              q: this.q,
+              action: this.actionFilter,
+              source: this.sourceFilter,
+            },
+          })
+        )
+          .then(() => {
+            this.clearSelection();
+          })
+          .finally(() => {
+            this.bulkBusy = false;
+          });
+      },
+
+      runRowBulkOp(op, durationSec) {
+        const id = this.menu.id;
+        this.closeMenu();
+        if (!id) return;
+        this._submitBulk(op, [String(id)], durationSec);
+      },
+
+      runBulk(op) {
+        const ids = this.selectedIds;
+        if (!ids.length || this.bulkBusy) return;
+        if (op === 'revoke' && ids.length > 10) {
+          if (!window.confirm('Revoke ' + ids.length + ' active decisions?')) return;
+        }
+        this._submitBulk(op, ids, this.bulkDuration);
+      },
+    };
+  }
+</script>
 {% endblock %}

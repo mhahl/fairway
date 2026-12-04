@@ -574,12 +574,14 @@ def sync_state():
     if inm_clean and inm_clean == snapshot.etag:
         resp = Response(status=304)
         resp.headers["ETag"] = f'"{snapshot.etag}"'
+        resp.headers["Cache-Control"] = "no-store"
         return resp
 
     resp = Response(snapshot.gzip_bytes, status=200, mimetype="application/json")
     resp.headers["Content-Encoding"] = "gzip"
     resp.headers["ETag"] = f'"{snapshot.etag}"'
     resp.headers["Vary"] = "Accept-Encoding"
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 

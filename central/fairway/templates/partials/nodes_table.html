@@ -16,9 +16,9 @@
       title="Filter by {{ label }} nodes (click again to clear)"
     >
       <div class="flex items-center justify-between">
-        <span class="text-[11px] uppercase tracking-wider text-base-content/50">{{ label }}</span>
+        <span class="text-[11px] uppercase tracking-wider text-base-content/55">{{ label }}</span>
         {% if health_filter == key %}
-        <span class="text-[10px] font-mono text-primary">filtered</span>
+        <span class="badge badge-xs badge-soft badge-primary font-mono">filtered</span>
         {% endif %}
       </div>
       <div class="mt-1 text-xl font-bold font-mono tabular-nums {{ color_cls }}">{{ counts[key] }}</div>
@@ -51,7 +51,7 @@
 
   <!-- Fleet Policy Convergence Strip (when active nodes exist) -->
   {% if active_total > 0 %}
-  <div class="flex flex-wrap items-center justify-between gap-2 px-2 text-xs text-base-content/60">
+  <div class="flex flex-wrap items-center justify-between gap-2 px-2 text-xs text-base-content/65">
     <div class="flex items-center gap-2">
       {% if synced_active == active_total %}
       <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
@@ -61,17 +61,20 @@
       <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono">{{ fleet_etag }}</code></span>
       {% endif %}
     </div>
-    <span class="font-mono tabular-nums text-[11px] text-base-content/45">Showing {{ nodes|length }} of {{ total_nodes }}</span>
+    <span class="font-mono tabular-nums text-[11px] text-base-content/55">Showing {{ nodes|length }} of {{ total_nodes }} · Click row to inspect</span>
   </div>
   {% endif %}
 
   <!-- Nodes Table -->
   <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
     {% if nodes %}
-    <div class="overflow-x-auto">
-      <table class="table table-sm w-full">
+    <div
+      class="overflow-x-auto max-h-[calc(100vh-20rem)] overflow-y-auto"
+      @scroll.passive="closeNodeMenu()"
+    >
+      <table class="table table-sm table-pin-rows w-full">
         <thead>
-          <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+          <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
             <th>Status</th>
             <th>Node Name</th>
             <th>Versions</th>
@@ -84,105 +87,88 @@
         </thead>
         <tbody class="divide-y divide-base-content/5">
           {% for n in nodes %}
-          <tr class="hover:bg-base-200/40">
-            <td>
+          {% set drawer_url = url_for('ui.partial_node_drawer', node_id=n.id) %}
+          <tr
+            data-drawer-url="{{ drawer_url }}"
+            @click="openInspector($el.dataset.drawerUrl)"
+            class="hover:bg-base-200/45 cursor-pointer transition-colors"
+          >
+            <td class="whitespace-nowrap">
               {% if n.health == 'online' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-success/15 text-success border border-success/25">
+                <span class="badge badge-xs badge-soft badge-success gap-1.5">
                   <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span> Online
                 </span>
               {% elif n.health == 'stale' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-warning/15 text-warning border border-warning/25">Stale</span>
+                <span class="badge badge-xs badge-soft badge-warning">Stale</span>
               {% elif n.health == 'offline' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-error/15 text-error border border-error/25">Offline</span>
+                <span class="badge badge-xs badge-soft badge-error">Offline</span>
               {% elif n.health == 'pending' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-info/15 text-info border border-info/25">Pending</span>
+                <span class="badge badge-xs badge-soft badge-info">Pending</span>
               {% else %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-base-content/10 text-base-content/60">Revoked</span>
+                <span class="badge badge-xs badge-ghost text-base-content/65">Revoked</span>
               {% endif %}
             </td>
             <td>
-              <button
-                type="button"
-                hx-get="{{ url_for('ui.partial_node_drawer', node_id=n.id) }}"
-                hx-target="#fairway-slide-drawer"
-                class="text-left group cursor-pointer"
-                title="Inspect {{ n.name }} telemetry and controls"
-              >
-                <div class="font-mono text-xs font-semibold hover:text-primary transition-colors">{{ n.name }}</div>
-                <div class="font-mono tabular-nums text-[10px] text-base-content/45">{{ n.id }}</div>
-              </button>
+              <div class="font-mono text-xs font-semibold text-base-content hover:text-primary transition-colors">{{ n.name }}</div>
+              <div class="font-mono tabular-nums text-[10px] text-base-content/50">{{ n.id }}</div>
             </td>
-            <td>
-              <div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
-                <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">caddy {{ n.caddy_version or '?' }}</span>
-                <span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">fairway {{ n.plugin_version or '?' }}</span>
+            <td class="whitespace-nowrap">
+              <div class="flex flex-col items-start gap-1 font-mono text-[11px]">
+                <span class="badge badge-xs badge-ghost font-mono">caddy {{ n.caddy_version or '?' }}</span>
+                <span class="badge badge-xs badge-soft badge-primary font-mono">fairway {{ n.plugin_version or '?' }}</span>
               </div>
             </td>
-            <td>
+            <td class="whitespace-nowrap">
               {% if n.sync_state == 'synced' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-success/15 text-success border border-success/25" title="Matches fleet ETag {{ fleet_etag }}">
+                <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums" title="Matches fleet ETag {{ fleet_etag }}">
                   Synced · {{ n.synced_etag }}
                 </span>
               {% elif n.sync_state == 'lagging' %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-warning/15 text-warning border border-warning/25" title="Fleet ETag is {{ fleet_etag }}">
+                <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums" title="Fleet ETag is {{ fleet_etag }}">
                   Lagging · {{ n.synced_etag }}
                 </span>
               {% else %}
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono bg-base-200 text-base-content/55 border border-base-content/10">
+                <span class="badge badge-xs badge-ghost font-mono text-base-content/60">
                   Initial
                 </span>
               {% endif %}
             </td>
-            <td class="font-mono tabular-nums text-xs text-base-content/70" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
-            <td class="font-mono tabular-nums text-xs">
+            <td class="font-mono tabular-nums text-xs text-base-content/75 whitespace-nowrap" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
+            <td class="font-mono tabular-nums text-xs whitespace-nowrap">
               <div>
                 <span class="text-error font-medium">{{ n.total_blocked|fmt_num }}</span>
                 <span class="text-base-content/35">/</span>
                 <span>{{ n.total_requests|fmt_num }}</span>
                 {% if n.total_requests > 0 %}
-                <span class="text-[10px] text-base-content/45 ml-1">({{ n.block_rate }}%)</span>
+                <span class="text-[10px] text-base-content/55 ml-1">({{ n.block_rate }}%)</span>
                 {% endif %}
               </div>
-              {% if n.total_challenged > 0 %}
-              <div class="mt-0.5">
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25" title="PoW challenges issued by this edge node">
+              <div class="flex flex-wrap gap-1 mt-0.5">
+                {% if n.total_challenged > 0 %}
+                <span class="badge badge-xs badge-soft badge-info font-mono" title="PoW challenges issued by this edge node">
                   {{ n.total_challenged|fmt_num }} PoW
                 </span>
-              </div>
-              {% endif %}
-              {% if n.total_dropped > 0 %}
-              <div class="mt-0.5">
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25" title="Access events dropped because the edge buffer filled">
+                {% endif %}
+                {% if n.total_dropped > 0 %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Access events dropped because the edge buffer filled">
                   {{ n.total_dropped|fmt_num }} dropped
                 </span>
+                {% endif %}
               </div>
-              {% endif %}
             </td>
-            <td>
+            <td class="whitespace-nowrap" @click.stop>
               {% if n.alerts_24h > 0 %}
               <a
                 href="{{ url_for('ui.alerts', node=n.name) }}"
-                class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums bg-error/15 text-error border border-error/25 hover:underline"
+                class="badge badge-xs badge-soft badge-error font-mono tabular-nums hover:underline"
                 title="View alerts from {{ n.name }}"
               >{{ n.alerts_24h|fmt_num }} alerts</a>
               {% else %}
               <span class="text-xs font-mono tabular-nums text-base-content/40">0</span>
               {% endif %}
             </td>
-            <td class="text-right">
+            <td class="text-right whitespace-nowrap" @click.stop>
               <div class="inline-flex items-center gap-1">
-                <a
-                  href="{{ url_for('ui.logs', node=n.name) }}"
-                  class="btn btn-xs btn-ghost border border-base-content/10"
-                  title="View access logs from {{ n.name }}"
-                >Logs</a>
-                <button
-                  type="button"
-                  hx-get="{{ url_for('ui.partial_node_drawer', node_id=n.id) }}"
-                  hx-target="#fairway-slide-drawer"
-                  class="btn btn-xs btn-ghost border border-base-content/10"
-                  title="Inspect {{ n.name }}"
-                >Inspect</button>
                 {% if n.status == 'pending' %}
                 <button
                   type="button"
@@ -190,37 +176,25 @@
                   hx-include="#nodes-filter-form"
                   hx-vals='{"status":"active"}'
                   hx-target="#nodes-table-wrap"
-                  class="btn btn-xs bg-success/15 text-success border border-success/25"
+                  class="btn btn-xs btn-success btn-soft"
                 >Approve</button>
-                {% elif n.status == 'revoked' %}
-                <button
-                  type="button"
-                  hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
-                  hx-include="#nodes-filter-form"
-                  hx-vals='{"status":"active"}'
-                  hx-target="#nodes-table-wrap"
-                  class="btn btn-xs bg-success/15 text-success border border-success/25"
-                >Re-activate</button>
-                {% else %}
-                <button
-                  type="button"
-                  hx-post="{{ url_for('ui.update_node_status', node_id=n.id) }}"
-                  hx-include="#nodes-filter-form"
-                  hx-vals='{"status":"revoked"}'
-                  hx-target="#nodes-table-wrap"
-                  hx-confirm="Revoke node '{{ n.name }}'? It will immediately receive 403 on policy sync and event uploads until re-activated."
-                  class="btn btn-xs btn-ghost border border-base-content/15 text-warning"
-                >Revoke</button>
                 {% endif %}
                 <button
                   type="button"
-                  hx-delete="{{ url_for('ui.delete_node', node_id=n.id) }}"
-                  hx-include="#nodes-filter-form"
-                  hx-target="#nodes-table-wrap"
-                  hx-confirm="Delete node '{{ n.name }}' permanently?"
-                  aria-label="Delete {{ n.name }}"
-                  class="btn btn-xs btn-ghost btn-square text-base-content/55 hover:text-error"
-                >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+                  data-node-id="{{ n.id }}"
+                  data-node-name="{{ n.name }}"
+                  data-node-status="{{ n.status }}"
+                  data-drawer-url="{{ drawer_url }}"
+                  data-status-url="{{ url_for('ui.update_node_status', node_id=n.id) }}"
+                  data-delete-url="{{ url_for('ui.delete_node', node_id=n.id) }}"
+                  @click="openNodeMenu($event, $el)"
+                  class="btn btn-ghost btn-xs btn-square text-base-content/70 hover:text-base-content"
+                  :class="nodeMenu.open && nodeMenu.id === $el.dataset.nodeId ? 'bg-base-200 text-primary' : ''"
+                  aria-label="Actions for {{ n.name }}"
+                  aria-haspopup="menu"
+                  :aria-expanded="nodeMenu.open && nodeMenu.id === $el.dataset.nodeId"
+                  title="Engine actions"
+                >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
               </div>
             </td>
           </tr>
@@ -231,7 +205,7 @@
     {% elif total_nodes > 0 %}
     <div class="py-16 px-6 text-center space-y-3">
       <h3 class="text-sm font-semibold">No security engines match your filter</h3>
-      <p class="text-xs text-base-content/55">Try clearing your search or status filter.</p>
+      <p class="text-xs text-base-content/60">Try clearing your search or status filter.</p>
       <a href="{{ url_for('ui.nodes') }}" class="btn btn-sm btn-ghost border border-base-content/15">Reset Filters</a>
     </div>
     {% else %}
@@ -240,7 +214,7 @@
         {{ icon('server', 'w-6 h-6') }}
       </div>
       <h3 class="text-sm font-semibold">No Caddy nodes enrolled yet</h3>
-      <p class="text-xs text-base-content/55 max-w-md mx-auto">Add the <code class="font-mono">fairway</code> directive to any Caddyfile and set 3 environment variables to connect your first edge engine.</p>
+      <p class="text-xs text-base-content/60 max-w-md mx-auto">Add the <code class="font-mono">fairway</code> directive to any Caddyfile and set 3 environment variables to connect your first edge engine.</p>
       <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary">Enroll Your First Node</button>
     </div>
     {% endif %}

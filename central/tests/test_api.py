@@ -714,3 +714,53 @@ def test_app_security_headers_max_content_length_and_secret_fallback(app, client
         ctx2 = app2.extensions["fairway"]
         ctx2["redis"].close()
         ctx2["db"].close_all()
+
+
+def test_sync_cache_linear_cidr_subtraction_performance_and_no_store_header(client, fairway_ctx):
+    from fairway.cache import (
+        _intervals_to_ips_and_cidrs,
+        _merge_intervals,
+        _parse_cidr_interval,
+        _subtract_intervals,
+    )
+
+    # 1. Verify O((N+M) log(N+M)) interval subtraction handles large ban x challenge sets in <2s
+    ban_iv = _merge_intervals([(i * 512, i * 512 + 255) for i in range(20000)])
+    chal_iv = _merge_intervals([(i * 512 + 128, i * 512 + 383) for i in range(10000)])
+    allow_iv = _merge_intervals([(0, 255), (1024, 1279)])
+
+    t0 = time.perf_counter()
+    ban_rem = _subtract_intervals(ban_iv, allow_iv)
+    chal_rem = _subtract_intervals(_subtract_intervals(chal_iv, allow_iv), ban_rem)
+    ban_ips: list[str] = []
+    ban_cidrs: list[str] = []
+    chal_ips: list[str] = []
+    chal_cidrs: list[str] = []
+    _intervals_to_ips_and_cidrs(ban_rem, 4, ban_ips, ban_cidrs)
+    _intervals_to_ips_and_cidrs(chal_rem, 4, chal_ips, chal_cidrs)
+    elapsed = time.perf_counter() - t0
+
+    assert elapsed < 2.0, f"CIDR subtraction took too long: {elapsed:.2f}s"
+    assert "0.0.0.0/24" not in ban_cidrs
+    assert len(ban_cidrs) == 19998
+    assert len(chal_cidrs) == 10000  # Each challenge /24 had its overlapping /25 subtracted by ban
+    assert _parse_cidr_interval("49.179.62.199") == (4, 833830599, 833830599)
+
+    # 2. Verify /api/v1/sync returns Cache-Control: no-store on both 200 and 304
+    enroll = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-cache-ctrl"},
+    )
+    assert enroll.status_code == 200
+    api_key = enroll.get_json()["api_key"]
+    hdrs = {"Authorization": f"Bearer {api_key}"}
+
+    r200 = client.get("/api/v1/sync", headers=hdrs)
+    assert r200.status_code == 200
+    assert r200.headers.get("Cache-Control") == "no-store"
+    etag = r200.headers["ETag"]
+
+    r304 = client.get("/api/v1/sync", headers={**hdrs, "If-None-Match": etag})
+    assert r304.status_code == 304
+    assert r304.headers.get("Cache-Control") == "no-store"
+

@@ -2,51 +2,274 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block content %}
-<div class="space-y-4">
-  <!-- Filter Bar -->
+<div
+  class="space-y-4"
+  x-data="alertsConsole()"
+  @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'alerts-table-wrap') closeMenu()"
+  @keydown.escape.window="closeMenu()"
+  @resize.window="closeMenu()"
+>
+  <!-- Blueprint Filter Bar -->
   <form
     id="alerts-filter"
+    x-ref="filterForm"
     hx-get="{{ url_for('ui.partial_alerts_table') }}"
     hx-target="#alerts-table-wrap"
-    hx-trigger="change, keyup changed delay:300ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center gap-3"
+    hx-indicator="#alerts-loading"
+    hx-trigger="change, refreshAlerts, keyup changed delay:300ms from:input[name='q']"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
-    <div class="relative flex-1 min-w-[220px]">
-      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
         type="text"
         name="q"
-        value="{{ q }}"
+        x-model="q"
         aria-label="Search alerts by IP, host, scenario, ASN, or reference ID"
         placeholder="Search IP, host, scenario, ASN, or fw-... Ref ID"
-        class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
+        class="grow min-w-0"
       >
-    </div>
+      <button
+        type="button"
+        x-show="q.length > 0"
+        x-cloak
+        @click="q = ''; triggerFilter()"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        aria-label="Clear search query"
+      >{{ icon('x', 'w-3 h-3') }}</button>
+    </label>
 
-    <select name="node" aria-label="Filter by security engine" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="node" x-model="node" aria-label="Filter by security engine" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto max-w-[180px]">
       <option value="">All Security Engines</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="range" aria-label="Filter by time range" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="range" x-model="rangeKey" aria-label="Filter by time range" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       {% for rk, label in [('1h', 'Last 1 hour'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('all', 'All time')] %}
       <option value="{{ rk }}" {{ 'selected' if range_key == rk }}>{{ label }}</option>
       {% endfor %}
     </select>
 
-    <label class="label cursor-pointer gap-2 py-0">
-      <input type="checkbox" name="active_only" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if active_only }}>
-      <span class="text-xs text-base-content/75">Active bans only</span>
+    <label class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8">
+      <input type="checkbox" name="active_only" value="1" x-model="activeOnly" class="toggle toggle-xs toggle-primary">
+      <span class="text-xs text-base-content/80 whitespace-nowrap">Active bans only</span>
     </label>
 
-    <span class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
+    <button
+      type="button"
+      x-show="hasActiveFilters"
+      x-cloak
+      @click="clearFilters()"
+      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      title="Reset filters"
+    >
+      {{ icon('x', 'w-3.5 h-3.5') }}
+      <span>Clear</span>
+    </button>
+
+    <span id="alerts-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
   </form>
 
   <!-- Table Container -->
   <div id="alerts-table-wrap">
     {% include 'partials/alerts_table.html' %}
   </div>
+
+  <!-- Single Shared Floating Alert Action Menu -->
+  <div
+    x-show="menu.open"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    @click.outside="closeMenu()"
+    class="fixed z-50 w-56"
+    :style="'top:' + menu.top + 'px; left:' + menu.left + 'px;'"
+    role="menu"
+    aria-label="Alert quick actions"
+  >
+    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+      <li class="menu-title px-2 py-1">
+        <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.ip"></span>
+      </li>
+      <li>
+        <button type="button" @click="openDrawer(menu.drawerUrl); closeMenu()" class="gap-2">
+          {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Inspect Incident</span>
+        </button>
+      </li>
+      <li>
+        <a :href="logsUrlFor(menu.ip)" @click="closeMenu()" class="gap-2">
+          {{ icon('terminal', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>View Access Logs</span>
+        </a>
+      </li>
+      <li>
+        <button type="button" @click="copyMenuIp()" class="gap-2">
+          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Copy IP address</span>
+        </button>
+      </li>
+      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li>
+        <button type="button" @click="runDecision('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
+          {{ icon('ban', 'w-3.5 h-3.5') }}
+          <span>Ban IP · 24h</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="runDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
+          {{ icon('shield', 'w-3.5 h-3.5') }}
+          <span>PoW Challenge · 24h</span>
+        </button>
+      </li>
+      <li x-show="menu.revokeUrl">
+        <button type="button" @click="revokeDecision()" class="gap-2 text-warning hover:bg-warning/15">
+          {{ icon('x', 'w-3.5 h-3.5') }}
+          <span>Revoke Active Decision</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="allowlistIp()" class="gap-2 text-success hover:bg-success/15">
+          {{ icon('check', 'w-3.5 h-3.5') }}
+          <span>Allowlist IP</span>
+        </button>
+      </li>
+    </ul>
+  </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const __fairwayAlertsInit = {{ {
+    'q': q,
+    'node': selected_node,
+    'rangeKey': range_key,
+    'activeOnly': active_only,
+    'decisionQuickUrl': url_for('ui.create_decision', quick=1),
+    'allowlistQuickUrl': url_for('ui.add_allowlist', quick=1),
+    'logsBaseUrl': url_for('ui.logs'),
+  }|tojson }};
+
+  function alertsConsole() {
+    return {
+      q: __fairwayAlertsInit.q || '',
+      node: __fairwayAlertsInit.node || '',
+      rangeKey: __fairwayAlertsInit.rangeKey || '24h',
+      activeOnly: !!__fairwayAlertsInit.activeOnly,
+
+      menu: {
+        open: false,
+        top: 0,
+        left: 0,
+        id: '',
+        ip: '',
+        drawerUrl: '',
+        revokeUrl: '',
+      },
+
+      get hasActiveFilters() {
+        return this.q.trim() !== '' || this.node !== '' || this.rangeKey !== '24h' || this.activeOnly;
+      },
+
+      triggerFilter() {
+        if (this.$refs.filterForm && window.htmx) {
+          window.htmx.trigger(this.$refs.filterForm, 'refreshAlerts');
+        }
+      },
+
+      clearFilters() {
+        this.q = '';
+        this.node = '';
+        this.rangeKey = '24h';
+        this.activeOnly = false;
+        this.$nextTick(() => this.triggerFilter());
+      },
+
+      openDrawer(url) {
+        if (!url || !window.htmx) return;
+        window.htmx.ajax('GET', url, { target: '#fairway-slide-drawer' });
+      },
+
+      openMenu(evt, btn) {
+        const id = btn.dataset.alertId || '';
+        if (this.menu.open && this.menu.id === id) {
+          this.closeMenu();
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const menuW = 224;
+        const menuH = 260;
+        let left = rect.right - menuW;
+        if (left < 12) left = 12;
+        if (left + menuW > window.innerWidth - 12) left = window.innerWidth - menuW - 12;
+        let top = rect.bottom + 6;
+        if (top + menuH > window.innerHeight - 12) {
+          top = Math.max(12, rect.top - menuH - 6);
+        }
+        this.menu = {
+          open: true,
+          top: Math.round(top),
+          left: Math.round(left),
+          id: id,
+          ip: btn.dataset.alertIp || '',
+          drawerUrl: btn.dataset.drawerUrl || '',
+          revokeUrl: btn.dataset.revokeUrl || '',
+        };
+      },
+
+      closeMenu() {
+        this.menu.open = false;
+      },
+
+      logsUrlFor(ip) {
+        return __fairwayAlertsInit.logsBaseUrl + '?q=' + encodeURIComponent(ip || '');
+      },
+
+      copyMenuIp() {
+        if (this.menu.ip) copyText(this.menu.ip);
+        this.closeMenu();
+      },
+
+      runDecision(action, durationSec) {
+        const ip = this.menu.ip;
+        const alertId = this.menu.id;
+        this.closeMenu();
+        if (!ip || !window.htmx) return;
+        Promise.resolve(
+          window.htmx.ajax('POST', __fairwayAlertsInit.decisionQuickUrl, {
+            swap: 'none',
+            values: {
+              target: ip,
+              action: action,
+              duration_sec: String(durationSec),
+              reason: (action === 'challenge' ? 'PoW challenged' : 'Escalated') + ' from alert #' + alertId,
+            },
+          })
+        ).then(() => this.triggerFilter());
+      },
+
+      revokeDecision() {
+        const url = this.menu.revokeUrl;
+        this.closeMenu();
+        if (!url || !window.htmx) return;
+        Promise.resolve(
+          window.htmx.ajax('DELETE', url, { swap: 'none' })
+        ).then(() => this.triggerFilter());
+      },
+
+      allowlistIp() {
+        const ip = this.menu.ip;
+        const alertId = this.menu.id;
+        this.closeMenu();
+        if (!ip || !window.htmx) return;
+        window.htmx.ajax('POST', __fairwayAlertsInit.allowlistQuickUrl, {
+          swap: 'none',
+          values: { cidr: ip, kind: 'allow', note: 'Allowlisted from alert #' + alertId },
+        });
+      },
+    };
+  }
+</script>
 {% endblock %}

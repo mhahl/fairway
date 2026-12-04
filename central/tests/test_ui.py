@@ -1,5 +1,6 @@
 """Tests for CrowdSec-style Web Console UI, OIDC auth guard, CSRF, and zero-CDN invariant."""
 
+import json
 import re
 import time
 
@@ -1389,3 +1390,412 @@ def test_settings_routes_and_postgres_backup_guidance(client, fairway_ctx):
     assert "/settings/backup/db" not in settings_html
     assert "pg_dump" in settings_html
     assert "CloudNativePG" in settings_html
+
+
+def test_access_logs_blueprint_ui_quick_decision_and_bulk_actions(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    now = int(time.time())
+
+    with db.logs_tx() as session:
+        session.add_all(
+            [
+                AccessLog(
+                    ts=now,
+                    node_id="nd_1",
+                    node_name="edge-01",
+                    ip="203.0.113.10",
+                    country="US",
+                    host="shop.example.test",
+                    method="GET",
+                    path="/wp-login.php",
+                    query="action=lostpassword",
+                    status=403,
+                    latency_ms=4,
+                    ua="BadBot/9.1",
+                    rule_id="rule_wp_probe",
+                    action="blocked",
+                    ref_id="fw-1111aaaa",
+                ),
+                AccessLog(
+                    ts=now - 1,
+                    node_id="nd_1",
+                    node_name="edge-01",
+                    ip="203.0.113.10",
+                    country="US",
+                    host="shop.example.test",
+                    method="POST",
+                    path="/xmlrpc.php",
+                    query="",
+                    status=403,
+                    latency_ms=3,
+                    ua="BadBot/9.1",
+                    rule_id="rule_wp_probe",
+                    action="blocked",
+                    ref_id="fw-2222bbbb",
+                ),
+                AccessLog(
+                    ts=now - 2,
+                    node_id="nd_2",
+                    node_name="edge-02",
+                    ip="203.0.113.20",
+                    country="DE",
+                    host="api.example.test",
+                    method="GET",
+                    path="/v1/health",
+                    query="",
+                    status=200,
+                    latency_ms=2,
+                    ua="Mozilla/5.0 HealthCheck",
+                    rule_id="",
+                    action="allow",
+                    ref_id="",
+                ),
+            ]
+        )
+
+    # 1. Access Logs page & partial render Blueprint controls, detail rows, floating menu & bulk bar
+    logs_resp = client.get("/logs")
+    assert logs_resp.status_code == 200
+    logs_html = logs_resp.get_data(as_text=True)
+    csrf_token = _extract_csrf(logs_html)
+    hdrs = {"X-CSRF-Token": csrf_token, "HX-Request": "true"}
+
+    assert "window.__fairwayLogsLive" in logs_html
+    assert "livePaused" in logs_html
+    assert "Select all visible logs" in logs_html
+    assert "openRowMenu($event, $el)" in logs_html
+    assert "Showing 3 latest logs" in logs_html
+    assert "BadBot/9.1" in logs_html
+    assert "rule_wp_probe" in logs_html
+    assert "badge-soft" in logs_html
+    assert "table-pin-rows" in logs_html
+    assert "/logs/bulk-action" in logs_html
+
+    # 2. Quick decision endpoint (?quick=1) returns empty 200/400 with HX-Trigger toast
+    r_qban = client.post(
+        "/decisions?quick=1",
+        data={
+            "target": "203.0.113.55",
+            "action": "ban",
+            "duration_sec": "3600",
+            "reason": "Banned from access logs",
+        },
+        headers=hdrs,
+    )
+    assert r_qban.status_code == 200
+    assert r_qban.get_data(as_text=True) == ""
+    toast_qban = json.loads(r_qban.headers["HX-Trigger"])["showToast"]
+    assert toast_qban["level"] == "success"
+    assert "203.0.113.55" in toast_qban["message"]
+
+    r_qbad = client.post(
+        "/decisions?quick=1",
+        data={"target": "not-an-ip", "action": "ban", "duration_sec": "3600"},
+        headers=hdrs,
+    )
+    assert r_qbad.status_code == 400
+    assert r_qbad.get_data(as_text=True) == ""
+    assert json.loads(r_qbad.headers["HX-Trigger"])["showToast"]["level"] == "error"
+
+    # 3. Bulk ban deduplicates duplicate IPs, skips invalid/broad entries, and updates fleet ETag once
+    etag_before = cache.get_etag()
+    r_bulk_ban = client.post(
+        "/logs/bulk-action",
+        data={
+            "action": "ban",
+            "duration_sec": "3600",
+            "ips": "203.0.113.10,203.0.113.10,203.0.113.20,bad-ip,10.0.0.0/4",
+        },
+        headers=hdrs,
+    )
+    assert r_bulk_ban.status_code == 200
+    toast_ban = json.loads(r_bulk_ban.headers["HX-Trigger"])["showToast"]
+    assert toast_ban["level"] == "success"
+    assert "Banned 2 IPs" in toast_ban["message"]
+    assert "2 skipped" in toast_ban["message"]
+    assert cache.get_etag() != etag_before
+
+    with db.fairway_session() as session:
+        decs = {
+            d.target: d
+            for d in session.scalars(
+                select(Decision).where(Decision.target.in_(("203.0.113.10", "203.0.113.20")))
+            ).all()
+        }
+        assert set(decs.keys()) == {"203.0.113.10", "203.0.113.20"}
+        assert decs["203.0.113.10"].action == "ban"
+        assert decs["203.0.113.10"].scenario == "manual_ban"
+
+    # 4. Bulk PoW challenge updates decisions to action='challenge'
+    r_bulk_pow = client.post(
+        "/logs/bulk-action",
+        json={"action": "challenge", "duration_sec": 86400, "ips": ["203.0.113.10", "203.0.113.30"]},
+        headers=hdrs,
+    )
+    assert r_bulk_pow.status_code == 200
+    toast_pow = json.loads(r_bulk_pow.headers["HX-Trigger"])["showToast"]
+    assert "PoW challenged 2 IPs" in toast_pow["message"]
+
+    with db.fairway_session() as session:
+        d10 = session.scalar(select(Decision).where(Decision.target == "203.0.113.10"))
+        d30 = session.scalar(select(Decision).where(Decision.target == "203.0.113.30"))
+        assert d10 is not None and d10.action == "challenge"
+        assert d30 is not None and d30.action == "challenge"
+
+    # 5. Bulk allowlist deduplicates and writes Allowlist entries
+    r_bulk_allow = client.post(
+        "/logs/bulk-action",
+        data={"action": "allow", "ips": "203.0.113.20,203.0.113.20,203.0.113.40"},
+        headers=hdrs,
+    )
+    assert r_bulk_allow.status_code == 200
+    toast_allow = json.loads(r_bulk_allow.headers["HX-Trigger"])["showToast"]
+    assert "Allowlisted 2 IPs" in toast_allow["message"]
+
+    with db.fairway_session() as session:
+        cidrs = set(
+            session.scalars(
+                select(Allowlist.cidr).where(
+                    Allowlist.cidr.in_(("203.0.113.20/32", "203.0.113.40/32"))
+                )
+            ).all()
+        )
+        assert cidrs == {"203.0.113.20/32", "203.0.113.40/32"}
+
+    # 6. Bulk endpoint rejects invalid action, empty targets, and missing CSRF
+    assert client.post("/logs/bulk-action", data={"action": "nope", "ips": "203.0.113.10"}, headers=hdrs).status_code == 400
+    assert client.post("/logs/bulk-action", data={"action": "ban", "ips": "invalid"}, headers=hdrs).status_code == 400
+    assert client.post("/logs/bulk-action", data={"action": "ban", "ips": "203.0.113.10"}).status_code == 403
+
+
+def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    now = int(time.time())
+
+    # Seed decisions, allowlist, alert, and node
+    with db.fairway_tx() as session:
+        d1 = Decision(
+            target="198.51.100.11",
+            scope="ip",
+            action="ban",
+            reason="Test ban 1",
+            scenario="manual_ban",
+            source="manual",
+            country="US",
+            asn_org="ExampleNet",
+            offense_count=1,
+            created_at=now,
+            expires_at=now + 3600,
+        )
+        d2 = Decision(
+            target="198.51.100.12",
+            scope="ip",
+            action="ban",
+            reason="Test ban 2",
+            scenario="manual_ban",
+            source="manual",
+            country="DE",
+            asn_org="ExampleNet",
+            offense_count=2,
+            created_at=now,
+            expires_at=now + 3600,
+        )
+        session.add_all([d1, d2])
+        session.flush()
+        d1_id, d2_id = d1.id, d2.id
+
+        session.add(
+            Allowlist(cidr="192.0.2.50/32", kind="allow", note="Office IP", created_at=now)
+        )
+        session.add(
+            Alert(
+                ip="198.51.100.11",
+                country="US",
+                asn_org="ExampleNet",
+                node_name="edge-01",
+                host="app.example.test",
+                scenario="rule_env_probe",
+                events_count=5,
+                sample_urls_json="[\"/.env\"]",
+                ref_ids_json="[\"fw-abcd1234\"]",
+                user_agent="Probe/1.0",
+                decision_id=d1_id,
+                created_at=now,
+            )
+        )
+        session.add(
+            Node(
+                id="nd_ux_1",
+                name="edge-ux-01",
+                api_key_hash="hash_ux_1",
+                status="active",
+                last_seen=now,
+                total_blocked=4,
+                total_requests=100,
+                total_dropped=0,
+                created_at=now,
+            )
+        )
+
+    # 1. Decisions page & bulk actions (extend, switch to challenge, switch to ban, revoke)
+    dec_html = client.get("/decisions?action=ban").get_data(as_text=True)
+    csrf_token = _extract_csrf(dec_html)
+    hdrs = {"X-CSRF-Token": csrf_token, "HX-Request": "true"}
+    assert "decisionsConsole()" in dec_html
+    assert "Select all visible decisions" in dec_html
+    assert "/decisions/bulk-action" in dec_html
+    assert "action=ban" in dec_html
+    assert "badge-soft" in dec_html
+    assert "table-pin-rows" in dec_html
+
+    cache.mark_decisions_dirty()
+    etag_before = cache.get_etag()
+    r_ext = client.post(
+        "/decisions/bulk-action",
+        data={"op": "extend", "ids": f"{d1_id},{d2_id}", "duration_sec": "604800", "tab": "active"},
+        headers=hdrs,
+    )
+    assert r_ext.status_code == 200
+    assert "Updated TTL for 2 decisions" in json.loads(r_ext.headers["HX-Trigger"])["showToast"]["message"]
+    with db.fairway_session() as session:
+        assert session.get(Decision, d1_id).expires_at >= now + 600000
+        assert session.get(Decision, d2_id).expires_at >= now + 600000
+
+    r_pow = client.post(
+        "/decisions/bulk-action",
+        data={"op": "challenge", "ids": f"{d1_id},{d2_id}", "duration_sec": "86400", "tab": "active"},
+        headers=hdrs,
+    )
+    assert r_pow.status_code == 200
+    assert cache.get_etag() != etag_before
+    with db.fairway_session() as session:
+        assert session.get(Decision, d1_id).action == "challenge"
+        assert session.get(Decision, d2_id).action == "challenge"
+
+    r_rev = client.post(
+        "/decisions/bulk-action",
+        data={"op": "revoke", "ids": f"{d1_id},{d2_id}", "tab": "active"},
+        headers=hdrs,
+    )
+    assert r_rev.status_code == 200
+    assert "Revoked 2 decisions" in json.loads(r_rev.headers["HX-Trigger"])["showToast"]["message"]
+    with db.fairway_session() as session:
+        assert session.get(Decision, d1_id) is None
+        assert session.get(Decision, d2_id) is None
+
+    assert client.post("/decisions/bulk-action", data={"op": "bogus", "ids": "1"}, headers=hdrs).status_code == 400
+    assert client.post("/decisions/bulk-action", data={"op": "revoke", "ids": ""}, headers=hdrs).status_code == 400
+    assert client.post("/decisions/bulk-action", data={"op": "revoke", "ids": "1"}).status_code == 403
+
+    # 2. URL Rules page & bulk actions (disable, enable, dry_run_on, dry_run_off, set_action, delete)
+    with db.fairway_tx() as session:
+        session.add_all(
+            [
+                URLRule(
+                    id="rule_bulk_a",
+                    name="Bulk Rule A",
+                    category="custom",
+                    target="path",
+                    match_type="prefix",
+                    patterns_json='["/bulk-a"]',
+                    action="instant_ban",
+                    ban_duration_sec=3600,
+                    dry_run=0,
+                    enabled=1,
+                ),
+                URLRule(
+                    id="rule_bulk_b",
+                    name="Bulk Rule B",
+                    category="custom",
+                    target="path",
+                    match_type="prefix",
+                    patterns_json='["/bulk-b"]',
+                    action="instant_ban",
+                    ban_duration_sec=3600,
+                    dry_run=0,
+                    enabled=1,
+                ),
+            ]
+        )
+
+    rules_html = client.get("/rules?tab=url_rules").get_data(as_text=True)
+    assert "rulesConsole()" in rules_html
+    assert "Select all visible URL rules" in rules_html
+    assert "openRuleMenu($event, $el)" in rules_html
+    assert "/rules/url/bulk-action" in rules_html
+    assert "table-pin-rows" in rules_html
+
+    assert client.post(
+        "/rules/url/bulk-action",
+        data={"op": "disable", "ids": "rule_bulk_a,rule_bulk_b", "tab": "url_rules"},
+        headers=hdrs,
+    ).status_code == 200
+    with db.fairway_session() as session:
+        assert session.get(URLRule, "rule_bulk_a").enabled == 0
+        assert session.get(URLRule, "rule_bulk_b").enabled == 0
+
+    assert client.post(
+        "/rules/url/bulk-action",
+        data={"op": "dry_run_on", "ids": "rule_bulk_a,rule_bulk_b", "tab": "url_rules"},
+        headers=hdrs,
+    ).status_code == 200
+    with db.fairway_session() as session:
+        assert session.get(URLRule, "rule_bulk_a").dry_run == 1
+
+    assert client.post(
+        "/rules/url/bulk-action",
+        data={"op": "set_action", "rule_action": "challenge", "ids": "rule_bulk_a,rule_bulk_b", "tab": "url_rules"},
+        headers=hdrs,
+    ).status_code == 200
+    with db.fairway_session() as session:
+        assert session.get(URLRule, "rule_bulk_a").action == "challenge"
+        assert session.get(URLRule, "rule_bulk_b").action == "challenge"
+
+    assert client.post(
+        "/rules/url/bulk-action",
+        data={"op": "delete", "ids": "rule_bulk_a,rule_bulk_b", "tab": "url_rules"},
+        headers=hdrs,
+    ).status_code == 200
+    with db.fairway_session() as session:
+        assert session.get(URLRule, "rule_bulk_a") is None
+        assert session.get(URLRule, "rule_bulk_b") is None
+
+    assert client.post("/rules/url/bulk-action", data={"op": "set_action", "rule_action": "nope", "ids": "x"}, headers=hdrs).status_code == 400
+    assert client.post("/rules/url/bulk-action", data={"op": "enable", "ids": ""}, headers=hdrs).status_code == 400
+    assert client.post("/rules/url/bulk-action", data={"op": "enable", "ids": "x"}).status_code == 403
+
+    # 3. Security Engines, Alerts, PoW Shield, and Allowlists Blueprint checks
+    nodes_html = client.get("/nodes").get_data(as_text=True)
+    assert "openNodeMenu($event, $el)" in nodes_html
+    assert "openInspector($el.dataset.drawerUrl)" in nodes_html
+    assert "table-pin-rows" in nodes_html
+
+    alerts_html = client.get("/alerts").get_data(as_text=True)
+    assert "alertsConsole()" in alerts_html
+    assert "openMenu($event, $el)" in alerts_html
+    assert "badge-soft" in alerts_html
+    assert '?range=1h' not in alerts_html  # duplicate topbar range switcher removed on Alerts
+
+    settings_html = client.get("/settings").get_data(as_text=True)
+    assert 'hx-confirm="Remove 192.0.2.50/32 from allow?"' in settings_html
+    assert 'aria-label="Remove 192.0.2.50/32"' in settings_html
+    assert 'data-copy="192.0.2.50/32"' in settings_html
+
+    # 4. Banning an allowlisted IP emits a warning toast and surfaces Allowlisted badge in Decisions
+    cache.mark_allowlists_dirty()
+    r_shadow = client.post(
+        "/decisions?quick=1",
+        data={"target": "192.0.2.50", "action": "ban", "duration_sec": "3600"},
+        headers=hdrs,
+    )
+    assert r_shadow.status_code == 200
+    shadow_toast = json.loads(r_shadow.headers["HX-Trigger"])["showToast"]
+    assert shadow_toast["level"] == "warning"
+    assert "shadowed by Allowlist" in shadow_toast["message"]
+    dec_shadow_html = client.get("/decisions").get_data(as_text=True)
+    assert "Allowlisted" in dec_shadow_html
+
+
+

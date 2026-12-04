@@ -4,19 +4,10 @@
 {% block content %}
 <div
   class="space-y-5"
-  x-data="{
-    addRuleModal: false,
-    addRuleMode: 'form',
-    testerOpen: (function(){ try { return localStorage.getItem('fairway-rule-tester-open') === '1'; } catch(e) { return false; } })(),
-    toggleTester() {
-      this.testerOpen = !this.testerOpen;
-      try { localStorage.setItem('fairway-rule-tester-open', this.testerOpen ? '1' : '0'); } catch(e) {}
-    },
-    showHeaderTest: false,
-    newTarget: 'path',
-    newAction: 'instant_ban',
-    newBanDur: '86400'
-  }"
+  x-data="rulesConsole()"
+  @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'rules-content-wrap') onRulesSwap()"
+  @keydown.escape.window="handleEscape()"
+  @resize.window="closeRuleMenu()"
 >
   <!-- Header Actions -->
   <div class="flex flex-wrap items-center justify-between gap-3">
@@ -138,26 +129,36 @@
   {% if tab != 'yaml' %}
   <form
     id="rules-filter-form"
+    x-ref="filterForm"
     hx-get="{{ url_for('ui.partial_rules_content') }}"
     hx-target="#rules-content-wrap"
-    hx-trigger="change, keyup changed delay:250ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center gap-3"
+    hx-indicator="#rules-loading"
+    hx-trigger="change, refreshRules, keyup changed delay:250ms from:input[name='q']"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="tab" value="{{ tab }}">
-    <div class="relative flex-1 min-w-[220px]">
-      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
         type="text"
         name="q"
-        value="{{ q }}"
+        x-model="q"
         aria-label="Filter rules and scenarios"
         placeholder="{{ 'Search rules by name, pattern, host, method...' if tab == 'url_rules' else 'Search scenarios by name, kind, host, path...' }}"
-        class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
+        class="grow min-w-0"
       >
-    </div>
+      <button
+        type="button"
+        x-show="q.length > 0"
+        x-cloak
+        @click="q = ''; triggerFilter()"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        aria-label="Clear search query"
+      >{{ icon('x', 'w-3 h-3') }}</button>
+    </label>
 
     {% if tab == 'url_rules' %}
-    <select name="category" aria-label="Filter by category" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="category" x-model="categoryFilter" aria-label="Filter by category" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       <option value="">All Categories</option>
       {% for cat in categories %}
       <option value="{{ cat }}" {{ 'selected' if category_filter == cat }}>{{ cat }}</option>
@@ -165,11 +166,25 @@
     </select>
     {% endif %}
 
-    <select name="status" aria-label="Filter by status" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="status" x-model="statusFilter" aria-label="Filter by status" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       {% for val, lbl in [('all', 'All Statuses'), ('enabled', 'Enforcing'), ('dry_run', 'Dry-Run'), ('disabled', 'Disabled')] %}
       <option value="{{ val }}" {{ 'selected' if status_filter == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
+
+    <button
+      type="button"
+      x-show="hasActiveFilters"
+      x-cloak
+      @click="clearFilters()"
+      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      title="Reset filters"
+    >
+      {{ icon('x', 'w-3.5 h-3.5') }}
+      <span>Clear</span>
+    </button>
+
+    <span id="rules-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
   </form>
   {% endif %}
 
@@ -177,6 +192,95 @@
   <div id="rules-content-wrap">
     {% include 'partials/rules_content.html' %}
   </div>
+
+  <!-- Single Shared Floating URL Rule Action Menu -->
+  {% if tab == 'url_rules' %}
+  <div
+    x-show="ruleMenu.open"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    @click.outside="closeRuleMenu()"
+    class="fixed z-50 w-52"
+    :style="'top:' + ruleMenu.top + 'px; left:' + ruleMenu.left + 'px;'"
+    role="menu"
+    aria-label="URL rule actions"
+  >
+    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+      <li class="menu-title px-2 py-1">
+        <span class="font-mono text-[11px] text-base-content/75 truncate" x-text="ruleMenu.id"></span>
+      </li>
+      <li>
+        <button type="button" @click="editMenuRule()" class="gap-2">
+          {{ icon('edit', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Edit Rule (Form / YAML)</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="cloneMenuRule()" class="gap-2">
+          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Clone (Dry-Run)</span>
+        </button>
+      </li>
+      <li>
+        <a :href="alertsUrlFor(ruleMenu.id)" @click="closeRuleMenu()" class="gap-2">
+          {{ icon('alert', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>View Triggered Alerts</span>
+        </a>
+      </li>
+      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li>
+        <button type="button" @click="deleteMenuRule()" class="gap-2 text-error hover:bg-error/15">
+          {{ icon('trash', 'w-3.5 h-3.5') }}
+          <span>Delete Rule</span>
+        </button>
+      </li>
+    </ul>
+  </div>
+
+  <!-- Contextual Floating Bulk Action Bar (URL Rules) -->
+  <div
+    x-show="selectedRuleCount > 0"
+    x-cloak
+    x-transition.opacity.duration.150ms
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    role="region"
+    aria-label="Bulk URL rule actions"
+  >
+    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+      <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedRuleCount + (selectedRuleCount === 1 ? ' rule' : ' rules')"></span>
+
+      <div class="flex items-center gap-1">
+        <button type="button" :disabled="bulkBusy" @click="runBulk('enable')" class="btn btn-xs btn-success btn-soft">Enable</button>
+        <button type="button" :disabled="bulkBusy" @click="runBulk('disable')" class="btn btn-xs btn-ghost border border-base-content/15">Disable</button>
+        <button type="button" :disabled="bulkBusy" @click="runBulk('dry_run_on')" class="btn btn-xs btn-warning btn-soft">Dry-Run</button>
+        <button type="button" :disabled="bulkBusy" @click="runBulk('dry_run_off')" class="btn btn-xs btn-primary btn-soft">Enforce</button>
+      </div>
+
+      <div class="h-4 w-px bg-base-content/15 hidden sm:block"></div>
+
+      <div class="join">
+        <select
+          x-model="bulkRuleAction"
+          aria-label="Bulk rule action"
+          class="join-item select select-xs bg-base-200 border-base-content/15 text-xs font-mono w-auto"
+        >
+          <option value="instant_ban">instant_ban</option>
+          <option value="block_and_count">block_and_count</option>
+          <option value="challenge">challenge</option>
+          <option value="log_only">log_only</option>
+        </select>
+        <button type="button" :disabled="bulkBusy" @click="runBulk('set_action')" class="join-item btn btn-xs btn-ghost border border-base-content/15">Set</button>
+      </div>
+
+      <button type="button" :disabled="bulkBusy" @click="runBulk('delete')" class="btn btn-xs btn-error btn-soft gap-1">
+        {{ icon('trash', 'w-3 h-3') }}
+        <span class="hidden sm:inline">Delete</span>
+      </button>
+
+      <button type="button" @click="clearSelection()" class="btn btn-xs btn-ghost text-base-content/65 hover:text-base-content">Clear</button>
+    </div>
+  </div>
+  {% endif %}
 
   <!-- Dynamic HTMX Modal Slot (Edit URL Rule, Add/Edit Scenario, Preset Packs) -->
   <div id="rules-modal-slot"></div>
@@ -339,4 +443,270 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const __fairwayRulesInit = {{ {
+    'tab': tab,
+    'q': q,
+    'categoryFilter': category_filter,
+    'statusFilter': status_filter,
+    'bulkUrl': url_for('ui.bulk_url_rules_action'),
+    'alertsBaseUrl': url_for('ui.alerts'),
+  }|tojson }};
+
+  function rulesConsole() {
+    var savedTester = false;
+    try { savedTester = localStorage.getItem('fairway-rule-tester-open') === '1'; } catch (e) {}
+    return {
+      tab: __fairwayRulesInit.tab || 'url_rules',
+      q: __fairwayRulesInit.q || '',
+      categoryFilter: __fairwayRulesInit.categoryFilter || '',
+      statusFilter: __fairwayRulesInit.statusFilter || 'all',
+
+      addRuleModal: false,
+      addRuleMode: 'form',
+      testerOpen: savedTester,
+      showHeaderTest: false,
+      newTarget: 'path',
+      newAction: 'instant_ban',
+      newBanDur: '86400',
+
+      visibleRuleIds: [],
+      selectedRules: {},
+      lastClickedId: null,
+      bulkRuleAction: 'instant_ban',
+      bulkBusy: false,
+
+      ruleMenu: {
+        open: false,
+        top: 0,
+        left: 0,
+        id: '',
+        name: '',
+        editUrl: '',
+        cloneUrl: '',
+        deleteUrl: '',
+      },
+
+      init() {
+        this.scanVisibleRules();
+      },
+
+      toggleTester() {
+        this.testerOpen = !this.testerOpen;
+        try { localStorage.setItem('fairway-rule-tester-open', this.testerOpen ? '1' : '0'); } catch (e) {}
+      },
+
+      get hasActiveFilters() {
+        return this.q.trim() !== '' || this.categoryFilter !== '' || this.statusFilter !== 'all';
+      },
+
+      get selectedRuleCount() {
+        return Object.keys(this.selectedRules).length;
+      },
+
+      scanVisibleRules() {
+        const wrap = document.getElementById('rules-content-wrap');
+        if (!wrap) {
+          this.visibleRuleIds = [];
+          return;
+        }
+        const rows = wrap.querySelectorAll('tr[data-rule-row]');
+        const ids = [];
+        const visibleSet = new Set();
+        rows.forEach((tr) => {
+          const id = tr.dataset.ruleId;
+          if (id) {
+            ids.push(id);
+            visibleSet.add(id);
+          }
+        });
+        this.visibleRuleIds = ids;
+
+        const next = {};
+        let changed = false;
+        for (const id of Object.keys(this.selectedRules)) {
+          if (visibleSet.has(id)) next[id] = true;
+          else changed = true;
+        }
+        if (changed) this.selectedRules = next;
+      },
+
+      onRulesSwap() {
+        this.closeRuleMenu();
+        this.scanVisibleRules();
+      },
+
+      triggerFilter() {
+        if (this.$refs.filterForm && window.htmx) {
+          window.htmx.trigger(this.$refs.filterForm, 'refreshRules');
+        }
+      },
+
+      clearFilters() {
+        this.q = '';
+        this.categoryFilter = '';
+        this.statusFilter = 'all';
+        this.$nextTick(() => this.triggerFilter());
+      },
+
+      isSelected(id) {
+        return Object.prototype.hasOwnProperty.call(this.selectedRules, String(id));
+      },
+
+      isAllSelected() {
+        if (!this.visibleRuleIds.length) return false;
+        return this.visibleRuleIds.every((id) => this.isSelected(id));
+      },
+
+      isSomeSelected() {
+        const n = this.selectedRuleCount;
+        return n > 0 && n < this.visibleRuleIds.length;
+      },
+
+      toggleSelectAll(checked) {
+        if (checked) {
+          const next = {};
+          for (const id of this.visibleRuleIds) next[id] = true;
+          this.selectedRules = next;
+        } else {
+          this.selectedRules = {};
+        }
+        this.lastClickedId = null;
+      },
+
+      toggleRule(id, evt) {
+        const key = String(id);
+        const next = Object.assign({}, this.selectedRules);
+        const willSelect = !Object.prototype.hasOwnProperty.call(next, key);
+        if (evt && evt.shiftKey && this.lastClickedId !== null) {
+          const start = this.visibleRuleIds.indexOf(String(this.lastClickedId));
+          const end = this.visibleRuleIds.indexOf(key);
+          if (start !== -1 && end !== -1) {
+            const [lo, hi] = start < end ? [start, end] : [end, start];
+            for (let i = lo; i <= hi; i++) {
+              if (willSelect) next[this.visibleRuleIds[i]] = true;
+              else delete next[this.visibleRuleIds[i]];
+            }
+          }
+        } else if (willSelect) {
+          next[key] = true;
+        } else {
+          delete next[key];
+        }
+        this.selectedRules = next;
+        this.lastClickedId = key;
+      },
+
+      clearSelection() {
+        this.selectedRules = {};
+        this.lastClickedId = null;
+      },
+
+      openRuleMenu(evt, btn) {
+        const id = btn.dataset.ruleId || '';
+        if (this.ruleMenu.open && this.ruleMenu.id === id) {
+          this.closeRuleMenu();
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const menuW = 208;
+        const menuH = 190;
+        let left = rect.right - menuW;
+        if (left < 12) left = 12;
+        if (left + menuW > window.innerWidth - 12) left = window.innerWidth - menuW - 12;
+        let top = rect.bottom + 6;
+        if (top + menuH > window.innerHeight - 12) {
+          top = Math.max(12, rect.top - menuH - 6);
+        }
+        this.ruleMenu = {
+          open: true,
+          top: Math.round(top),
+          left: Math.round(left),
+          id: id,
+          name: btn.dataset.ruleName || id,
+          editUrl: btn.dataset.editUrl || '',
+          cloneUrl: btn.dataset.cloneUrl || '',
+          deleteUrl: btn.dataset.deleteUrl || '',
+        };
+      },
+
+      closeRuleMenu() {
+        this.ruleMenu.open = false;
+      },
+
+      handleEscape() {
+        if (this.ruleMenu.open) this.closeRuleMenu();
+        else if (this.addRuleModal) this.addRuleModal = false;
+        else if (this.selectedRuleCount > 0) this.clearSelection();
+      },
+
+      alertsUrlFor(ruleId) {
+        return __fairwayRulesInit.alertsBaseUrl + '?q=' + encodeURIComponent(ruleId || '');
+      },
+
+      editMenuRule() {
+        const url = this.ruleMenu.editUrl;
+        this.closeRuleMenu();
+        if (!url || !window.htmx) return;
+        window.htmx.ajax('GET', url, { target: '#rules-modal-slot' });
+      },
+
+      cloneMenuRule() {
+        const url = this.ruleMenu.cloneUrl;
+        this.closeRuleMenu();
+        if (!url || !window.htmx) return;
+        window.htmx.ajax('POST', url, {
+          target: '#rules-content-wrap',
+          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter },
+        });
+      },
+
+      deleteMenuRule() {
+        const url = this.ruleMenu.deleteUrl;
+        const name = this.ruleMenu.name;
+        this.closeRuleMenu();
+        if (!url || !window.htmx) return;
+        if (!window.confirm("Delete URL rule '" + name + "'?")) return;
+        window.htmx.ajax('DELETE', url, {
+          target: '#rules-content-wrap',
+          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter },
+        });
+      },
+
+      runBulk(op) {
+        const ids = Object.keys(this.selectedRules);
+        if (!ids.length || this.bulkBusy || !window.htmx) return;
+        if (op === 'delete') {
+          if (!window.confirm('Delete ' + ids.length + ' selected URL ' + (ids.length === 1 ? 'rule' : 'rules') + ' permanently?')) {
+            return;
+          }
+        }
+        this.bulkBusy = true;
+        Promise.resolve(
+          window.htmx.ajax('POST', __fairwayRulesInit.bulkUrl, {
+            target: '#rules-content-wrap',
+            values: {
+              op: op,
+              rule_action: this.bulkRuleAction,
+              ids: ids.join(','),
+              tab: 'url_rules',
+              q: this.q,
+              category: this.categoryFilter,
+              status: this.statusFilter,
+            },
+          })
+        )
+          .then(() => {
+            this.clearSelection();
+          })
+          .finally(() => {
+            this.bulkBusy = false;
+          });
+      },
+    };
+  }
+</script>
 {% endblock %}

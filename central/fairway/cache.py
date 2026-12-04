@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import socket
 import threading
 import time
 from typing import Union
@@ -132,28 +133,173 @@ class SyncSnapshot:
     pow_policy_count: int = 0
 
 
+def _parse_cidr_interval(raw: str) -> tuple[int, int, int] | None:
+    """Fast-path parse of an IP or CIDR string into (version, start_int, end_int)."""
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if "/" in s:
+        addr_part, pfx_part = s.split("/", 1)
+        try:
+            pfx = int(pfx_part)
+        except ValueError:
+            try:
+                net = ipaddress.ip_network(s, strict=False)
+            except ValueError:
+                return None
+            return (net.version, int(net.network_address), int(net.broadcast_address))
+    else:
+        addr_part = s
+        pfx = -1
+
+    if ":" not in addr_part:
+        try:
+            packed = socket.inet_pton(socket.AF_INET, addr_part)
+        except OSError:
+            return None
+        if pfx == -1:
+            pfx = 32
+        elif pfx < 0 or pfx > 32:
+            return None
+        val = int.from_bytes(packed, "big")
+        host_bits = 32 - pfx
+        if host_bits == 0:
+            return (4, val, val)
+        mask = (1 << host_bits) - 1
+        start = val & ~mask
+        return (4, start, start | mask)
+
+    try:
+        packed = socket.inet_pton(socket.AF_INET6, addr_part)
+    except OSError:
+        try:
+            net = ipaddress.ip_network(s, strict=False)
+        except ValueError:
+            return None
+        return (net.version, int(net.network_address), int(net.broadcast_address))
+    if pfx == -1:
+        pfx = 128
+    elif pfx < 0 or pfx > 128:
+        return None
+    val = int.from_bytes(packed, "big")
+    host_bits = 128 - pfx
+    if host_bits == 0:
+        return (6, val, val)
+    mask = (1 << host_bits) - 1
+    start = val & ~mask
+    return (6, start, start | mask)
+
+
+def _merge_intervals(ivs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort and coalesce overlapping or adjacent closed integer intervals in O(N log N)."""
+    if len(ivs) <= 1:
+        return list(ivs)
+    ivs.sort()
+    out: list[tuple[int, int]] = []
+    cur_s, cur_e = ivs[0]
+    for s, e in ivs[1:]:
+        if s <= cur_e + 1:
+            if e > cur_e:
+                cur_e = e
+        else:
+            out.append((cur_s, cur_e))
+            cur_s, cur_e = s, e
+    out.append((cur_s, cur_e))
+    return out
+
+
+def _subtract_intervals(
+    base: list[tuple[int, int]], sub: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Subtract sorted disjoint closed intervals `sub` from `base` in O(N + M) linear time."""
+    if not base or not sub:
+        return list(base)
+    out: list[tuple[int, int]] = []
+    j = 0
+    m = len(sub)
+    for s, e in base:
+        cur = s
+        while j < m and sub[j][1] < cur:
+            j += 1
+        k = j
+        while k < m and sub[k][0] <= e:
+            a, b = sub[k]
+            if a > cur:
+                out.append((cur, a - 1))
+            if b >= e:
+                cur = e + 1
+                break
+            if b + 1 > cur:
+                cur = b + 1
+            k += 1
+        if cur <= e:
+            out.append((cur, e))
+    return out
+
+
+def _intervals_to_ips_and_cidrs(
+    ivs: list[tuple[int, int]],
+    version: int,
+    ips: list[str],
+    cidrs: list[str],
+) -> None:
+    """Decompose sorted disjoint closed integer intervals directly into minimal IPs and CIDRs."""
+    max_bits = 32 if version == 4 else 128
+    addr_cls = ipaddress.IPv4Address if version == 4 else ipaddress.IPv6Address
+    for s, e in ivs:
+        while s <= e:
+            if s == e:
+                ips.append(str(addr_cls(s)))
+                break
+            tz = (s & -s).bit_length() - 1 if s > 0 else max_bits
+            span = (e - s + 1).bit_length() - 1
+            hb = tz if tz < span else span
+            if hb > max_bits:
+                hb = max_bits
+            if hb == 0:
+                ips.append(str(addr_cls(s)))
+            else:
+                cidrs.append(f"{addr_cls(s)}/{max_bits - hb}")
+            s += 1 << hb
+
+
 def _subtract_allowlist(nets: list[IPNet], allows: list[IPNet]) -> list[IPNet]:
-    """Subtract all allowlist networks from candidate block networks."""
+    """Subtract all allowlist networks from candidate block networks in O((N+M) log(N+M))."""
     if not nets or not allows:
         return nets
 
-    remaining = nets
-    for allow in allows:
-        next_remaining: list[IPNet] = []
-        for net in remaining:
-            if net.version != allow.version:
-                next_remaining.append(net)
-                continue
-            if allow.supernet_of(net):
-                continue
-            if allow.subnet_of(net):
-                next_remaining.extend(net.address_exclude(allow))
-            else:
-                next_remaining.append(net)
-        remaining = next_remaining
-        if not remaining:
-            break
-    return remaining
+    out: list[IPNet] = []
+    for version, net_cls, max_bits in (
+        (4, ipaddress.IPv4Network, 32),
+        (6, ipaddress.IPv6Network, 128),
+    ):
+        base_iv = _merge_intervals(
+            [
+                (int(n.network_address), int(n.broadcast_address))
+                for n in nets
+                if n.version == version
+            ]
+        )
+        if not base_iv:
+            continue
+        sub_iv = _merge_intervals(
+            [
+                (int(a.network_address), int(a.broadcast_address))
+                for a in allows
+                if a.version == version
+            ]
+        )
+        rem_iv = _subtract_intervals(base_iv, sub_iv)
+        for s, e in rem_iv:
+            while s <= e:
+                tz = (s & -s).bit_length() - 1 if s > 0 else max_bits
+                span = (e - s + 1).bit_length() - 1
+                hb = tz if tz < span else span
+                if hb > max_bits:
+                    hb = max_bits
+                out.append(net_cls((s, max_bits - hb), strict=False))
+                s += 1 << hb
+    return out
 
 
 class SyncCache:
@@ -185,14 +331,16 @@ class SyncCache:
 
         self._allow_v4: list[ipaddress.IPv4Network] = []
         self._allow_v6: list[ipaddress.IPv6Network] = []
+        self._allow_v4_iv: list[tuple[int, int]] = []
+        self._allow_v6_iv: list[tuple[int, int]] = []
         self._allowlist_strs: list[str] = []
         self._trusted_proxies: list[str] = []
         self._cloudflare_proxies: list[str] = []
 
-        self._bl_v4: list[ipaddress.IPv4Network] = []
-        self._bl_v6: list[ipaddress.IPv6Network] = []
-        self._bl_chal_v4: list[ipaddress.IPv4Network] = []
-        self._bl_chal_v6: list[ipaddress.IPv6Network] = []
+        self._bl_v4_iv: list[tuple[int, int]] = []
+        self._bl_v6_iv: list[tuple[int, int]] = []
+        self._bl_chal_v4_iv: list[tuple[int, int]] = []
+        self._bl_chal_v6_iv: list[tuple[int, int]] = []
         self._bl_cidr_index: BlocklistCIDRIndex | None = None
         self._bl_cidr_index_gen: int = -1
         self._feed_hits_cache_key: tuple[int, int] | None = None
@@ -290,10 +438,18 @@ class SyncCache:
 
         allow_v4 = list(ipaddress.collapse_addresses(allow_v4)) if allow_v4 else []
         allow_v6 = list(ipaddress.collapse_addresses(allow_v6)) if allow_v6 else []
+        allow_v4_iv = _merge_intervals(
+            [(int(n.network_address), int(n.broadcast_address)) for n in allow_v4]
+        )
+        allow_v6_iv = _merge_intervals(
+            [(int(n.network_address), int(n.broadcast_address)) for n in allow_v6]
+        )
 
         with self._state_lock:
             self._allow_v4 = allow_v4
             self._allow_v6 = allow_v6
+            self._allow_v4_iv = allow_v4_iv
+            self._allow_v6_iv = allow_v6_iv
             self._allowlist_strs = sorted(set(allowlist_strs))
             self._trusted_proxies = sorted(set(trusted_proxies))
             self._cloudflare_proxies = sorted(set(cloudflare_proxies))
@@ -437,42 +593,39 @@ class SyncCache:
     def _load_collapsed_blocklists(
         self,
     ) -> tuple[
-        list[ipaddress.IPv4Network],
-        list[ipaddress.IPv6Network],
-        list[ipaddress.IPv4Network],
-        list[ipaddress.IPv6Network],
+        list[tuple[int, int]],
+        list[tuple[int, int]],
+        list[tuple[int, int]],
+        list[tuple[int, int]],
     ]:
         with self._db.fairway_session() as session:
             bl_rows = session.execute(
                 select(BlocklistEntry.target, Blocklist.action)
                 .join(Blocklist, Blocklist.id == BlocklistEntry.blocklist_id)
                 .where(Blocklist.enabled == 1)
-            ).mappings().all()
+            ).all()
 
-        bl_v4: list[ipaddress.IPv4Network] = []
-        bl_v6: list[ipaddress.IPv6Network] = []
-        chal_v4: list[ipaddress.IPv4Network] = []
-        chal_v6: list[ipaddress.IPv6Network] = []
-        for row in bl_rows:
-            try:
-                net = ipaddress.ip_network(row["target"], strict=False)
-            except ValueError:
+        bl_v4: list[tuple[int, int]] = []
+        bl_v6: list[tuple[int, int]] = []
+        chal_v4: list[tuple[int, int]] = []
+        chal_v6: list[tuple[int, int]] = []
+        for target, raw_action in bl_rows:
+            parsed = _parse_cidr_interval(target)
+            if parsed is None:
                 continue
-            is_challenge = (row["action"] or "ban") == "challenge"
-            if net.version == 4:
-                (chal_v4 if is_challenge else bl_v4).append(net)
+            ver, start, end = parsed
+            is_challenge = (raw_action or "ban") == "challenge"
+            if ver == 4:
+                (chal_v4 if is_challenge else bl_v4).append((start, end))
             else:
-                (chal_v6 if is_challenge else bl_v6).append(net)
+                (chal_v6 if is_challenge else bl_v6).append((start, end))
 
-        if bl_v4:
-            bl_v4 = list(ipaddress.collapse_addresses(bl_v4))
-        if bl_v6:
-            bl_v6 = list(ipaddress.collapse_addresses(bl_v6))
-        if chal_v4:
-            chal_v4 = list(ipaddress.collapse_addresses(chal_v4))
-        if chal_v6:
-            chal_v6 = list(ipaddress.collapse_addresses(chal_v6))
-        return bl_v4, bl_v6, chal_v4, chal_v6
+        return (
+            _merge_intervals(bl_v4),
+            _merge_intervals(bl_v6),
+            _merge_intervals(chal_v4),
+            _merge_intervals(chal_v6),
+        )
 
     def _ensure_blocklists_fresh(self, remote_gen: int | None = None) -> None:
         gen = self._read_gen("blocklists") if remote_gen is None else remote_gen
@@ -481,10 +634,10 @@ class SyncCache:
                 return
         bl_v4, bl_v6, chal_v4, chal_v6 = self._load_collapsed_blocklists()
         with self._state_lock:
-            self._bl_v4 = bl_v4
-            self._bl_v6 = bl_v6
-            self._bl_chal_v4 = chal_v4
-            self._bl_chal_v6 = chal_v6
+            self._bl_v4_iv = bl_v4
+            self._bl_v6_iv = bl_v6
+            self._bl_chal_v4_iv = chal_v4
+            self._bl_chal_v6_iv = chal_v6
             self._local_blocklists_gen = gen
 
     def _load_shared_snapshot(self, expected_snapshot_gen: int) -> SyncSnapshot | None:
@@ -552,17 +705,17 @@ class SyncCache:
                 self._ensure_blocklists_fresh(gens["blocklists"])
 
                 with self._state_lock:
-                    allow_v4 = list(self._allow_v4)
-                    allow_v6 = list(self._allow_v6)
+                    allow_v4_iv = list(self._allow_v4_iv)
+                    allow_v6_iv = list(self._allow_v6_iv)
                     allowlist_strs = list(self._allowlist_strs)
                     trusted_proxies = list(self._trusted_proxies)
                     cloudflare_proxies = list(self._cloudflare_proxies)
                     sync_url_rules = list(self._sync_url_rules)
                     sync_pow = dict(self._sync_pow)
-                    cand_v4 = list(self._bl_v4)
-                    cand_v6 = list(self._bl_v6)
-                    cand_chal_v4 = list(self._bl_chal_v4)
-                    cand_chal_v6 = list(self._bl_chal_v6)
+                    cand_v4_iv = list(self._bl_v4_iv)
+                    cand_v6_iv = list(self._bl_v6_iv)
+                    cand_chal_v4_iv = list(self._bl_chal_v4_iv)
+                    cand_chal_v6_iv = list(self._bl_chal_v6_iv)
 
                 now = int(time.time())
                 with self._db.fairway_session() as session:
@@ -571,74 +724,61 @@ class SyncCache:
                             Decision.action.in_(("ban", "challenge")),
                             or_(Decision.expires_at == 0, Decision.expires_at > now),
                         )
-                    ).mappings().all()
+                    ).all()
 
-                for row in dec_rows:
-                    try:
-                        net = ipaddress.ip_network(row["target"], strict=False)
-                    except ValueError:
+                has_dec_v4 = has_dec_v6 = has_dec_chal_v4 = has_dec_chal_v6 = False
+                for target, dec_action in dec_rows:
+                    parsed = _parse_cidr_interval(target)
+                    if parsed is None:
                         continue
-                    is_challenge = row["action"] == "challenge"
-                    if net.version == 4:
-                        (cand_chal_v4 if is_challenge else cand_v4).append(net)
+                    ver, start, end = parsed
+                    is_challenge = dec_action == "challenge"
+                    if ver == 4:
+                        if is_challenge:
+                            cand_chal_v4_iv.append((start, end))
+                            has_dec_chal_v4 = True
+                        else:
+                            cand_v4_iv.append((start, end))
+                            has_dec_v4 = True
                     else:
-                        (cand_chal_v6 if is_challenge else cand_v6).append(net)
+                        if is_challenge:
+                            cand_chal_v6_iv.append((start, end))
+                            has_dec_chal_v6 = True
+                        else:
+                            cand_v6_iv.append((start, end))
+                            has_dec_v6 = True
 
-                if cand_v4:
-                    cand_v4 = list(ipaddress.collapse_addresses(cand_v4))
-                    cand_v4 = _subtract_allowlist(cand_v4, allow_v4)
-                    cand_v4 = list(ipaddress.collapse_addresses(cand_v4)) if cand_v4 else []
-                if cand_v6:
-                    cand_v6 = list(ipaddress.collapse_addresses(cand_v6))
-                    cand_v6 = _subtract_allowlist(cand_v6, allow_v6)
-                    cand_v6 = list(ipaddress.collapse_addresses(cand_v6)) if cand_v6 else []
+                if cand_v4_iv:
+                    if has_dec_v4:
+                        cand_v4_iv = _merge_intervals(cand_v4_iv)
+                    cand_v4_iv = _subtract_intervals(cand_v4_iv, allow_v4_iv)
+                if cand_v6_iv:
+                    if has_dec_v6:
+                        cand_v6_iv = _merge_intervals(cand_v6_iv)
+                    cand_v6_iv = _subtract_intervals(cand_v6_iv, allow_v6_iv)
 
-                if cand_chal_v4:
-                    cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4))
-                    cand_chal_v4 = _subtract_allowlist(cand_chal_v4, allow_v4)
-                    if cand_chal_v4 and cand_v4:
-                        cand_chal_v4 = _subtract_allowlist(cand_chal_v4, cand_v4)
-                    cand_chal_v4 = (
-                        list(ipaddress.collapse_addresses(cand_chal_v4))
-                        if cand_chal_v4
-                        else []
-                    )
-                if cand_chal_v6:
-                    cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6))
-                    cand_chal_v6 = _subtract_allowlist(cand_chal_v6, allow_v6)
-                    if cand_chal_v6 and cand_v6:
-                        cand_chal_v6 = _subtract_allowlist(cand_chal_v6, cand_v6)
-                    cand_chal_v6 = (
-                        list(ipaddress.collapse_addresses(cand_chal_v6))
-                        if cand_chal_v6
-                        else []
-                    )
+                if cand_chal_v4_iv:
+                    if has_dec_chal_v4:
+                        cand_chal_v4_iv = _merge_intervals(cand_chal_v4_iv)
+                    cand_chal_v4_iv = _subtract_intervals(cand_chal_v4_iv, allow_v4_iv)
+                    if cand_chal_v4_iv and cand_v4_iv:
+                        cand_chal_v4_iv = _subtract_intervals(cand_chal_v4_iv, cand_v4_iv)
+                if cand_chal_v6_iv:
+                    if has_dec_chal_v6:
+                        cand_chal_v6_iv = _merge_intervals(cand_chal_v6_iv)
+                    cand_chal_v6_iv = _subtract_intervals(cand_chal_v6_iv, allow_v6_iv)
+                    if cand_chal_v6_iv and cand_v6_iv:
+                        cand_chal_v6_iv = _subtract_intervals(cand_chal_v6_iv, cand_v6_iv)
 
                 ips: list[str] = []
                 cidrs: list[str] = []
-                for net in cand_v4:
-                    if net.prefixlen == 32:
-                        ips.append(str(net.network_address))
-                    else:
-                        cidrs.append(str(net))
-                for net in cand_v6:
-                    if net.prefixlen == 128:
-                        ips.append(str(net.network_address))
-                    else:
-                        cidrs.append(str(net))
+                _intervals_to_ips_and_cidrs(cand_v4_iv, 4, ips, cidrs)
+                _intervals_to_ips_and_cidrs(cand_v6_iv, 6, ips, cidrs)
 
                 challenge_ips: list[str] = []
                 challenge_cidrs: list[str] = []
-                for net in cand_chal_v4:
-                    if net.prefixlen == 32:
-                        challenge_ips.append(str(net.network_address))
-                    else:
-                        challenge_cidrs.append(str(net))
-                for net in cand_chal_v6:
-                    if net.prefixlen == 128:
-                        challenge_ips.append(str(net.network_address))
-                    else:
-                        challenge_cidrs.append(str(net))
+                _intervals_to_ips_and_cidrs(cand_chal_v4_iv, 4, challenge_ips, challenge_cidrs)
+                _intervals_to_ips_and_cidrs(cand_chal_v6_iv, 6, challenge_ips, challenge_cidrs)
 
                 body_core = {
                     "trusted_proxies": trusted_proxies,

@@ -70,7 +70,7 @@ func (a *App) Provision(ctx caddy.Context) error {
 	a.dataDir = caddy.AppDataDir()
 	_, a.caddyVersion = caddy.Version()
 	a.httpClient = &http.Client{
-		Timeout: 15 * time.Second,
+		Timeout: 30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

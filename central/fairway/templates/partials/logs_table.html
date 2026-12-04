@@ -1,91 +1,229 @@
 {% from 'partials/_icons.html' import icon %}
 <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
   {% if logs %}
-  <div class="overflow-x-auto">
-    <table class="table table-xs w-full">
+  <!-- Result Count & Interaction Hint Bar -->
+  <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="flex items-center gap-2">
+      <span class="font-mono tabular-nums text-base-content/75">
+        Showing {{ logs_count }}{{ '+' if has_more else '' }} {{ 'latest log' if logs_count == 1 else 'latest logs' }}
+      </span>
+      {% if has_filters %}
+      <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
+      {% endif %}
+    </div>
+    <span class="text-[11px] text-base-content/55 hidden md:inline">
+      Click any row to inspect UA &amp; rule · Shift+click checkboxes for range select
+    </span>
+  </div>
+
+  <!-- Scrollable Table with Sticky Header -->
+  <div
+    class="overflow-x-auto max-h-[calc(100vh-16rem)] overflow-y-auto"
+    @scroll.passive="closeMenu()"
+  >
+    <table class="table table-xs table-pin-rows w-full">
       <thead>
-        <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+        <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+          <th class="w-8 pr-1">
+            <input
+              type="checkbox"
+              aria-label="Select all visible logs"
+              class="checkbox checkbox-xs checkbox-primary"
+              :checked="isAllSelected()"
+              x-effect="$el.indeterminate = isSomeSelected()"
+              @change="toggleSelectAll($el.checked)"
+            >
+          </th>
           <th>Time</th>
-          <th>Node / Host</th>
+          <th>Host / Node</th>
           <th>Client IP</th>
           <th>Request</th>
           <th>Status</th>
           <th>Action</th>
           <th>Ref ID</th>
-          <th class="text-right">Quick</th>
+          <th class="text-right w-10">
+            <span class="sr-only">Actions</span>
+          </th>
         </tr>
       </thead>
       <tbody class="divide-y divide-base-content/5">
         {% for row in logs %}
-        <tr class="hover:bg-base-200/40 group">
-          <td class="font-mono tabular-nums text-[11px] text-base-content/60 whitespace-nowrap" title="{{ row.ts|fmt_utc }}">{{ row.ts|fmt_ts }}</td>
-          <td class="whitespace-nowrap">
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ row.node_name }}</span>
-            <span class="font-mono tabular-nums text-[11px] text-base-content/70 ml-1">{{ row.host or '-' }}</span>
+        {% set full_path = row.path ~ ('?' ~ row.query if row.query else '') %}
+        <tr
+          data-log-row
+          data-log-id="{{ row.id }}"
+          data-log-ip="{{ row.ip }}"
+          @click="toggleExpand({{ row.id }})"
+          class="cursor-pointer transition-colors hover:bg-base-200/45"
+          :class="{
+            'bg-primary/10': isSelected('{{ row.id }}'),
+            'bg-base-200/60': expandedId === {{ row.id }} && !isSelected('{{ row.id }}')
+          }"
+        >
+          <td class="w-8 pr-1" @click.stop>
+            <input
+              type="checkbox"
+              data-log-id="{{ row.id }}"
+              data-log-ip="{{ row.ip }}"
+              aria-label="Select log {{ row.id }} from {{ row.ip }}"
+              class="checkbox checkbox-xs checkbox-primary"
+              :checked="isSelected('{{ row.id }}')"
+              @click="toggleRow($el.dataset.logId, $el.dataset.logIp, $event)"
+            >
+          </td>
+          <td class="font-mono tabular-nums text-[11px] text-base-content/70 whitespace-nowrap" title="{{ row.ts|fmt_utc }}">
+            <div class="flex items-center gap-1">
+              <span
+                class="text-base-content/40 transition-transform duration-150 inline-flex"
+                :class="expandedId === {{ row.id }} ? 'rotate-180 text-primary' : ''"
+              >{{ icon('chevron-down', 'w-3 h-3') }}</span>
+              <span>{{ row.ts|fmt_ts }}</span>
+            </div>
           </td>
           <td class="whitespace-nowrap">
+            <div class="font-mono text-xs text-base-content/90 truncate max-w-[180px]" title="{{ row.host or '-' }}">{{ row.host or '-' }}</div>
+            <div class="font-mono text-[11px] text-base-content/55 truncate max-w-[180px]">{{ row.node_name }}</div>
+          </td>
+          <td class="whitespace-nowrap" @click.stop>
             <span class="mr-1">{{ row.country|country_flag }}</span>
-            <a href="{{ url_for('ui.logs', q=row.ip) }}" class="font-mono tabular-nums text-xs hover:text-primary">{{ row.ip }}</a>
+            <button
+              type="button"
+              data-ip="{{ row.ip }}"
+              @click="filterByIp($el.dataset.ip)"
+              class="font-mono tabular-nums text-xs hover:text-primary hover:underline cursor-pointer"
+              title="Filter logs by {{ row.ip }}"
+            >{{ row.ip }}</button>
           </td>
-          <td class="max-w-[360px]">
+          <td class="max-w-[440px]">
             <div class="flex items-center gap-1.5 min-w-0">
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-primary/15 text-primary border border-primary/20 shrink-0">{{ row.method }}</span>
-              <span class="font-mono tabular-nums text-xs truncate" title="{{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}">
-                {{ row.path }}{% if row.query %}?{{ row.query }}{% endif %}
+              <span class="badge badge-xs badge-soft badge-primary font-mono font-semibold shrink-0">{{ row.method }}</span>
+              <span class="font-mono tabular-nums text-xs truncate" title="{{ full_path }}">
+                {{ full_path }}
               </span>
             </div>
           </td>
           <td class="whitespace-nowrap">
             {% set st = row.status %}
-            <span class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded border {{ 'bg-error/15 text-error border-error/25' if st >= 500 or st == 403 else ('bg-warning/15 text-warning border-warning/25' if st >= 400 else 'bg-success/15 text-success border-success/25') }}">
+            <span class="badge badge-xs badge-soft font-mono tabular-nums {{ 'badge-error' if st >= 500 or st == 403 else ('badge-warning' if st >= 400 else 'badge-success') }}">
               {{ st }}
             </span>
-            <span class="font-mono tabular-nums text-[10px] text-base-content/45 ml-1">{{ row.latency_ms }}ms</span>
+            <span class="font-mono tabular-nums text-[11px] text-base-content/55 ml-1">{{ row.latency_ms }}ms</span>
           </td>
           <td class="whitespace-nowrap">
             {% if row.action == 'blocked' %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-error/15 text-error border border-error/25">blocked</span>
+              <span class="badge badge-xs badge-soft badge-error">blocked</span>
             {% elif row.action == 'challenge_issued' %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-info/15 text-info border border-info/25">pow_issued</span>
+              <span class="badge badge-xs badge-soft badge-info">pow_issued</span>
             {% elif row.action == 'challenge_passed' %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-success/15 text-success border border-success/25">pow_passed</span>
+              <span class="badge badge-xs badge-soft badge-success">pow_passed</span>
             {% elif row.action == 'challenge_failed' %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-error/15 text-error border border-error/25">pow_failed</span>
+              <span class="badge badge-xs badge-soft badge-error">pow_failed</span>
             {% elif row.action.startswith('dry_run') %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-warning/15 text-warning border border-warning/25">{{ row.action }}</span>
+              <span class="badge badge-xs badge-soft badge-warning">{{ row.action }}</span>
             {% else %}
-              <span class="px-2 py-0.5 rounded-full text-[10px] bg-base-200 text-base-content/65">allow</span>
+              <span class="badge badge-xs badge-ghost text-base-content/70">allow</span>
             {% endif %}
           </td>
-          <td class="whitespace-nowrap">
+          <td class="whitespace-nowrap" @click.stop>
             {% if row.ref_id %}
-            <button type="button" data-copy="{{ row.ref_id }}" onclick="copyText(this.dataset.copy, this)" class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40">{{ row.ref_id }}</button>
+            <button
+              type="button"
+              data-copy="{{ row.ref_id }}"
+              onclick="copyText(this.dataset.copy, this)"
+              class="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 hover:border-primary/40"
+              title="Copy Reference ID"
+            >{{ row.ref_id }}</button>
             {% else %}
-            <span class="text-base-content/30">-</span>
+            <span class="text-base-content/35">-</span>
             {% endif %}
           </td>
-          <td class="text-right whitespace-nowrap">
-            <div class="inline-flex items-center gap-1 opacity-75 group-hover:opacity-100">
-              <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
-                <input type="hidden" name="target" value="{{ row.ip }}">
-                <input type="hidden" name="action" value="ban">
-                <input type="hidden" name="duration_sec" value="86400">
-                <input type="hidden" name="reason" value="Banned from access logs">
-                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-error hover:bg-error/15" title="Ban IP 24h">Ban</button>
-              </form>
-              <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
-                <input type="hidden" name="target" value="{{ row.ip }}">
-                <input type="hidden" name="action" value="challenge">
-                <input type="hidden" name="duration_sec" value="86400">
-                <input type="hidden" name="reason" value="PoW challenged from access logs">
-                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-info hover:bg-info/15" title="PoW Challenge IP 24h">PoW</button>
-              </form>
-              <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" class="inline">
-                <input type="hidden" name="cidr" value="{{ row.ip }}">
-                <input type="hidden" name="kind" value="allow">
-                <input type="hidden" name="note" value="Allowlisted from access logs">
-                <button type="submit" class="btn btn-ghost btn-xs text-[10px] text-success hover:bg-success/15" title="Allowlist IP">Allow</button>
-              </form>
+          <td class="text-right whitespace-nowrap" @click.stop>
+            <button
+              type="button"
+              data-log-id="{{ row.id }}"
+              data-log-ip="{{ row.ip }}"
+              data-log-status="{{ row.status }}"
+              @click="openRowMenu($event, $el)"
+              class="btn btn-ghost btn-xs btn-square text-base-content/70 hover:text-base-content"
+              :class="menu.open && menu.id === {{ row.id }} ? 'bg-base-200 text-primary' : ''"
+              aria-label="Actions for {{ row.ip }}"
+              aria-haspopup="menu"
+              :aria-expanded="menu.open && menu.id === {{ row.id }}"
+              title="Quick actions"
+            >
+              {{ icon('more-horizontal', 'w-4 h-4') }}
+            </button>
+          </td>
+        </tr>
+
+        <!-- Expandable Row Detail Drawer (UA, Rule ID, Full Request, Metadata) -->
+        <tr x-show="expandedId === {{ row.id }}" x-cloak class="bg-base-200/45 hover:bg-base-200/45">
+          <td colspan="9" class="px-4 py-3 border-t border-base-content/10">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+              <div class="lg:col-span-6 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">User-Agent</span>
+                  {% if row.ua %}
+                  <button
+                    type="button"
+                    data-copy="{{ row.ua }}"
+                    onclick="copyText(this.dataset.copy, this)"
+                    class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-[10px] text-base-content/60"
+                  >Copy UA</button>
+                  {% endif %}
+                </div>
+                <div class="p-2 rounded-lg bg-base-100 border border-base-content/10 font-mono text-[11px] break-all text-base-content/85">
+                  {{ row.ua or '(empty)' }}
+                </div>
+              </div>
+
+              <div class="lg:col-span-6 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Full Request</span>
+                  <button
+                    type="button"
+                    data-copy="{{ row.method }} {{ row.host }}{{ full_path }}"
+                    onclick="copyText(this.dataset.copy, this)"
+                    class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-[10px] text-base-content/60"
+                  >Copy Request</button>
+                </div>
+                <div class="p-2 rounded-lg bg-base-100 border border-base-content/10 font-mono text-[11px] break-all text-base-content/85">
+                  <span class="font-semibold text-primary">{{ row.method }}</span> {{ row.host }}{{ full_path }}
+                </div>
+              </div>
+
+              <div class="lg:col-span-12 flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-[11px] text-base-content/70">
+                <div class="flex items-center gap-1.5">
+                  <span class="uppercase tracking-wider text-base-content/50">Rule ID:</span>
+                  {% if row.rule_id %}
+                  <a
+                    href="{{ url_for('ui.rules') }}"
+                    class="badge badge-xs badge-soft badge-secondary font-mono hover:underline"
+                    title="View rules and scenarios"
+                  >{{ row.rule_id }}</a>
+                  {% else %}
+                  <span class="font-mono text-base-content/45">none</span>
+                  {% endif %}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="uppercase tracking-wider text-base-content/50">UTC:</span>
+                  <span class="font-mono tabular-nums">{{ row.ts|fmt_utc }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="uppercase tracking-wider text-base-content/50">Node:</span>
+                  <span class="font-mono">{{ row.node_name }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="uppercase tracking-wider text-base-content/50">Latency:</span>
+                  <span class="font-mono tabular-nums">{{ row.latency_ms }}ms</span>
+                </div>
+                {% if row.ref_id %}
+                <div class="flex items-center gap-1.5">
+                  <span class="uppercase tracking-wider text-base-content/50">Ref ID:</span>
+                  <span class="font-mono tabular-nums">{{ row.ref_id }}</span>
+                </div>
+                {% endif %}
+              </div>
             </div>
           </td>
         </tr>
@@ -99,7 +237,10 @@
       {{ icon('terminal', 'w-6 h-6') }}
     </div>
     <h3 class="text-sm font-semibold">No access logs recorded</h3>
-    <p class="text-xs text-base-content/55 max-w-md mx-auto">Edge Caddy nodes flush gzipped request metadata every 5 seconds. Send traffic through an enrolled node or adjust your filters.</p>
+    <p class="text-xs text-base-content/60 max-w-md mx-auto">Edge Caddy nodes flush gzipped request metadata every 5 seconds. Send traffic through an enrolled node or adjust your filters.</p>
+    {% if has_filters %}
+    <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
+    {% endif %}
   </div>
   {% endif %}
 </div>

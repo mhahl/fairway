@@ -67,7 +67,7 @@
 
         <!-- Right Controls -->
         <div class="flex items-center gap-2 shrink-0">
-          {% if page in ('overview', 'alerts') %}
+          {% if page == 'overview' %}
           <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 hidden sm:inline-flex">
             {% for rk in ('1h', '24h', '7d') %}
             <a

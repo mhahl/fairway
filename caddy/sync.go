@@ -188,7 +188,7 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 		return http.StatusUnauthorized, errors.New("no node credentials")
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, a.cfg.CentralURL+"/api/v1/sync", nil)

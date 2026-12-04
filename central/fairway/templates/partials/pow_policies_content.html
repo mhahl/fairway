@@ -73,82 +73,93 @@
 {% else %}
 <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
   {% if policies %}
-  <div class="overflow-x-auto">
-    <table class="table table-sm w-full">
+  <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <span class="font-mono tabular-nums text-base-content/75">
+      Showing {{ policies|length }} PoW Shield {{ 'policy' if policies|length == 1 else 'policies' }}
+    </span>
+    <span class="text-[11px] text-base-content/55 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
+  </div>
+  <div class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto">
+    <table class="table table-sm table-pin-rows w-full">
       <thead>
-        <tr class="bg-base-200/80 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/50">
+        <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
           <th>Policy</th>
           <th>Difficulty</th>
           <th>Host Scope</th>
           <th>Exemptions</th>
-          <th>Mode</th>
+          <th>Dry-Run</th>
+          <th>Enabled</th>
           <th class="text-right">Actions</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-base-content/5">
         {% for p in policies %}
-        <tr class="hover:bg-base-200/40 {{ 'opacity-75' if not p.enabled }}">
+        <tr class="hover:bg-base-200/45 transition-colors {{ 'opacity-60' if not p.enabled }}">
           <td>
             <div class="font-semibold text-xs">{{ p.name }}</div>
             <div class="flex items-center gap-1.5 mt-1">
-              <span class="font-mono text-[10px] text-base-content/50">{{ p.id }}</span>
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10 text-base-content/60">
+              <span class="font-mono text-[10px] text-base-content/55">{{ p.id }}</span>
+              <span class="badge badge-xs badge-ghost font-mono text-[10px]">
                 {{ 'exact' if p.specificity == 'exact' else ('wildcard' if p.specificity == 'wildcard' else 'catch-all') }}
               </span>
             </div>
           </td>
           <td class="whitespace-nowrap">
-            <span class="px-2 py-0.5 rounded-full text-xs font-mono tabular-nums bg-info/15 text-info border border-info/25">D{{ p.difficulty }}</span>
+            <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">D{{ p.difficulty }}</span>
           </td>
           <td>
             <div class="flex flex-wrap items-center gap-1">
               {% if p.include_hosts %}
                 {% for h in p.include_hosts %}
-                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">{{ h }}</span>
+                <span class="badge badge-xs badge-soft badge-primary font-mono">{{ h }}</span>
                 {% endfor %}
               {% else %}
-                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10 text-base-content/70">* (all hosts)</span>
+                <span class="badge badge-xs badge-ghost font-mono">* (all hosts)</span>
               {% endif %}
               {% if p.exclude_hosts %}
                 {% for eh in p.exclude_hosts %}
-                <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-error/15 text-error border border-error/25" title="Excluded host">!{{ eh }}</span>
+                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded host">!{{ eh }}</span>
                 {% endfor %}
               {% endif %}
             </div>
           </td>
           <td>
-            <div class="flex flex-wrap items-center gap-1 text-[11px] text-base-content/65">
+            <div class="flex flex-wrap items-center gap-1">
               {% if p.exempt_static_assets %}
-              <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">static</span>
+              <span class="badge badge-xs badge-ghost">static</span>
               {% endif %}
               {% for ep in p.exempt_paths[:4] %}
-              <span class="font-mono px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">{{ ep }}</span>
+              <span class="badge badge-xs badge-ghost font-mono">{{ ep }}</span>
               {% endfor %}
               {% if p.exempt_paths|length > 4 %}
-              <span class="font-mono text-[10px] text-base-content/45">+{{ p.exempt_paths|length - 4 }} paths</span>
+              <span class="badge badge-xs badge-ghost font-mono text-base-content/55">+{{ p.exempt_paths|length - 4 }} paths</span>
               {% endif %}
               {% if p.exempt_user_agents %}
-              <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">{{ p.exempt_user_agents|length }} UA</span>
+              <span class="badge badge-xs badge-ghost">{{ p.exempt_user_agents|length }} UA</span>
               {% endif %}
             </div>
           </td>
           <td class="whitespace-nowrap">
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
-                hx-vals='{"toggle": "enabled"}'
-                hx-target="#pow-policies-wrap"
-                class="btn btn-xs {{ 'btn-success' if p.enabled else 'btn-ghost border border-base-content/15' }}"
-              >{{ 'ON' if p.enabled else 'OFF' }}</button>
-              <button
-                type="button"
-                hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
-                hx-vals='{"toggle": "dry_run"}'
-                hx-target="#pow-policies-wrap"
-                class="btn btn-xs {{ 'bg-warning/15 text-warning border border-warning/25' if p.dry_run else 'btn-ghost border border-base-content/15' }}"
-              >Dry-Run</button>
-            </div>
+            <input
+              type="checkbox"
+              aria-label="Dry-run mode for {{ p.name }}"
+              hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
+              hx-vals='{"toggle": "dry_run"}'
+              hx-target="#pow-policies-wrap"
+              class="toggle toggle-xs toggle-warning"
+              {{ 'checked' if p.dry_run }}
+            >
+          </td>
+          <td class="whitespace-nowrap">
+            <input
+              type="checkbox"
+              aria-label="Enable {{ p.name }}"
+              hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
+              hx-vals='{"toggle": "enabled"}'
+              hx-target="#pow-policies-wrap"
+              class="toggle toggle-xs toggle-primary"
+              {{ 'checked' if p.enabled }}
+            >
           </td>
           <td class="text-right whitespace-nowrap">
             <div class="inline-flex items-center gap-1">
@@ -156,7 +167,8 @@
                 type="button"
                 hx-get="{{ url_for('ui.partial_edit_pow_policy_modal', policy_id=p.id) }}"
                 hx-target="#pow-modal-slot"
-                class="btn btn-xs btn-ghost border border-base-content/15"
+                class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
+                aria-label="Edit policy {{ p.name }}"
                 title="Edit Policy"
               >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
               <button
@@ -164,7 +176,8 @@
                 hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id) }}"
                 hx-target="#pow-policies-wrap"
                 hx-confirm="Delete PoW Shield policy '{{ p.name }}'?"
-                class="btn btn-xs btn-ghost border border-base-content/15 hover:text-error"
+                class="btn btn-xs btn-ghost btn-square text-base-content/55 hover:text-error"
+                aria-label="Delete policy {{ p.name }}"
                 title="Delete Policy"
               >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
             </div>

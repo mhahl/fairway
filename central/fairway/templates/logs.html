@@ -4,54 +4,63 @@
 {% block content %}
 <div
   class="space-y-4"
-  x-data="{
-    live: {{ 'true' if live else 'false' }},
-    init() {
-      window.__fairwayLogsLive = this.live;
-      this.$watch('live', v => { window.__fairwayLogsLive = !!v; });
-    }
-  }"
+  x-data="logsConsole()"
+  @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'logs-table-wrap') onTableSwap()"
+  @keydown.escape.window="handleEscape()"
+  @resize.window="closeMenu()"
 >
+  <!-- Blueprint Filter Bar -->
   <form
     id="logs-filter"
+    x-ref="filterForm"
     hx-get="{{ url_for('ui.partial_logs_table') }}"
     hx-target="#logs-table-wrap"
-    hx-trigger="change, keyup changed delay:300ms from:input[name='q'], every 5s[window.__fairwayLogsLive === true]"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3.5 flex flex-wrap items-center gap-3"
+    hx-indicator="#logs-loading"
+    hx-trigger="change, refreshLogs, keyup changed delay:300ms from:input[name='q'], every 5s[window.__fairwayLogsLive === true]"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
-    <div class="relative flex-1 min-w-[220px]">
-      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">{{ icon('search', 'w-4 h-4') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
         type="text"
         name="q"
-        value="{{ q }}"
+        x-model="q"
         aria-label="Search access logs by IP, path, query, host, or reference ID"
         placeholder="Search IP, path, query, host, or fw-... Ref ID"
-        class="input input-sm w-full pl-9 bg-base-200 border border-base-content/10 font-mono text-xs"
+        class="grow min-w-0"
       >
-    </div>
+      <button
+        type="button"
+        x-show="q.length > 0"
+        x-cloak
+        @click="q = ''; triggerFilter()"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        aria-label="Clear search query"
+        title="Clear search"
+      >{{ icon('x', 'w-3 h-3') }}</button>
+    </label>
 
-    <select name="host" aria-label="Filter by host" class="select select-sm bg-base-200 border border-base-content/10 text-xs font-mono">
+    <select name="host" x-model="host" aria-label="Filter by host" class="select select-sm bg-base-200 border-base-content/10 text-xs font-mono w-auto max-w-[190px]">
       <option value="">All Hosts</option>
       {% for h in hosts %}
       <option value="{{ h }}" {{ 'selected' if selected_host == h }}>{{ h }}</option>
       {% endfor %}
     </select>
 
-    <select name="node" aria-label="Filter by node" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="node" x-model="node" aria-label="Filter by node" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto max-w-[160px]">
       <option value="">All Nodes</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="status" x-model="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       {% for val, lbl in [('all', 'All Statuses'), ('2xx', '2xx OK'), ('4xx', '4xx Client'), ('403', '403 Forbidden'), ('5xx', '5xx Server')] %}
       <option value="{{ val }}" {{ 'selected' if status_grp == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
 
-    <select name="action" aria-label="Filter by action" class="select select-sm bg-base-200 border border-base-content/10 text-xs">
+    <select name="action" x-model="action" aria-label="Filter by action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       {% for val, lbl in [
         ('all', 'All Actions'),
         ('blocked', 'Blocked'),
@@ -65,15 +74,538 @@
       {% endfor %}
     </select>
 
-    <label class="label cursor-pointer gap-2 py-0 px-2 rounded-lg bg-base-200 border border-base-content/10">
-      <span class="w-2 h-2 rounded-full" :class="live ? 'bg-success animate-ping' : 'bg-base-content/30'"></span>
-      <input type="checkbox" name="live" value="1" x-model="live" @change="window.__fairwayLogsLive = $el.checked" class="toggle toggle-xs toggle-success">
-      <span class="text-xs font-medium">Live Tail (5s)</span>
-    </label>
+    <button
+      type="button"
+      x-show="hasActiveFilters"
+      x-cloak
+      @click="clearFilters()"
+      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      title="Reset all filters"
+    >
+      {{ icon('x', 'w-3.5 h-3.5') }}
+      <span>Clear</span>
+    </button>
+
+    <div class="flex items-center gap-2 ml-auto">
+      <label
+        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8"
+        :title="livePaused && live ? 'Live Tail paused while selecting rows or using row menu' : 'Auto-refresh logs every 5 seconds'"
+      >
+        <span class="relative flex h-2 w-2">
+          <span
+            x-show="live && !livePaused"
+            class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"
+          ></span>
+          <span
+            class="relative inline-flex rounded-full h-2 w-2"
+            :class="live ? (livePaused ? 'bg-warning' : 'bg-success') : 'bg-base-content/30'"
+          ></span>
+        </span>
+        <input
+          type="checkbox"
+          name="live"
+          value="1"
+          x-model="live"
+          @change="syncLiveFlag()"
+          class="toggle toggle-xs toggle-success"
+        >
+        <span class="text-xs font-medium whitespace-nowrap">Live (5s)</span>
+        <span
+          x-show="live && livePaused"
+          x-cloak
+          class="badge badge-xs badge-soft badge-warning font-mono"
+        >Paused</span>
+      </label>
+
+      <button
+        type="button"
+        @click="triggerFilter()"
+        class="btn btn-ghost btn-sm btn-square border border-base-content/10"
+        title="Refresh logs now"
+        aria-label="Refresh access logs"
+      >
+        <span id="logs-loading" class="htmx-indicator loading loading-spinner loading-xs"></span>
+        {{ icon('refresh', 'w-3.5 h-3.5') }}
+      </button>
+    </div>
   </form>
 
+  <!-- Access Logs Table Container -->
   <div id="logs-table-wrap">
     {% include 'partials/logs_table.html' %}
   </div>
+
+  <!-- Single Shared Floating Row Action Menu (rendered outside overflow-x-auto to prevent clipping) -->
+  <div
+    x-show="menu.open"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    @click.outside="closeMenu()"
+    class="fixed z-50 w-56"
+    :style="'top:' + menu.top + 'px; left:' + menu.left + 'px;'"
+    role="menu"
+    aria-label="Row quick actions"
+  >
+    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+      <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
+        <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.ip"></span>
+        <span class="badge badge-xs badge-ghost font-mono text-[10px]" x-text="menu.status"></span>
+      </li>
+      <li>
+        <button type="button" @click="toggleExpand(menu.id); closeMenu()" class="gap-2">
+          {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span x-text="expandedId === menu.id ? 'Hide details' : 'Inspect UA & rule'"></span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="filterByIp(menu.ip)" class="gap-2">
+          {{ icon('filter', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Filter by this IP</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="copyMenuIp()" class="gap-2">
+          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Copy IP address</span>
+        </button>
+      </li>
+      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li>
+        <button type="button" @click="runRowDecision('ban', 3600)" class="gap-2 text-error hover:bg-error/15">
+          {{ icon('ban', 'w-3.5 h-3.5') }}
+          <span>Ban IP · 1h</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="runRowDecision('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
+          {{ icon('ban', 'w-3.5 h-3.5') }}
+          <span>Ban IP · 24h</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="runRowDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
+          {{ icon('shield', 'w-3.5 h-3.5') }}
+          <span>PoW Challenge · 24h</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" @click="runRowAllowlist()" class="gap-2 text-success hover:bg-success/15">
+          {{ icon('check', 'w-3.5 h-3.5') }}
+          <span>Allowlist IP</span>
+        </button>
+      </li>
+    </ul>
+  </div>
+
+  <!-- Contextual Floating Bulk Action Bar -->
+  <div
+    x-show="selectedRowCount > 0"
+    x-cloak
+    x-transition.opacity.duration.150ms
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    role="region"
+    aria-label="Bulk IP actions"
+  >
+    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+      <div class="flex items-center gap-1.5 pr-1">
+        <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedUniqueIps.length + (selectedUniqueIps.length === 1 ? ' IP' : ' IPs')"></span>
+        <span class="text-xs text-base-content/60 whitespace-nowrap" x-text="'(' + selectedRowCount + (selectedRowCount === 1 ? ' row)' : ' rows)')"></span>
+      </div>
+
+      <select
+        x-model="bulkDuration"
+        aria-label="Bulk decision duration"
+        class="select select-xs bg-base-200 border-base-content/15 text-xs font-mono w-auto"
+      >
+        <option value="3600">1h</option>
+        <option value="86400">24h</option>
+        <option value="604800">7d</option>
+        <option value="0">Permanent</option>
+      </select>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulkAction('ban')"
+          class="btn btn-xs btn-error btn-soft gap-1"
+        >
+          {{ icon('ban', 'w-3 h-3') }}
+          <span>Ban</span>
+        </button>
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulkAction('challenge')"
+          class="btn btn-xs btn-info btn-soft gap-1"
+        >
+          {{ icon('shield', 'w-3 h-3') }}
+          <span>PoW</span>
+        </button>
+        <button
+          type="button"
+          :disabled="bulkBusy"
+          @click="runBulkAction('allow')"
+          class="btn btn-xs btn-success btn-soft gap-1"
+        >
+          {{ icon('check', 'w-3 h-3') }}
+          <span>Allowlist</span>
+        </button>
+      </div>
+
+      <div class="h-4 w-px bg-base-content/15 hidden sm:block"></div>
+
+      <button
+        type="button"
+        @click="copySelectedIps()"
+        class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+        title="Copy deduplicated IP list"
+      >
+        {{ icon('copy', 'w-3 h-3') }}
+        <span class="hidden sm:inline">Copy IPs</span>
+      </button>
+
+      <button
+        type="button"
+        @click="clearSelection()"
+        class="btn btn-xs btn-ghost text-base-content/65 hover:text-base-content"
+        title="Clear selection (Esc)"
+      >Clear</button>
+    </div>
+  </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const __fairwayLogsInit = {{ {
+    'q': q,
+    'host': selected_host,
+    'node': selected_node,
+    'status': status_grp,
+    'action': selected_action,
+    'live': live,
+    'decisionQuickUrl': url_for('ui.create_decision', quick=1),
+    'allowlistQuickUrl': url_for('ui.add_allowlist', quick=1),
+    'bulkActionUrl': url_for('ui.bulk_logs_action'),
+  }|tojson }};
+
+  function logsConsole() {
+    return {
+      q: __fairwayLogsInit.q || '',
+      host: __fairwayLogsInit.host || '',
+      node: __fairwayLogsInit.node || '',
+      status: __fairwayLogsInit.status || 'all',
+      action: __fairwayLogsInit.action || 'all',
+      live: !!__fairwayLogsInit.live,
+
+      expandedId: null,
+      visibleRows: [],
+      selected: {},
+      lastClickedId: null,
+      bulkDuration: '86400',
+      bulkBusy: false,
+
+      menu: {
+        open: false,
+        top: 0,
+        left: 0,
+        id: null,
+        ip: '',
+        status: '',
+      },
+
+      init() {
+        this.scanVisibleRows();
+        this.syncLiveFlag();
+        this.$watch('live', () => this.syncLiveFlag());
+      },
+
+      get hasActiveFilters() {
+        return (
+          this.q.trim() !== '' ||
+          this.host !== '' ||
+          this.node !== '' ||
+          this.status !== 'all' ||
+          this.action !== 'all'
+        );
+      },
+
+      get selectedRowCount() {
+        return Object.keys(this.selected).length;
+      },
+
+      get selectedUniqueIps() {
+        const seen = new Set();
+        const ips = [];
+        for (const ip of Object.values(this.selected)) {
+          if (ip && !seen.has(ip)) {
+            seen.add(ip);
+            ips.push(ip);
+          }
+        }
+        return ips;
+      },
+
+      get livePaused() {
+        return this.selectedRowCount > 0 || this.menu.open;
+      },
+
+      syncLiveFlag() {
+        window.__fairwayLogsLive = Boolean(this.live && !this.livePaused);
+      },
+
+      scanVisibleRows() {
+        const wrap = document.getElementById('logs-table-wrap');
+        if (!wrap) {
+          this.visibleRows = [];
+          return;
+        }
+        const rows = wrap.querySelectorAll('tr[data-log-row]');
+        const list = [];
+        const visibleIds = new Set();
+        rows.forEach((tr) => {
+          const id = tr.dataset.logId;
+          const ip = tr.dataset.logIp;
+          if (id) {
+            list.push({ id: id, ip: ip || '' });
+            visibleIds.add(id);
+          }
+        });
+        this.visibleRows = list;
+
+        // Prune selected IDs no longer in the rendered table
+        const nextSelected = {};
+        let changed = false;
+        for (const [id, ip] of Object.entries(this.selected)) {
+          if (visibleIds.has(id)) {
+            nextSelected[id] = ip;
+          } else {
+            changed = true;
+          }
+        }
+        if (changed) {
+          this.selected = nextSelected;
+        }
+        if (this.expandedId !== null && !visibleIds.has(String(this.expandedId))) {
+          this.expandedId = null;
+        }
+        this.syncLiveFlag();
+      },
+
+      onTableSwap() {
+        this.closeMenu();
+        this.scanVisibleRows();
+      },
+
+      triggerFilter() {
+        if (this.$refs.filterForm && window.htmx) {
+          window.htmx.trigger(this.$refs.filterForm, 'refreshLogs');
+        }
+      },
+
+      clearFilters() {
+        this.q = '';
+        this.host = '';
+        this.node = '';
+        this.status = 'all';
+        this.action = 'all';
+        this.$nextTick(() => this.triggerFilter());
+      },
+
+      filterByIp(ip) {
+        if (!ip) return;
+        this.closeMenu();
+        this.q = ip;
+        this.$nextTick(() => this.triggerFilter());
+      },
+
+      toggleExpand(id) {
+        const numId = Number(id);
+        this.expandedId = this.expandedId === numId ? null : numId;
+      },
+
+      isSelected(id) {
+        return Object.prototype.hasOwnProperty.call(this.selected, String(id));
+      },
+
+      isAllSelected() {
+        if (!this.visibleRows.length) return false;
+        return this.visibleRows.every((r) => this.isSelected(r.id));
+      },
+
+      isSomeSelected() {
+        const n = this.selectedRowCount;
+        return n > 0 && n < this.visibleRows.length;
+      },
+
+      toggleSelectAll(checked) {
+        if (checked) {
+          const next = {};
+          for (const r of this.visibleRows) {
+            next[r.id] = r.ip;
+          }
+          this.selected = next;
+        } else {
+          this.selected = {};
+        }
+        this.lastClickedId = null;
+        this.syncLiveFlag();
+      },
+
+      toggleRow(id, ip, evt) {
+        const key = String(id);
+        const next = Object.assign({}, this.selected);
+        const willSelect = !Object.prototype.hasOwnProperty.call(next, key);
+
+        if (evt && evt.shiftKey && this.lastClickedId !== null) {
+          const ids = this.visibleRows.map((r) => r.id);
+          const start = ids.indexOf(String(this.lastClickedId));
+          const end = ids.indexOf(key);
+          if (start !== -1 && end !== -1) {
+            const [lo, hi] = start < end ? [start, end] : [end, start];
+            for (let i = lo; i <= hi; i++) {
+              const row = this.visibleRows[i];
+              if (willSelect) {
+                next[row.id] = row.ip;
+              } else {
+                delete next[row.id];
+              }
+            }
+          }
+        } else if (willSelect) {
+          next[key] = ip || '';
+        } else {
+          delete next[key];
+        }
+
+        this.selected = next;
+        this.lastClickedId = key;
+        this.syncLiveFlag();
+      },
+
+      clearSelection() {
+        this.selected = {};
+        this.lastClickedId = null;
+        this.syncLiveFlag();
+      },
+
+      openRowMenu(evt, btn) {
+        const id = Number(btn.dataset.logId);
+        if (this.menu.open && this.menu.id === id) {
+          this.closeMenu();
+          return;
+        }
+        const rect = btn.getBoundingClientRect();
+        const menuW = 224;
+        const menuH = 268;
+        let left = rect.right - menuW;
+        if (left < 12) left = 12;
+        if (left + menuW > window.innerWidth - 12) {
+          left = window.innerWidth - menuW - 12;
+        }
+        let top = rect.bottom + 6;
+        if (top + menuH > window.innerHeight - 12) {
+          top = Math.max(12, rect.top - menuH - 6);
+        }
+        this.menu = {
+          open: true,
+          top: Math.round(top),
+          left: Math.round(left),
+          id: id,
+          ip: btn.dataset.logIp || '',
+          status: btn.dataset.logStatus || '',
+        };
+        this.syncLiveFlag();
+      },
+
+      closeMenu() {
+        if (!this.menu.open) return;
+        this.menu.open = false;
+        this.syncLiveFlag();
+      },
+
+      handleEscape() {
+        if (this.menu.open) {
+          this.closeMenu();
+        } else if (this.selectedRowCount > 0) {
+          this.clearSelection();
+        } else if (this.expandedId !== null) {
+          this.expandedId = null;
+        }
+      },
+
+      copyMenuIp() {
+        if (this.menu.ip) {
+          copyText(this.menu.ip);
+        }
+        this.closeMenu();
+      },
+
+      copySelectedIps() {
+        if (!this.selectedUniqueIps.length) return;
+        copyText(this.selectedUniqueIps.join('\n'));
+      },
+
+      runRowDecision(action, durationSec) {
+        const ip = this.menu.ip;
+        this.closeMenu();
+        if (!ip || !window.htmx) return;
+        const reason = action === 'challenge'
+          ? 'PoW challenged from access logs'
+          : 'Banned from access logs';
+        window.htmx.ajax('POST', __fairwayLogsInit.decisionQuickUrl, {
+          swap: 'none',
+          values: {
+            target: ip,
+            action: action,
+            duration_sec: String(durationSec),
+            reason: reason,
+          },
+        });
+      },
+
+      runRowAllowlist() {
+        const ip = this.menu.ip;
+        this.closeMenu();
+        if (!ip || !window.htmx) return;
+        window.htmx.ajax('POST', __fairwayLogsInit.allowlistQuickUrl, {
+          swap: 'none',
+          values: {
+            cidr: ip,
+            kind: 'allow',
+            note: 'Allowlisted from access logs',
+          },
+        });
+      },
+
+      runBulkAction(action) {
+        const ips = this.selectedUniqueIps;
+        if (!ips.length || this.bulkBusy || !window.htmx) return;
+        if (action === 'ban' && ips.length > 10) {
+          if (!window.confirm('Ban ' + ips.length + ' unique IPs across the fleet?')) {
+            return;
+          }
+        }
+        this.bulkBusy = true;
+        Promise.resolve(
+          window.htmx.ajax('POST', __fairwayLogsInit.bulkActionUrl, {
+            swap: 'none',
+            values: {
+              action: action,
+              duration_sec: String(this.bulkDuration),
+              ips: ips.join(','),
+            },
+          })
+        )
+          .then(() => {
+            this.clearSelection();
+          })
+          .finally(() => {
+            this.bulkBusy = false;
+          });
+      },
+    };
+  }
+</script>
 {% endblock %}

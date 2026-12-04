@@ -534,10 +534,11 @@ def _query_alerts():
             Alert,
             Decision.expires_at.label("decision_expires_at"),
             Decision.id.label("active_decision_id"),
+            Decision.action.label("decision_action"),
         )
         .outerjoin(Decision, Decision.id == Alert.decision_id)
         .order_by(Alert.created_at.desc(), Alert.id.desc())
-        .limit(200)
+        .limit(201)
     )
     if range_key in RANGE_SECONDS:
         stmt = stmt.where(Alert.created_at >= now - RANGE_SECONDS[range_key])
@@ -564,17 +565,24 @@ def _query_alerts():
         rows = session.execute(stmt).all()
         nodes = list(session.scalars(select(Node.name).order_by(Node.name)).all())
 
+    has_more = len(rows) > 200
     alerts = []
-    for alert_obj, dec_exp, active_dec_id in rows:
+    for alert_obj, dec_exp, active_dec_id, dec_action in rows[:200]:
         item = _model_dict(alert_obj)
         item["decision_expires_at"] = dec_exp
         item["active_decision_id"] = active_dec_id
+        item["decision_action"] = dec_action or "ban"
         item["sample_urls"] = json.loads(item["sample_urls_json"] or "[]")
         item["ref_ids"] = json.loads(item["ref_ids_json"] or "[]")
         alerts.append(item)
 
+    has_filters = bool(q or node or range_key != "24h" or active_only)
+
     return {
         "alerts": alerts,
+        "alerts_count": len(alerts),
+        "has_more": has_more,
+        "has_filters": has_filters,
         "nodes": nodes,
         "q": q,
         "selected_node": node,
@@ -627,20 +635,21 @@ def partial_alert_drawer(alert_id: int):
 # ---------------------------------------------------------------------------
 
 
-def _query_decisions():
+def _query_decisions(*, read_form_filters: bool = False):
     ctx = _ctx()
     db = ctx["db"]
     now = int(time.time())
-    tab = request.args.get("tab", "active")
+    src = request.values if read_form_filters else request.args
+    tab = src.get("tab", "active")
     if tab not in ("active", "blocklists"):
         tab = "active"
-    source_filter = request.args.get("source", "all")
-    action_filter = request.args.get("action", "all")
+    source_filter = src.get("source", "all")
+    action_filter = src.get("action", "all")
     if action_filter not in ("all", "ban", "challenge"):
         action_filter = "all"
-    feed_filter = request.args.get("feed", "").strip()
-    q = request.args.get("q", "").strip()
-    page_num = _parse_int(request.args.get("p"), 1, min_val=1)
+    feed_filter = src.get("feed", "").strip()
+    q = src.get("q", "").strip()
+    page_num = _parse_int(src.get("p"), 1, min_val=1)
     per_page = 50
     offset = (page_num - 1) * per_page
 
@@ -703,11 +712,24 @@ def _query_decisions():
                 )
             dec_objs = session.scalars(
                 stmt.order_by(Decision.created_at.desc(), Decision.id.desc())
-                .limit(per_page)
+                .limit(per_page + 1)
                 .offset(offset)
             ).all()
-            decisions = [_model_dict(d) for d in dec_objs]
-            has_next = len(decisions) == per_page
+            has_next = len(dec_objs) > per_page
+            cache = ctx["cache"]
+            decisions = []
+            for d in dec_objs[:per_page]:
+                item = _model_dict(d)
+                if item.get("scope") == "ip":
+                    item["allowlisted"] = cache.is_allowlisted(item["target"])
+                else:
+                    try:
+                        item["allowlisted"] = cache.subnet_overlaps_allowlist(
+                            ipaddress.ip_network(item["target"], strict=False)
+                        )
+                    except ValueError:
+                        item["allowlisted"] = False
+                decisions.append(item)
         else:
             parsed_ip = None
             if q:
@@ -789,15 +811,22 @@ def _query_decisions():
                 )
                 if q:
                     stmt = stmt.where(BlocklistEntry.target.ilike(f"%{q}%"))
-                bl_entries = [
+                bl_rows = [
                     dict(r)
                     for r in session.execute(
                         stmt.order_by(BlocklistEntry.target.asc())
-                        .limit(per_page)
+                        .limit(per_page + 1)
                         .offset(offset)
                     ).mappings().all()
                 ]
-                has_next = len(bl_entries) == per_page
+                has_next = len(bl_rows) > per_page
+                bl_entries = bl_rows[:per_page]
+
+    has_filters = bool(
+        q
+        or (tab == "active" and (source_filter != "all" or action_filter != "all"))
+        or (tab == "blocklists" and feed_filter)
+    )
 
     return {
         "tab": tab,
@@ -813,6 +842,7 @@ def _query_decisions():
         "active_total": active_total,
         "bl_total": bl_total,
         "has_next": has_next,
+        "has_filters": has_filters,
     }
 
 
@@ -846,9 +876,15 @@ def create_decision():
     scenario_tag = "manual_challenge" if decision_action == "challenge" else "manual_ban"
     reason = request.form.get("reason", "").strip() or default_reason
 
+    is_quick = request.args.get("quick") == "1"
+
     try:
         net = ipaddress.ip_network(raw_target, strict=False)
     except ValueError:
+        if is_quick:
+            resp = Response("", status=400)
+            resp.headers.update(_toast_headers("Invalid IP or CIDR target", "error"))
+            return resp
         return _render_with_toast(
             "partials/decisions_table.html",
             "Invalid IP or CIDR target",
@@ -857,9 +893,14 @@ def create_decision():
         ), 400
 
     if (net.version == 4 and net.prefixlen < 8) or (net.version == 6 and net.prefixlen < 24):
+        err_msg = f"Prefix /{net.prefixlen} is too broad (minimum /8 for IPv4, /24 for IPv6)"
+        if is_quick:
+            resp = Response("", status=400)
+            resp.headers.update(_toast_headers(err_msg, "error"))
+            return resp
         return _render_with_toast(
             "partials/decisions_table.html",
-            f"Prefix /{net.prefixlen} is too broad (minimum /8 for IPv4, /24 for IPv6)",
+            err_msg,
             "error",
             **_query_decisions(),
         ), 400
@@ -908,11 +949,31 @@ def create_decision():
     cache.mark_decisions_dirty()
 
     verb = "PoW challenged" if decision_action == "challenge" else "Banned"
+    is_shadowed = (
+        cache.is_allowlisted(target)
+        if scope == "ip"
+        else cache.subnet_overlaps_allowlist(net)
+    )
+    toast_level = "warning" if is_shadowed else "success"
+    if is_quick:
+        msg = (
+            f"{verb} {target} ({fmt_dur(duration_sec)}) — shadowed by Allowlist"
+            if is_shadowed
+            else f"{verb} {target} ({fmt_dur(duration_sec)})"
+        )
+        resp = Response("", status=200)
+        resp.headers.update(_toast_headers(msg, toast_level))
+        return resp
     if request.headers.get("HX-Request"):
+        msg = (
+            f"{verb} {target} — shadowed by Allowlist"
+            if is_shadowed
+            else f"{verb} {target}"
+        )
         return _render_with_toast(
             "partials/decisions_table.html",
-            f"{verb} {target}",
-            "success",
+            msg,
+            toast_level,
             **_query_decisions(),
         )
     return redirect(url_for("ui.decisions"))
@@ -935,9 +996,101 @@ def delete_decision(decision_id: int):
         return resp
     return _render_with_toast(
         "partials/decisions_table.html",
-        f"Revoked ban for {target}",
+        f"Revoked decision for {target}",
         "success",
-        **_query_decisions(),
+        **_query_decisions(read_form_filters=True),
+    )
+
+
+@ui_bp.post("/decisions/bulk-action")
+def bulk_decisions_action():
+    """Apply revoke, extend TTL, or switch action (ban/challenge) to selected active decisions."""
+    ctx = _ctx()
+    db = ctx["db"]
+    cache = ctx["cache"]
+
+    payload = request.get_json(silent=True) if request.is_json else None
+    if isinstance(payload, dict):
+        op = str(payload.get("op") or "").strip().lower()
+        duration_sec = _parse_int(payload.get("duration_sec"), 86400, min_val=0)
+        raw_ids = payload.get("ids") or []
+        if isinstance(raw_ids, str):
+            tokens = [tok for tok in re.split(r"[\s,]+", raw_ids) if tok]
+        elif isinstance(raw_ids, list):
+            tokens = [str(x).strip() for x in raw_ids if str(x).strip()]
+        else:
+            tokens = []
+    else:
+        op = (request.form.get("op") or "").strip().lower()
+        duration_sec = _parse_int(request.form.get("duration_sec"), 86400, min_val=0)
+        tokens = []
+        for entry in request.form.getlist("ids"):
+            for tok in re.split(r"[\s,]+", entry or ""):
+                tok = tok.strip()
+                if tok:
+                    tokens.append(tok)
+
+    if op not in ("revoke", "extend", "ban", "challenge"):
+        return _render_with_toast(
+            "partials/decisions_table.html",
+            "Invalid bulk decision operation",
+            "error",
+            **_query_decisions(read_form_filters=True),
+        ), 400
+
+    dec_ids: list[int] = []
+    seen: set[int] = set()
+    for tok in tokens:
+        try:
+            did = int(tok)
+        except ValueError:
+            continue
+        if did > 0 and did not in seen:
+            seen.add(did)
+            dec_ids.append(did)
+        if len(dec_ids) >= 200:
+            break
+
+    if not dec_ids:
+        return _render_with_toast(
+            "partials/decisions_table.html",
+            "No decisions selected",
+            "error",
+            **_query_decisions(read_form_filters=True),
+        ), 400
+
+    now = int(time.time())
+    expires_at = 0 if duration_sec <= 0 else now + duration_sec
+
+    with db.fairway_tx() as session:
+        if op == "revoke":
+            res = session.execute(delete(Decision).where(Decision.id.in_(dec_ids)))
+            affected = int(res.rowcount or 0)
+            msg = f"Revoked {affected} {'decision' if affected == 1 else 'decisions'}"
+        elif op == "extend":
+            res = session.execute(
+                update(Decision)
+                .where(Decision.id.in_(dec_ids))
+                .values(expires_at=expires_at)
+            )
+            affected = int(res.rowcount or 0)
+            msg = f"Updated TTL for {affected} {'decision' if affected == 1 else 'decisions'} ({fmt_dur(duration_sec)})"
+        else:
+            res = session.execute(
+                update(Decision)
+                .where(Decision.id.in_(dec_ids))
+                .values(action=op, expires_at=expires_at)
+            )
+            affected = int(res.rowcount or 0)
+            verb = "PoW challenge" if op == "challenge" else "ban"
+            msg = f"Switched {affected} {'decision' if affected == 1 else 'decisions'} to {verb} ({fmt_dur(duration_sec)})"
+
+    cache.mark_decisions_dirty()
+    return _render_with_toast(
+        "partials/decisions_table.html",
+        msg,
+        "success",
+        **_query_decisions(read_form_filters=True),
     )
 
 
@@ -1032,9 +1185,10 @@ def _query_logs(*, include_hosts: bool = True):
 
     with db.logs_session() as l_session:
         log_objs = l_session.scalars(
-            stmt.order_by(AccessLog.ts.desc(), AccessLog.id.desc()).limit(200)
+            stmt.order_by(AccessLog.ts.desc(), AccessLog.id.desc()).limit(201)
         ).all()
-        logs = [_model_dict(r) for r in log_objs]
+        has_more = len(log_objs) > 200
+        logs = [_model_dict(r) for r in log_objs[:200]]
         hosts = (
             list(
                 l_session.scalars(
@@ -1055,8 +1209,13 @@ def _query_logs(*, include_hosts: bool = True):
     else:
         nodes = []
 
+    has_filters = bool(q or host or node or status_grp != "all" or action != "all")
+
     return {
         "logs": logs,
+        "logs_count": len(logs),
+        "has_more": has_more,
+        "has_filters": has_filters,
         "nodes": nodes,
         "hosts": hosts,
         "q": q,
@@ -1078,6 +1237,144 @@ def logs():
 def partial_logs_table():
     data = _query_logs(include_hosts=False)
     return render_template("partials/logs_table.html", **data)
+
+
+@ui_bp.post("/logs/bulk-action")
+def bulk_logs_action():
+    """Apply a ban, PoW challenge, or allowlist action to a deduplicated batch of IPs from Access Logs."""
+    ctx = _ctx()
+    db = ctx["db"]
+    cache = ctx["cache"]
+    geoip = ctx.get("geoip")
+
+    payload = request.get_json(silent=True) if request.is_json else None
+    if isinstance(payload, dict):
+        action = str(payload.get("action") or "").strip().lower()
+        duration_sec = _parse_int(payload.get("duration_sec"), 86400, min_val=0)
+        reason = str(payload.get("reason") or "").strip()
+        raw_ips = payload.get("ips") or []
+        if isinstance(raw_ips, str):
+            raw_list = [tok for tok in re.split(r"[\s,]+", raw_ips) if tok]
+        elif isinstance(raw_ips, list):
+            raw_list = [str(x).strip() for x in raw_ips if str(x).strip()]
+        else:
+            raw_list = []
+    else:
+        action = (request.form.get("action") or "").strip().lower()
+        duration_sec = _parse_int(request.form.get("duration_sec"), 86400, min_val=0)
+        reason = (request.form.get("reason") or "").strip()
+        raw_list = []
+        for entry in request.form.getlist("ips"):
+            for tok in re.split(r"[\s,]+", entry or ""):
+                tok = tok.strip()
+                if tok:
+                    raw_list.append(tok)
+
+    if action not in ("ban", "challenge", "allow"):
+        resp = Response("", status=400)
+        resp.headers.update(_toast_headers("Invalid bulk action", "error"))
+        return resp
+
+    targets: list[tuple[str, str, str, str]] = []
+    seen: set[str] = set()
+    skipped = 0
+    for raw in raw_list:
+        try:
+            net = ipaddress.ip_network(raw, strict=False)
+        except ValueError:
+            skipped += 1
+            continue
+        if action in ("ban", "challenge") and (
+            (net.version == 4 and net.prefixlen < 8) or (net.version == 6 and net.prefixlen < 24)
+        ):
+            skipped += 1
+            continue
+        is_host = (net.version == 4 and net.prefixlen == 32) or (net.version == 6 and net.prefixlen == 128)
+        dec_target = str(net.network_address) if is_host else str(net)
+        scope = "ip" if is_host else "cidr"
+        cidr_norm = str(net)
+        dedup_key = cidr_norm if action == "allow" else dec_target
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        targets.append((dec_target, scope, cidr_norm, str(net.network_address)))
+        if len(targets) >= 200:
+            break
+
+    if not targets:
+        resp = Response("", status=400)
+        resp.headers.update(_toast_headers("No valid IP targets selected", "error"))
+        return resp
+
+    now = int(time.time())
+    count = len(targets)
+    noun = "IP" if count == 1 else "IPs"
+
+    if action == "allow":
+        note = reason or "Bulk allowlisted from access logs"
+        with db.fairway_tx() as session:
+            for _dec_target, _scope, cidr_norm, _host_ip in targets:
+                stmt = db.upsert(Allowlist).values(
+                    cidr=cidr_norm, kind="allow", note=note, created_at=now
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[Allowlist.cidr],
+                    set_={"kind": stmt.excluded.kind, "note": stmt.excluded.note},
+                )
+                session.execute(stmt)
+        cache.mark_allowlists_dirty()
+        msg = f"Allowlisted {count} {noun}"
+    else:
+        expires_at = 0 if duration_sec <= 0 else now + duration_sec
+        default_reason = (
+            "Bulk PoW challenged from access logs"
+            if action == "challenge"
+            else "Bulk banned from access logs"
+        )
+        scenario_tag = "manual_challenge" if action == "challenge" else "manual_ban"
+        final_reason = reason or default_reason
+        with db.fairway_tx() as session:
+            for dec_target, scope, _cidr_norm, host_ip in targets:
+                country, asn_org = geoip.lookup(host_ip) if geoip else ("", "")
+                stmt = db.upsert(Decision).values(
+                    target=dec_target,
+                    scope=scope,
+                    action=action,
+                    reason=final_reason,
+                    scenario=scenario_tag,
+                    source="manual",
+                    country=country,
+                    asn_org=asn_org,
+                    offense_count=1,
+                    created_at=now,
+                    expires_at=expires_at,
+                )
+                session.execute(
+                    stmt.on_conflict_do_update(
+                        index_elements=[Decision.target],
+                        set_={
+                            "scope": stmt.excluded.scope,
+                            "action": stmt.excluded.action,
+                            "reason": stmt.excluded.reason,
+                            "scenario": stmt.excluded.scenario,
+                            "source": "manual",
+                            "country": stmt.excluded.country,
+                            "asn_org": stmt.excluded.asn_org,
+                            "created_at": stmt.excluded.created_at,
+                            "expires_at": stmt.excluded.expires_at,
+                        },
+                    )
+                )
+        cache.mark_decisions_dirty()
+        verb = "PoW challenged" if action == "challenge" else "Banned"
+        msg = f"{verb} {count} {noun} ({fmt_dur(duration_sec)})"
+
+    if skipped:
+        msg += f" · {skipped} skipped"
+
+    resp = Response("", status=200)
+    resp.headers.update(_toast_headers(msg, "success"))
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -2754,6 +3051,98 @@ def delete_url_rule(rule_id: str):
     return _render_with_toast(
         "partials/rules_content.html",
         "URL rule deleted",
+        "success",
+        **_query_rules(tab_override="url_rules", read_form_filters=True),
+    )
+
+
+@ui_bp.post("/rules/url/bulk-action")
+def bulk_url_rules_action():
+    """Apply enable, disable, dry-run toggle, action change, or delete to selected URL rules."""
+    ctx = _ctx()
+    db = ctx["db"]
+    cache = ctx["cache"]
+
+    payload = request.get_json(silent=True) if request.is_json else None
+    if isinstance(payload, dict):
+        op = str(payload.get("op") or "").strip().lower()
+        target_action = str(payload.get("rule_action") or "").strip().lower()
+        raw_ids = payload.get("ids") or []
+        if isinstance(raw_ids, str):
+            tokens = [tok for tok in re.split(r"[\s,]+", raw_ids) if tok]
+        elif isinstance(raw_ids, list):
+            tokens = [str(x).strip() for x in raw_ids if str(x).strip()]
+        else:
+            tokens = []
+    else:
+        op = (request.form.get("op") or "").strip().lower()
+        target_action = (request.form.get("rule_action") or "").strip().lower()
+        tokens = []
+        for entry in request.form.getlist("ids"):
+            for tok in re.split(r"[\s,]+", entry or ""):
+                tok = tok.strip()
+                if tok:
+                    tokens.append(tok)
+
+    valid_ops = ("enable", "disable", "dry_run_on", "dry_run_off", "set_action", "delete")
+    valid_actions = ("instant_ban", "block_and_count", "challenge", "log_only")
+    if op not in valid_ops or (op == "set_action" and target_action not in valid_actions):
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Invalid bulk URL rule operation",
+            "error",
+            **_query_rules(tab_override="url_rules", read_form_filters=True),
+        ), 400
+
+    rule_ids: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if tok and tok not in seen:
+            seen.add(tok)
+            rule_ids.append(tok)
+        if len(rule_ids) >= 200:
+            break
+
+    if not rule_ids:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "No URL rules selected",
+            "error",
+            **_query_rules(tab_override="url_rules", read_form_filters=True),
+        ), 400
+
+    with db.fairway_tx() as session:
+        if op == "enable":
+            res = session.execute(update(URLRule).where(URLRule.id.in_(rule_ids)).values(enabled=1))
+            affected = int(res.rowcount or 0)
+            msg = f"Enabled {affected} URL {'rule' if affected == 1 else 'rules'}"
+        elif op == "disable":
+            res = session.execute(update(URLRule).where(URLRule.id.in_(rule_ids)).values(enabled=0))
+            affected = int(res.rowcount or 0)
+            msg = f"Disabled {affected} URL {'rule' if affected == 1 else 'rules'}"
+        elif op == "dry_run_on":
+            res = session.execute(update(URLRule).where(URLRule.id.in_(rule_ids)).values(dry_run=1))
+            affected = int(res.rowcount or 0)
+            msg = f"Set {affected} URL {'rule' if affected == 1 else 'rules'} to Dry-Run"
+        elif op == "dry_run_off":
+            res = session.execute(update(URLRule).where(URLRule.id.in_(rule_ids)).values(dry_run=0))
+            affected = int(res.rowcount or 0)
+            msg = f"Set {affected} URL {'rule' if affected == 1 else 'rules'} to Enforcing"
+        elif op == "set_action":
+            res = session.execute(
+                update(URLRule).where(URLRule.id.in_(rule_ids)).values(action=target_action)
+            )
+            affected = int(res.rowcount or 0)
+            msg = f"Updated action to {target_action} on {affected} URL {'rule' if affected == 1 else 'rules'}"
+        else:
+            res = session.execute(delete(URLRule).where(URLRule.id.in_(rule_ids)))
+            affected = int(res.rowcount or 0)
+            msg = f"Deleted {affected} URL {'rule' if affected == 1 else 'rules'}"
+
+    cache.mark_rules_dirty()
+    return _render_with_toast(
+        "partials/rules_content.html",
+        msg,
         "success",
         **_query_rules(tab_override="url_rules", read_form_filters=True),
     )
