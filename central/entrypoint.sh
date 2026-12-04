@@ -128,15 +128,19 @@ fi
 IFS=',' read -ra DOMAINS <<< "${FAIRWAY_OIDC_EMAIL_DOMAINS:-*}"
 for d in "${DOMAINS[@]}"; do
   d_trim="$(trim "$d")"
-  [ -n "$d_trim" ] && PROXY_ARGS+=("--email-domain=${d_trim}")
+  if [ -n "$d_trim" ]; then
+    PROXY_ARGS+=("--email-domain=${d_trim}")
+  fi
 done
 
 if [ -n "${FAIRWAY_OIDC_ALLOWED_GROUPS:-}" ]; then
   PROXY_ARGS+=("--scope=${FAIRWAY_OIDC_SCOPE:-openid email profile groups}")
-  IFS=',' read -ra GROUPS <<< "$FAIRWAY_OIDC_ALLOWED_GROUPS"
-  for g in "${GROUPS[@]}"; do
+  IFS=',' read -ra ALLOWED_GROUPS <<< "$FAIRWAY_OIDC_ALLOWED_GROUPS"
+  for g in "${ALLOWED_GROUPS[@]}"; do
     g_trim="$(trim "$g")"
-    [ -n "$g_trim" ] && PROXY_ARGS+=("--allowed-group=${g_trim}")
+    if [ -n "$g_trim" ]; then
+      PROXY_ARGS+=("--allowed-group=${g_trim}")
+    fi
   done
 elif [ -n "${FAIRWAY_OIDC_SCOPE:-}" ]; then
   PROXY_ARGS+=("--scope=${FAIRWAY_OIDC_SCOPE}")
@@ -148,7 +152,9 @@ if [ -n "${FAIRWAY_OIDC_ALLOWED_EMAILS:-}" ]; then
   IFS=',' read -ra EMAILS <<< "$FAIRWAY_OIDC_ALLOWED_EMAILS"
   for e in "${EMAILS[@]}"; do
     e_trim="$(trim "$e")"
-    [ -n "$e_trim" ] && printf '%s\n' "$e_trim" >> "$EMAILS_FILE"
+    if [ -n "$e_trim" ]; then
+      printf '%s\n' "$e_trim" >> "$EMAILS_FILE"
+    fi
   done
   PROXY_ARGS+=("--authenticated-emails-file=${EMAILS_FILE}")
 fi
@@ -156,7 +162,7 @@ fi
 oauth2-proxy "${PROXY_ARGS[@]}" &
 PROXY_PID=$!
 
-wait -n "$GUNICORN_PID" "$PROXY_PID"
-EXIT_CODE=$?
+EXIT_CODE=0
+wait -n "$GUNICORN_PID" "$PROXY_PID" || EXIT_CODE=$?
 cleanup
 exit "$EXIT_CODE"

@@ -41,7 +41,7 @@ spec:
       containers:
         - name: fairway-central
           image: ghcr.io/mhahl/fairway-central:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 5000
