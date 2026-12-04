@@ -1,4 +1,4 @@
-FROM docker.io/library/node:22-alpine AS css-builder
+FROM docker.io/library/node:26-alpine AS css-builder
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -7,9 +7,9 @@ COPY fairway/templates ./fairway/templates
 COPY fairway/ui.py ./fairway/ui.py
 RUN npm run build:css
 
-FROM quay.io/oauth2-proxy/oauth2-proxy:v7.8.1 AS oauth2-proxy
+FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 AS oauth2-proxy
 
-FROM docker.io/library/python:3.12-slim
+FROM docker.io/library/python:3.15-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FAIRWAY_DATA_DIR=/data

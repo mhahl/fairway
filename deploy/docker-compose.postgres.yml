@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: docker.io/library/postgres:17-alpine
+    image: docker.io/library/postgres:19-alpine
     environment:
       POSTGRES_DB: fairway
       POSTGRES_USER: fairway
@@ -11,7 +11,7 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
 
   fairway-central:
     build: ../central
@@ -39,7 +39,7 @@ services:
       - ./rules:/seed:ro,z
 
   echo:
-    image: docker.io/library/caddy:2.9.1-alpine
+    image: docker.io/library/caddy:2.11.9-alpine
     command: ["caddy", "respond", "--listen", ":8080", "--body", "hello from upstream"]
 
   fairway-caddy:

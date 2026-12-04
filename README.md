@@ -40,9 +40,9 @@ curl -i http://127.0.0.1:8080/.env
 Published automatically via [.github/workflows/images.yml](.github/workflows/images.yml) (`linux/amd64`, `linux/arm64`):
 
 - `ghcr.io/mhahl/fairway-central:latest`
-- `ghcr.io/mhahl/fairway-caddy:latest` (Caddy 2.9.1)
-- `ghcr.io/mhahl/fairway-caddy:latest-cloudflare` (Caddy 2.9.1 + `caddy-dns/cloudflare`)
-- `ghcr.io/mhahl/fairway-caddy:latest-desec` (Caddy 2.9.1 + `caddy-dns/desec`)
+- `ghcr.io/mhahl/fairway-caddy:latest` (Caddy 2.11.9)
+- `ghcr.io/mhahl/fairway-caddy:latest-cloudflare` (Caddy 2.11.9 + `caddy-dns/cloudflare`)
+- `ghcr.io/mhahl/fairway-caddy:latest-desec` (Caddy 2.11.9 + `caddy-dns/desec`)
 
 ## Caddyfile Configuration
 

@@ -1,4 +1,4 @@
-ARG CADDY_VERSION=2.9.1
+ARG CADDY_VERSION=2.11.9
 FROM docker.io/library/caddy:${CADDY_VERSION}-builder-alpine AS builder
 
 ARG EXTRA_PLUGINS=""
