@@ -29,8 +29,8 @@ configMapGenerator:
       - FAIRWAY_SEED_DIR=/etc/fairway/rules:/etc/fairway/secret-rules
       - FAIRWAY_CONFIG_SYNC_MODE=seed
       - FAIRWAY_REDIS_PREFIX=fairway
-      - FAIRWAY_GUNICORN_WORKERS=2
-      - FAIRWAY_GUNICORN_THREADS=4
+      - FAIRWAY_GUNICORN_WORKERS=1
+      - FAIRWAY_GUNICORN_THREADS=8
       - FAIRWAY_DEV_NO_AUTH=false
       - FAIRWAY_OIDC_EMAIL_DOMAINS=*
   - name: fairway-rules
