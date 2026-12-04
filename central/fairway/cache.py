@@ -1,4 +1,4 @@
-"""Thread-safe pre-gzipped /api/v1/sync RAM snapshot, CIDR collapser, and ETag cache."""
+"""HA Redis-coordinated pre-gzipped /api/v1/sync snapshot, CIDR collapser, and ETag cache."""
 
 from bisect import bisect_right
 from dataclasses import dataclass
@@ -16,6 +16,8 @@ from .models import Allowlist, Blocklist, BlocklistEntry, Decision, PowPolicy, S
 
 IPNet = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 CF_AUTO_NOTE = "Cloudflare Edge (auto-synced)"
+
+_GEN_FIELDS = ("allowlists", "rules", "blocklists", "pow", "snapshot")
 
 
 class BlocklistCIDRIndex:
@@ -143,7 +145,6 @@ def _subtract_allowlist(nets: list[IPNet], allows: list[IPNet]) -> list[IPNet]:
                 next_remaining.append(net)
                 continue
             if allow.supernet_of(net):
-                # Entire blocked network is covered by allowlist; drop it.
                 continue
             if allow.subnet_of(net):
                 next_remaining.extend(net.address_exclude(allow))
@@ -156,27 +157,30 @@ def _subtract_allowlist(nets: list[IPNet], allows: list[IPNet]) -> list[IPNet]:
 
 
 class SyncCache:
-    """Thread-safe cache holding the compiled /api/v1/sync payload and rule lookups."""
+    """HA Redis-coordinated cache holding the compiled /api/v1/sync payload and rule lookups."""
 
-    def __init__(self, db) -> None:
+    def __init__(self, db, redis_store) -> None:
         self._db = db
+        self._redis = redis_store
         self._state_lock = threading.RLock()
         self._build_lock = threading.Lock()
 
-        self._allowlist_dirty = True
-        self._rules_dirty = True
-        self._blocklists_dirty = True
-        self._pow_dirty = True
-        self._snapshot_dirty = True
+        # Redis keys
+        self._k_gens = self._redis.key("cache", "gens")
+        self._k_version = self._redis.key("sync", "version")
+        self._k_etag = self._redis.key("sync", "etag")
+        self._k_digest = self._redis.key("sync", "digest")
+        self._k_payload_gz = self._redis.key("sync", "payload_gz")
+        self._k_meta = self._redis.key("sync", "meta")
+        self._build_lock_name = "sync_build"
 
-        self._allowlist_gen = 0
-        self._rules_gen = 0
-        self._blocklists_gen = 0
-        self._pow_gen = 0
-        self._snapshot_gen = 0
+        # Local per-pod cached generations (-1 forces initial load)
+        self._local_allowlist_gen = -1
+        self._local_rules_gen = -1
+        self._local_blocklists_gen = -1
+        self._local_pow_gen = -1
+        self._local_snapshot_gen = -1
 
-        self._version = 0
-        self._last_digest = ""
         self._snapshot: SyncSnapshot | None = None
 
         self._allow_v4: list[ipaddress.IPv4Network] = []
@@ -199,63 +203,63 @@ class SyncCache:
         self._scenarios: list[dict] = []
         self._sync_pow: dict = {}
 
+    def _bump_gens(self, *fields: str) -> None:
+        pipe = self._redis.client.pipeline(transaction=False)
+        for field in fields:
+            pipe.hincrby(self._k_gens, field, 1)
+        pipe.execute()
+
+    def _read_gen(self, field: str) -> int:
+        raw = self._redis.client.hget(self._k_gens, field)
+        if raw is None:
+            return 0
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return 0
+
+    def _read_all_gens(self) -> dict[str, int]:
+        raw = self._redis.client.hgetall(self._k_gens) or {}
+        out: dict[str, int] = {}
+        for field in _GEN_FIELDS:
+            val = raw.get(field.encode("utf-8"))
+            if val is None:
+                val = raw.get(field)
+            try:
+                out[field] = int(val) if val is not None else 0
+            except (TypeError, ValueError):
+                out[field] = 0
+        return out
+
     def mark_dirty(self) -> None:
-        """Invalidate all cached layers (allowlists, rules, blocklists, pow, and sync snapshot)."""
-        with self._state_lock:
-            self._allowlist_dirty = True
-            self._rules_dirty = True
-            self._blocklists_dirty = True
-            self._pow_dirty = True
-            self._snapshot_dirty = True
-            self._allowlist_gen += 1
-            self._rules_gen += 1
-            self._blocklists_gen += 1
-            self._pow_gen += 1
-            self._snapshot_gen += 1
+        """Invalidate all cached layers across all replicas."""
+        self._bump_gens("allowlists", "rules", "blocklists", "pow", "snapshot")
 
     def mark_decisions_dirty(self) -> None:
-        """Invalidate only the compiled sync snapshot (decisions changed; rules/allowlists/blocklists unchanged)."""
-        with self._state_lock:
-            self._snapshot_dirty = True
-            self._snapshot_gen += 1
+        """Invalidate only the compiled sync snapshot across all replicas."""
+        self._bump_gens("snapshot")
 
     def mark_pow_dirty(self) -> None:
         """Invalidate PoW settings/policies and the compiled sync snapshot."""
-        with self._state_lock:
-            self._pow_dirty = True
-            self._snapshot_dirty = True
-            self._pow_gen += 1
-            self._snapshot_gen += 1
+        self._bump_gens("pow", "snapshot")
 
     def mark_rules_dirty(self) -> None:
         """Invalidate URL rules, scenarios, and the compiled sync snapshot."""
-        with self._state_lock:
-            self._rules_dirty = True
-            self._snapshot_dirty = True
-            self._rules_gen += 1
-            self._snapshot_gen += 1
+        self._bump_gens("rules", "snapshot")
 
     def mark_allowlists_dirty(self) -> None:
         """Invalidate allowlists/trusted proxies and the compiled sync snapshot."""
-        with self._state_lock:
-            self._allowlist_dirty = True
-            self._snapshot_dirty = True
-            self._allowlist_gen += 1
-            self._snapshot_gen += 1
+        self._bump_gens("allowlists", "snapshot")
 
     def mark_blocklists_dirty(self) -> None:
         """Invalidate pre-collapsed blocklist CIDRs and the compiled sync snapshot."""
-        with self._state_lock:
-            self._blocklists_dirty = True
-            self._snapshot_dirty = True
-            self._blocklists_gen += 1
-            self._snapshot_gen += 1
+        self._bump_gens("blocklists", "snapshot")
 
-    def _ensure_allowlists_fresh(self) -> None:
+    def _ensure_allowlists_fresh(self, remote_gen: int | None = None) -> None:
+        gen = self._read_gen("allowlists") if remote_gen is None else remote_gen
         with self._state_lock:
-            if not self._allowlist_dirty:
+            if self._local_allowlist_gen == gen:
                 return
-            gen = self._allowlist_gen
 
         with self._db.fairway_session() as session:
             allow_rows = session.execute(
@@ -293,14 +297,13 @@ class SyncCache:
             self._allowlist_strs = sorted(set(allowlist_strs))
             self._trusted_proxies = sorted(set(trusted_proxies))
             self._cloudflare_proxies = sorted(set(cloudflare_proxies))
-            if self._allowlist_gen == gen:
-                self._allowlist_dirty = False
+            self._local_allowlist_gen = gen
 
-    def _ensure_rules_fresh(self) -> None:
+    def _ensure_rules_fresh(self, remote_gen: int | None = None) -> None:
+        gen = self._read_gen("rules") if remote_gen is None else remote_gen
         with self._state_lock:
-            if not self._rules_dirty:
+            if self._local_rules_gen == gen:
                 return
-            gen = self._rules_gen
 
         with self._db.fairway_session() as session:
             all_rule_rows = session.scalars(select(URLRule).order_by(URLRule.id)).all()
@@ -371,14 +374,13 @@ class SyncCache:
             self._url_rules_by_id = url_rules_by_id
             self._sync_url_rules = sync_url_rules
             self._scenarios = scenarios
-            if self._rules_gen == gen:
-                self._rules_dirty = False
+            self._local_rules_gen = gen
 
-    def _ensure_pow_fresh(self) -> None:
+    def _ensure_pow_fresh(self, remote_gen: int | None = None) -> None:
+        gen = self._read_gen("pow") if remote_gen is None else remote_gen
         with self._state_lock:
-            if not self._pow_dirty:
+            if self._local_pow_gen == gen:
                 return
-            gen = self._pow_gen
 
         settings = self._db.get_all_settings()
 
@@ -414,9 +416,15 @@ class SyncCache:
             "default_difficulty": _int_s("pow_default_difficulty", 4, 1, 8),
             "cookie_ttl_sec": _int_s("pow_cookie_ttl_sec", 86400, 60, 30 * 86400),
             "challenge_ttl_sec": _int_s("pow_challenge_ttl_sec", 300, 30, 3600),
-            "page_title": str(settings.get("pow_page_title", "Verifying your browser") or "Verifying your browser")[:120],
+            "page_title": str(
+                settings.get("pow_page_title", "Verifying your browser")
+                or "Verifying your browser"
+            )[:120],
             "page_subtitle": str(
-                settings.get("pow_page_subtitle", "Automated anti-scraper check powered by Fairway.")
+                settings.get(
+                    "pow_page_subtitle",
+                    "Automated anti-scraper check powered by Fairway.",
+                )
                 or "Automated anti-scraper check powered by Fairway."
             )[:240],
             "policies": policies,
@@ -424,8 +432,7 @@ class SyncCache:
 
         with self._state_lock:
             self._sync_pow = sync_pow
-            if self._pow_gen == gen:
-                self._pow_dirty = False
+            self._local_pow_gen = gen
 
     def _load_collapsed_blocklists(
         self,
@@ -467,138 +474,224 @@ class SyncCache:
             chal_v6 = list(ipaddress.collapse_addresses(chal_v6))
         return bl_v4, bl_v6, chal_v4, chal_v6
 
+    def _ensure_blocklists_fresh(self, remote_gen: int | None = None) -> None:
+        gen = self._read_gen("blocklists") if remote_gen is None else remote_gen
+        with self._state_lock:
+            if self._local_blocklists_gen == gen:
+                return
+        bl_v4, bl_v6, chal_v4, chal_v6 = self._load_collapsed_blocklists()
+        with self._state_lock:
+            self._bl_v4 = bl_v4
+            self._bl_v6 = bl_v6
+            self._bl_chal_v4 = chal_v4
+            self._bl_chal_v6 = chal_v6
+            self._local_blocklists_gen = gen
+
+    def _load_shared_snapshot(self, expected_snapshot_gen: int) -> SyncSnapshot | None:
+        """Read compiled snapshot from Redis if it matches expected_snapshot_gen."""
+        etag_b, _digest_b, gz_b, meta_b = self._redis.client.mget(
+            self._k_etag, self._k_digest, self._k_payload_gz, self._k_meta
+        )
+        if not etag_b or not gz_b or not meta_b:
+            return None
+        try:
+            meta = json.loads(meta_b.decode("utf-8"))
+        except Exception:
+            return None
+        if int(meta.get("snapshot_gen", -1)) != expected_snapshot_gen:
+            return None
+        try:
+            json_bytes = gzip.decompress(gz_b)
+        except Exception:
+            return None
+        return SyncSnapshot(
+            etag=etag_b.decode("utf-8"),
+            json_bytes=json_bytes,
+            gzip_bytes=bytes(gz_b),
+            decision_ip_count=int(meta.get("decision_ip_count", 0)),
+            decision_cidr_count=int(meta.get("decision_cidr_count", 0)),
+            url_rule_count=int(meta.get("url_rule_count", 0)),
+            decision_challenge_ip_count=int(meta.get("decision_challenge_ip_count", 0)),
+            decision_challenge_cidr_count=int(meta.get("decision_challenge_cidr_count", 0)),
+            pow_policy_count=int(meta.get("pow_policy_count", 0)),
+        )
+
     def _build_snapshot_locked(self) -> SyncSnapshot:
-        """Rebuild the pre-gzipped sync snapshot under _build_lock without blocking hot lookups."""
-        while True:
+        """Rebuild or load the compiled snapshot under local + Redis distributed lock."""
+        for _attempt in range(4):
+            gens = self._read_all_gens()
+            target_gen = gens["snapshot"]
+
             with self._state_lock:
-                if not self._snapshot_dirty and self._snapshot is not None:
+                if self._snapshot is not None and self._local_snapshot_gen == target_gen:
                     return self._snapshot
-                target_gen = self._snapshot_gen
-                need_bl = self._blocklists_dirty
-                bl_gen = self._blocklists_gen
 
-            self._ensure_allowlists_fresh()
-            self._ensure_rules_fresh()
-            self._ensure_pow_fresh()
-
-            if need_bl:
-                bl_v4, bl_v6, chal_v4, chal_v6 = self._load_collapsed_blocklists()
+            shared = self._load_shared_snapshot(target_gen)
+            if shared is not None:
                 with self._state_lock:
-                    self._bl_v4 = bl_v4
-                    self._bl_v6 = bl_v6
-                    self._bl_chal_v4 = chal_v4
-                    self._bl_chal_v6 = chal_v6
-                    if self._blocklists_gen == bl_gen:
-                        self._blocklists_dirty = False
+                    self._snapshot = shared
+                    self._local_snapshot_gen = target_gen
+                return shared
 
-            with self._state_lock:
-                allow_v4 = list(self._allow_v4)
-                allow_v6 = list(self._allow_v6)
-                allowlist_strs = list(self._allowlist_strs)
-                trusted_proxies = list(self._trusted_proxies)
-                cloudflare_proxies = list(self._cloudflare_proxies)
-                sync_url_rules = list(self._sync_url_rules)
-                sync_pow = dict(self._sync_pow)
-                cand_v4 = list(self._bl_v4)
-                cand_v6 = list(self._bl_v6)
-                cand_chal_v4 = list(self._bl_chal_v4)
-                cand_chal_v6 = list(self._bl_chal_v6)
+            with self._redis.distributed_lock(
+                self._build_lock_name, ttl_sec=30, wait_sec=10.0
+            ):
+                # Re-check inside distributed lock in case another replica just built it
+                gens = self._read_all_gens()
+                target_gen = gens["snapshot"]
+                shared = self._load_shared_snapshot(target_gen)
+                if shared is not None:
+                    with self._state_lock:
+                        self._snapshot = shared
+                        self._local_snapshot_gen = target_gen
+                    return shared
 
-            now = int(time.time())
-            with self._db.fairway_session() as session:
-                dec_rows = session.execute(
-                    select(Decision.target, Decision.action).where(
-                        Decision.action.in_(("ban", "challenge")),
-                        or_(Decision.expires_at == 0, Decision.expires_at > now),
+                self._ensure_allowlists_fresh(gens["allowlists"])
+                self._ensure_rules_fresh(gens["rules"])
+                self._ensure_pow_fresh(gens["pow"])
+                self._ensure_blocklists_fresh(gens["blocklists"])
+
+                with self._state_lock:
+                    allow_v4 = list(self._allow_v4)
+                    allow_v6 = list(self._allow_v6)
+                    allowlist_strs = list(self._allowlist_strs)
+                    trusted_proxies = list(self._trusted_proxies)
+                    cloudflare_proxies = list(self._cloudflare_proxies)
+                    sync_url_rules = list(self._sync_url_rules)
+                    sync_pow = dict(self._sync_pow)
+                    cand_v4 = list(self._bl_v4)
+                    cand_v6 = list(self._bl_v6)
+                    cand_chal_v4 = list(self._bl_chal_v4)
+                    cand_chal_v6 = list(self._bl_chal_v6)
+
+                now = int(time.time())
+                with self._db.fairway_session() as session:
+                    dec_rows = session.execute(
+                        select(Decision.target, Decision.action).where(
+                            Decision.action.in_(("ban", "challenge")),
+                            or_(Decision.expires_at == 0, Decision.expires_at > now),
+                        )
+                    ).mappings().all()
+
+                for row in dec_rows:
+                    try:
+                        net = ipaddress.ip_network(row["target"], strict=False)
+                    except ValueError:
+                        continue
+                    is_challenge = row["action"] == "challenge"
+                    if net.version == 4:
+                        (cand_chal_v4 if is_challenge else cand_v4).append(net)
+                    else:
+                        (cand_chal_v6 if is_challenge else cand_v6).append(net)
+
+                if cand_v4:
+                    cand_v4 = list(ipaddress.collapse_addresses(cand_v4))
+                    cand_v4 = _subtract_allowlist(cand_v4, allow_v4)
+                    cand_v4 = list(ipaddress.collapse_addresses(cand_v4)) if cand_v4 else []
+                if cand_v6:
+                    cand_v6 = list(ipaddress.collapse_addresses(cand_v6))
+                    cand_v6 = _subtract_allowlist(cand_v6, allow_v6)
+                    cand_v6 = list(ipaddress.collapse_addresses(cand_v6)) if cand_v6 else []
+
+                if cand_chal_v4:
+                    cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4))
+                    cand_chal_v4 = _subtract_allowlist(cand_chal_v4, allow_v4)
+                    if cand_chal_v4 and cand_v4:
+                        cand_chal_v4 = _subtract_allowlist(cand_chal_v4, cand_v4)
+                    cand_chal_v4 = (
+                        list(ipaddress.collapse_addresses(cand_chal_v4))
+                        if cand_chal_v4
+                        else []
                     )
-                ).mappings().all()
+                if cand_chal_v6:
+                    cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6))
+                    cand_chal_v6 = _subtract_allowlist(cand_chal_v6, allow_v6)
+                    if cand_chal_v6 and cand_v6:
+                        cand_chal_v6 = _subtract_allowlist(cand_chal_v6, cand_v6)
+                    cand_chal_v6 = (
+                        list(ipaddress.collapse_addresses(cand_chal_v6))
+                        if cand_chal_v6
+                        else []
+                    )
 
-            for row in dec_rows:
-                try:
-                    net = ipaddress.ip_network(row["target"], strict=False)
-                except ValueError:
-                    continue
-                is_challenge = row["action"] == "challenge"
-                if net.version == 4:
-                    (cand_chal_v4 if is_challenge else cand_v4).append(net)
+                ips: list[str] = []
+                cidrs: list[str] = []
+                for net in cand_v4:
+                    if net.prefixlen == 32:
+                        ips.append(str(net.network_address))
+                    else:
+                        cidrs.append(str(net))
+                for net in cand_v6:
+                    if net.prefixlen == 128:
+                        ips.append(str(net.network_address))
+                    else:
+                        cidrs.append(str(net))
+
+                challenge_ips: list[str] = []
+                challenge_cidrs: list[str] = []
+                for net in cand_chal_v4:
+                    if net.prefixlen == 32:
+                        challenge_ips.append(str(net.network_address))
+                    else:
+                        challenge_cidrs.append(str(net))
+                for net in cand_chal_v6:
+                    if net.prefixlen == 128:
+                        challenge_ips.append(str(net.network_address))
+                    else:
+                        challenge_cidrs.append(str(net))
+
+                body_core = {
+                    "trusted_proxies": trusted_proxies,
+                    "cloudflare_proxies": cloudflare_proxies,
+                    "allowlist": allowlist_strs,
+                    "decisions": {
+                        "ips": ips,
+                        "cidrs": cidrs,
+                        "challenge_ips": challenge_ips,
+                        "challenge_cidrs": challenge_cidrs,
+                    },
+                    "url_rules": sync_url_rules,
+                    "pow": sync_pow,
+                }
+                core_bytes = json.dumps(
+                    body_core, separators=(",", ":"), sort_keys=True
+                ).encode("utf-8")
+                digest = hashlib.sha256(core_bytes).hexdigest()[:8]
+
+                meta_dict = {
+                    "snapshot_gen": target_gen,
+                    "decision_ip_count": len(ips),
+                    "decision_cidr_count": len(cidrs),
+                    "url_rule_count": len(sync_url_rules),
+                    "decision_challenge_ip_count": len(challenge_ips),
+                    "decision_challenge_cidr_count": len(challenge_cidrs),
+                    "pow_policy_count": len(sync_pow.get("policies", [])),
+                }
+                meta_bytes = json.dumps(meta_dict, separators=(",", ":")).encode("utf-8")
+
+                prev_etag_b, prev_digest_b, prev_gz_b = self._redis.client.mget(
+                    self._k_etag, self._k_digest, self._k_payload_gz
+                )
+                prev_digest = prev_digest_b.decode("utf-8") if prev_digest_b else ""
+
+                if prev_digest == digest and prev_etag_b and prev_gz_b:
+                    etag = prev_etag_b.decode("utf-8")
+                    gzip_bytes = bytes(prev_gz_b)
+                    json_bytes = gzip.decompress(gzip_bytes)
+                    self._redis.client.set(self._k_meta, meta_bytes)
                 else:
-                    (cand_chal_v6 if is_challenge else cand_v6).append(net)
+                    next_version = int(self._redis.client.incr(self._k_version))
+                    etag = f"v{next_version}-{digest}"
+                    full_payload = {"etag": etag, **body_core}
+                    json_bytes = json.dumps(full_payload, separators=(",", ":")).encode("utf-8")
+                    gzip_bytes = gzip.compress(json_bytes, compresslevel=6)
+                    pipe = self._redis.client.pipeline(transaction=True)
+                    pipe.set(self._k_etag, etag.encode("utf-8"))
+                    pipe.set(self._k_digest, digest.encode("utf-8"))
+                    pipe.set(self._k_payload_gz, gzip_bytes)
+                    pipe.set(self._k_meta, meta_bytes)
+                    pipe.execute()
 
-            if cand_v4:
-                cand_v4 = list(ipaddress.collapse_addresses(cand_v4))
-                cand_v4 = _subtract_allowlist(cand_v4, allow_v4)
-                cand_v4 = list(ipaddress.collapse_addresses(cand_v4)) if cand_v4 else []
-            if cand_v6:
-                cand_v6 = list(ipaddress.collapse_addresses(cand_v6))
-                cand_v6 = _subtract_allowlist(cand_v6, allow_v6)
-                cand_v6 = list(ipaddress.collapse_addresses(cand_v6)) if cand_v6 else []
-
-            # Subtract allowlists AND active hard bans from challenge ranges (ban supersedes challenge).
-            if cand_chal_v4:
-                cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4))
-                cand_chal_v4 = _subtract_allowlist(cand_chal_v4, allow_v4)
-                if cand_chal_v4 and cand_v4:
-                    cand_chal_v4 = _subtract_allowlist(cand_chal_v4, cand_v4)
-                cand_chal_v4 = list(ipaddress.collapse_addresses(cand_chal_v4)) if cand_chal_v4 else []
-            if cand_chal_v6:
-                cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6))
-                cand_chal_v6 = _subtract_allowlist(cand_chal_v6, allow_v6)
-                if cand_chal_v6 and cand_v6:
-                    cand_chal_v6 = _subtract_allowlist(cand_chal_v6, cand_v6)
-                cand_chal_v6 = list(ipaddress.collapse_addresses(cand_chal_v6)) if cand_chal_v6 else []
-
-            ips: list[str] = []
-            cidrs: list[str] = []
-            for net in cand_v4:
-                if net.prefixlen == 32:
-                    ips.append(str(net.network_address))
-                else:
-                    cidrs.append(str(net))
-            for net in cand_v6:
-                if net.prefixlen == 128:
-                    ips.append(str(net.network_address))
-                else:
-                    cidrs.append(str(net))
-
-            challenge_ips: list[str] = []
-            challenge_cidrs: list[str] = []
-            for net in cand_chal_v4:
-                if net.prefixlen == 32:
-                    challenge_ips.append(str(net.network_address))
-                else:
-                    challenge_cidrs.append(str(net))
-            for net in cand_chal_v6:
-                if net.prefixlen == 128:
-                    challenge_ips.append(str(net.network_address))
-                else:
-                    challenge_cidrs.append(str(net))
-
-            body_core = {
-                "trusted_proxies": trusted_proxies,
-                "cloudflare_proxies": cloudflare_proxies,
-                "allowlist": allowlist_strs,
-                "decisions": {
-                    "ips": ips,
-                    "cidrs": cidrs,
-                    "challenge_ips": challenge_ips,
-                    "challenge_cidrs": challenge_cidrs,
-                },
-                "url_rules": sync_url_rules,
-                "pow": sync_pow,
-            }
-            core_bytes = json.dumps(body_core, separators=(",", ":"), sort_keys=True).encode("utf-8")
-            digest = hashlib.sha256(core_bytes).hexdigest()[:8]
-
-            with self._state_lock:
-                need_new_snapshot = (digest != self._last_digest) or (self._snapshot is None)
-                next_version = self._version + 1
-
-            new_snapshot: SyncSnapshot | None = None
-            if need_new_snapshot:
-                etag = f"v{next_version}-{digest}"
-                full_payload = {"etag": etag, **body_core}
-                json_bytes = json.dumps(full_payload, separators=(",", ":")).encode("utf-8")
-                gzip_bytes = gzip.compress(json_bytes, compresslevel=6)
                 new_snapshot = SyncSnapshot(
                     etag=etag,
                     json_bytes=json_bytes,
@@ -610,25 +703,36 @@ class SyncCache:
                     decision_challenge_cidr_count=len(challenge_cidrs),
                     pow_policy_count=len(sync_pow.get("policies", [])),
                 )
-
-            with self._state_lock:
-                if new_snapshot is not None:
-                    self._version = next_version
-                    self._last_digest = digest
+                with self._state_lock:
                     self._snapshot = new_snapshot
-                if self._snapshot_gen == target_gen:
-                    self._snapshot_dirty = False
-                    return self._snapshot
+                    self._local_snapshot_gen = target_gen
+
+                if self._read_gen("snapshot") == target_gen:
+                    return new_snapshot
+
+        with self._state_lock:
+            assert self._snapshot is not None
+            return self._snapshot
 
     def get_snapshot(self) -> SyncSnapshot:
+        remote_gen = self._read_gen("snapshot")
         with self._state_lock:
-            if not self._snapshot_dirty and self._snapshot is not None:
+            if self._snapshot is not None and self._local_snapshot_gen == remote_gen:
                 return self._snapshot
+        shared = self._load_shared_snapshot(remote_gen)
+        if shared is not None:
+            with self._state_lock:
+                self._snapshot = shared
+                self._local_snapshot_gen = remote_gen
+            return shared
         with self._build_lock:
             return self._build_snapshot_locked()
 
     def get_etag(self, *, rebuild: bool = True) -> str:
         if not rebuild:
+            raw_etag = self._redis.client.get(self._k_etag)
+            if raw_etag:
+                return raw_etag.decode("utf-8")
             with self._state_lock:
                 if self._snapshot is not None:
                     return self._snapshot.etag
@@ -651,18 +755,14 @@ class SyncCache:
         return any(subnet.overlaps(net) for net in nets)
 
     def get_blocklist_gen(self) -> int:
-        with self._state_lock:
-            return self._blocklists_gen
+        return self._read_gen("blocklists")
 
     def get_blocklist_cidr_index(self) -> BlocklistCIDRIndex:
-        """Return a cached O(P log N) bisect CIDR index over blocklist_entries, keyed by blocklists_gen."""
+        """Return a cached O(P log N) bisect CIDR index over blocklist_entries, keyed by Redis blocklists gen."""
+        gen = self.get_blocklist_gen()
         with self._state_lock:
-            if (
-                self._bl_cidr_index is not None
-                and self._bl_cidr_index_gen == self._blocklists_gen
-            ):
+            if self._bl_cidr_index is not None and self._bl_cidr_index_gen == gen:
                 return self._bl_cidr_index
-            gen = self._blocklists_gen
 
         with self._db.fairway_session() as session:
             rows = session.execute(
@@ -670,23 +770,22 @@ class SyncCache:
             ).mappings().all()
         index = BlocklistCIDRIndex.from_rows(rows)
         with self._state_lock:
-            if self._blocklists_gen == gen:
-                self._bl_cidr_index = index
-                self._bl_cidr_index_gen = gen
+            self._bl_cidr_index = index
+            self._bl_cidr_index_gen = gen
         return index
 
     def get_cached_feed_hits(self, bucket: int) -> dict[str, int] | None:
+        gen = self.get_blocklist_gen()
         with self._state_lock:
-            key = (self._blocklists_gen, bucket)
+            key = (gen, bucket)
             if self._feed_hits_cache_key == key:
                 return dict(self._feed_hits_cache_val)
             return None
 
     def set_cached_feed_hits(self, gen: int, bucket: int, hits: dict[str, int]) -> None:
         with self._state_lock:
-            if self._blocklists_gen == gen:
-                self._feed_hits_cache_key = (gen, bucket)
-                self._feed_hits_cache_val = dict(hits)
+            self._feed_hits_cache_key = (gen, bucket)
+            self._feed_hits_cache_val = dict(hits)
 
     def get_url_rule(self, rule_id: str) -> dict | None:
         self._ensure_rules_fresh()

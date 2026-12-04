@@ -7,7 +7,7 @@ Fairway ships with **no hardcoded default rules**. On first boot (when the datab
 ## Directory Layout
 
 ```text
-deploy/rules/
+deploy/k8s/base/rules/
 ├── allowlists/
 │   └── 01-private-and-loopback.yaml      # Loopback & RFC1918 allowlists (+ trusted_proxy template)
 ├── blocklists/
@@ -41,9 +41,11 @@ deploy/rules/
 
 ## Usage
 
-### 1. Recursive First-Boot Seeding (Docker / Podman Compose)
+### 1. Recursive First-Boot Seeding (Kubernetes & Compose)
 
-Mount your customized copy of `deploy/rules/` read-only into `fairway-central` and set `FAIRWAY_SEED_DIR`:
+In Kubernetes/OpenShift, `deploy/k8s/base/kustomization.yaml` automatically generates `ConfigMap/fairway-rules` from this directory and mounts it read-only at `/etc/fairway/rules` with `FAIRWAY_SEED_DIR=/etc/fairway/rules` (or `/etc/fairway/rules:/etc/fairway/secret-rules` when an optional `Secret/fairway-rules-secret` is also mounted) and `FAIRWAY_CONFIG_SYNC_MODE=seed` (`seed`, `merge`, or `reconcile`).
+
+In Docker / Podman Compose, mount your customized copy of `deploy/k8s/base/rules/` read-only into `fairway-central` and set `FAIRWAY_SEED_DIR`:
 
 ```yaml
 services:
@@ -52,23 +54,22 @@ services:
     environment:
       FAIRWAY_SEED_DIR: "/seed"
     volumes:
-      - fairway_data:/data
-      - ./deploy/rules:/seed:ro,z
+      - ./deploy/k8s/base/rules:/seed:ro,z
 ```
 
 Tips:
-- **Add custom rules:** Drop your own files anywhere under the mounted directory (e.g., `deploy/rules/custom/my-app.yaml`). Hidden files and directories (starting with `.`) are skipped automatically.
+- **Add custom rules:** Drop your own files anywhere under the mounted directory (e.g., `deploy/k8s/base/rules/custom/my-app.yaml`, and add them to `configMapGenerator` in `deploy/k8s/base/kustomization.yaml` for Kubernetes). Hidden files and directories (starting with `.`) are skipped automatically.
 - **Omit a category:** Delete any file or subdirectory before first boot (for example, remove `blocklists/` if you manage feeds manually).
 - **Start completely blank:** Leave `FAIRWAY_SEED_DIR` unset.
-- **Single-file seeding:** `FAIRWAY_SEED_DIR` (or legacy `FAIRWAY_SEED_FILE`) also accepts a single `.yaml` file path.
-- **Container permissions:** `fairway-central` runs as non-root user `fairway`. If your host uses a restrictive umask (e.g. `027`), ensure your mounted seed directory is world-readable (`chmod -R a+rX ./deploy/rules`).
+- **Single-file seeding:** `FAIRWAY_SEED_DIR` (or legacy `FAIRWAY_SEED_FILE`) also accepts a single `.yaml` file path or colon-separated paths.
+- **Container permissions:** `fairway-central` runs as non-root (`999:0` / arbitrary OpenShift UID in group `0`). If your host uses a restrictive umask (e.g. `027`), ensure your mounted seed directory is world-readable (`chmod -R a+rX ./deploy/k8s/base/rules`).
 
 ### 2. Importing Individual Packs into an Existing Instance
 
 To add or update individual packs without resetting your database:
 
 1. Open the Web Console → **Rules & Scenarios** (or **PoW Shield** / **Blocklists**) → switch to **YAML**.
-2. Click **Load File** and select any file under `deploy/rules/`.
+2. Click **Load File** and select any file under `deploy/k8s/base/rules/`.
 3. Uncheck **Replace** to merge/upsert alongside existing rules, click **Validate & Diff**, then **Apply YAML**.
 
 ### 3. Safe Rollout Checklist

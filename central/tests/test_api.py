@@ -1,10 +1,10 @@
-"""Tests for /api/v1/* wire endpoints, split SQLite WAL, and SyncCache."""
+"""Tests for /api/v1/* wire endpoints, PostgreSQL bootstrap, and Redis SyncCache."""
 
 import gzip
 import json
 import time
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, update
 
 from fairway.models import (
     AccessLog,
@@ -20,15 +20,12 @@ from fairway.models import (
 )
 
 
-def test_seed_and_wal_pragmas(fairway_ctx):
+def test_seed_and_postgres_dialect(fairway_ctx):
     db = fairway_ctx["db"]
-    if db.is_sqlite:
-        with db.fairway_session() as s_session:
-            assert s_session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
-        with db.logs_session() as l_session:
-            assert l_session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
-    else:
-        assert db.dialect_name == "postgresql"
+    assert db.dialect_name == "postgresql"
+    assert db.logs_dialect_name == "postgresql"
+    assert db.ping() is True
+    assert fairway_ctx["redis"].ping() is True
 
     with db.fairway_session() as session:
         assert int(session.scalar(select(func.count()).select_from(Blocklist)) or 0) >= 8
@@ -607,7 +604,7 @@ def test_heartbeat_tracker_restores_deltas_on_db_failure(fairway_ctx):
             )
         )
 
-    tracker = HeartbeatTracker()
+    tracker = HeartbeatTracker(fairway_ctx["redis"])
     tracker.record("nd_hb_fail", 3, 50, now=now, dropped_delta=2, synced_etag="v1-aaaa")
 
     class FailingDB:
@@ -615,10 +612,10 @@ def test_heartbeat_tracker_restores_deltas_on_db_failure(fairway_ctx):
         def fairway_tx(self):
             # Simulate a concurrent heartbeat arriving during the failing DB call
             tracker.record("nd_hb_fail", 1, 10, now=now + 5, dropped_delta=1, synced_etag="v2-bbbb")
-            raise RuntimeError("sqlite busy")
+            raise RuntimeError("postgres connection lost")
             yield  # pragma: no cover
 
-    with pytest.raises(RuntimeError, match="sqlite busy"):
+    with pytest.raises(RuntimeError, match="postgres connection lost"):
         tracker.flush_to_db(FailingDB())
 
     # Pending deltas must be restored and merged with concurrent update
@@ -679,7 +676,7 @@ def test_sync_payload_separates_cloudflare_proxies_from_generic_trusted_proxies(
     assert payload["cloudflare_proxies"] == ["173.245.48.0/20"]
 
 
-def test_app_security_headers_max_content_length_and_secret_fallback(app, client, tmp_path):
+def test_app_security_headers_max_content_length_and_secret_fallback(app, client, clean_backend):
     from fairway.app import create_app
     from fairway.config import Config
 
@@ -700,7 +697,10 @@ def test_app_security_headers_max_content_length_and_secret_fallback(app, client
         session.execute(delete(Setting).where(Setting.key == "flask_secret_key"))
     cfg = Config.from_env(
         {
-            "data_dir": str(tmp_path / "fallback_test"),
+            "database_url": clean_backend["database_url"],
+            "logs_database_url": clean_backend["logs_database_url"],
+            "redis_url": clean_backend["redis_url"],
+            "redis_prefix": clean_backend["redis_prefix"],
             "dev_no_auth": False,
             "disable_background": True,
         }
@@ -711,4 +711,6 @@ def test_app_security_headers_max_content_length_and_secret_fallback(app, client
         assert len(app2.secret_key) >= 32
         assert not app2.config.get("TEMPLATES_AUTO_RELOAD")
     finally:
-        app2.extensions["fairway"]["db"].close_all()
+        ctx2 = app2.extensions["fairway"]
+        ctx2["redis"].close()
+        ctx2["db"].close_all()

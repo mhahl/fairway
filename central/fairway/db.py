@@ -1,16 +1,14 @@
-"""SQLAlchemy 2.0 database manager supporting split SQLite WAL and PostgreSQL."""
+"""PostgreSQL-only SQLAlchemy 2.0 database manager with Kubernetes ConfigMap/Secret overrides."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
+import logging
 import os
 import secrets
-import sqlite3
-import threading
 from typing import Any, Iterator
 
-from sqlalchemy import case, create_engine, delete, event, func, inspect, select, text, update
+from sqlalchemy import case, create_engine, delete, func, inspect, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from .models import (
@@ -27,8 +25,23 @@ from .models import (
     PowPolicy,
     Scenario,
     Setting,
+    SystemBlob,
     URLRule,
 )
+
+logger = logging.getLogger(__name__)
+
+SETTING_ENV_PREFIX = "FAIRWAY_SETTING_"
+
+DEDICATED_SETTING_ENV_VARS: dict[str, str] = {
+    "enroll_token": "FAIRWAY_ENROLL_TOKEN",
+    "flask_secret_key": "FAIRWAY_FLASK_SECRET_KEY",
+    "pow_secret": "FAIRWAY_POW_SECRET",
+    "smtp_password": "FAIRWAY_SMTP_PASSWORD",
+    "telegram_bot_token": "FAIRWAY_TELEGRAM_BOT_TOKEN",
+}
+
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://", "postgresql+psycopg://")
 
 
 def normalize_database_url(raw: str) -> str:
@@ -43,39 +56,38 @@ def normalize_database_url(raw: str) -> str:
     return url
 
 
+def validate_postgres_url(raw: str, *, env_name: str = "FAIRWAY_DATABASE_URL") -> str:
+    """Validate and normalize a PostgreSQL connection URL, raising ValueError otherwise."""
+    stripped = (raw or "").strip()
+    if not stripped or not stripped.startswith(_POSTGRES_PREFIXES):
+        raise ValueError(
+            f"{env_name} is required and must be a PostgreSQL URL "
+            "(postgres://, postgresql://, or postgresql+psycopg://)"
+        )
+    return normalize_database_url(stripped)
+
+
 def scalar_max(col: Any, val: Any):
-    """Dialect-agnostic scalar MAX(col, val) (works on both SQLite and PostgreSQL)."""
+    """SQL scalar MAX(col, val) expression."""
     return case((col >= val, col), else_=val)
 
 
-def _configure_sqlite_engine(engine: Engine, *, incremental_vacuum: bool = False) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn, _connection_record):
-        cur = dbapi_conn.cursor()
-        try:
-            # auto_vacuum MUST be set before journal_mode=WAL initializes page 1
-            if incremental_vacuum:
-                cur.execute("PRAGMA auto_vacuum = INCREMENTAL;")
-            cur.execute("PRAGMA journal_mode = WAL;")
-            cur.execute("PRAGMA synchronous = NORMAL;")
-            cur.execute("PRAGMA busy_timeout = 5000;")
-            cur.execute("PRAGMA foreign_keys = ON;")
-        finally:
-            cur.close()
+def _env_setting_overrides() -> dict[str, str]:
+    """Read authoritative ConfigMap/Secret setting overrides from process environment."""
+    overrides: dict[str, str] = {}
+    for env_name, env_val in os.environ.items():
+        if env_name.startswith(SETTING_ENV_PREFIX):
+            key = env_name[len(SETTING_ENV_PREFIX) :].strip().lower()
+            if key:
+                overrides[key] = env_val
+    for setting_key, env_name in DEDICATED_SETTING_ENV_VARS.items():
+        env_val = os.environ.get(env_name, "")
+        if env_val:
+            overrides[setting_key] = env_val
+    return overrides
 
 
-def _build_engine(url: str, *, is_logs: bool = False) -> Engine:
-    if url.startswith("sqlite:"):
-        engine = create_engine(
-            url,
-            connect_args={"check_same_thread": False, "timeout": 30.0},
-            pool_size=8,
-            max_overflow=8,
-            pool_pre_ping=True,
-            future=True,
-        )
-        _configure_sqlite_engine(engine, incremental_vacuum=is_logs)
-        return engine
+def _build_engine(url: str) -> Engine:
     return create_engine(
         url,
         pool_size=8,
@@ -86,44 +98,35 @@ def _build_engine(url: str, *, is_logs: bool = False) -> Engine:
 
 
 class DatabaseManager:
-    """Thread-safe SQLAlchemy 2.0 manager for split SQLite WAL or PostgreSQL."""
+    """Thread-safe SQLAlchemy 2.0 PostgreSQL manager for Fairway state and access logs."""
 
     def __init__(
         self,
-        data_dir: str,
-        initial_enroll_token: str = "",
+        database_url: str,
         *,
-        database_url: str = "",
         logs_database_url: str = "",
+        initial_enroll_token: str = "",
     ) -> None:
-        self.data_dir = data_dir
-        os.makedirs(self.data_dir, exist_ok=True)
-        self.fairway_path = os.path.join(self.data_dir, "fairway.db")
-        self.logs_path = os.path.join(self.data_dir, "logs.db")
-
-        norm_main = normalize_database_url(database_url)
-        norm_logs = normalize_database_url(logs_database_url)
-
-        self.fairway_url = norm_main or f"sqlite:///{self.fairway_path}"
-        if norm_logs:
-            self.logs_url = norm_logs
-        elif self.fairway_url.startswith("sqlite:"):
-            self.logs_url = f"sqlite:///{self.logs_path}"
+        self.fairway_url = validate_postgres_url(
+            database_url, env_name="FAIRWAY_DATABASE_URL"
+        )
+        if (logs_database_url or "").strip():
+            self.logs_url = validate_postgres_url(
+                logs_database_url, env_name="FAIRWAY_LOGS_DATABASE_URL"
+            )
         else:
             self.logs_url = self.fairway_url
 
-        self.fairway_engine = _build_engine(self.fairway_url, is_logs=False)
+        self.fairway_engine = _build_engine(self.fairway_url)
         if self.logs_url == self.fairway_url:
             self.logs_engine = self.fairway_engine
             self._shared_engine = True
         else:
-            self.logs_engine = _build_engine(self.logs_url, is_logs=True)
+            self.logs_engine = _build_engine(self.logs_url)
             self._shared_engine = False
 
         self.dialect_name: str = self.fairway_engine.dialect.name
         self.logs_dialect_name: str = self.logs_engine.dialect.name
-        self.is_sqlite: bool = self.dialect_name == "sqlite"
-        self.is_sqlite_logs: bool = self.logs_dialect_name == "sqlite"
 
         self._FairwaySession = sessionmaker(
             bind=self.fairway_engine, expire_on_commit=False, future=True
@@ -131,24 +134,15 @@ class DatabaseManager:
         self._LogsSession = sessionmaker(
             bind=self.logs_engine, expire_on_commit=False, future=True
         )
-        self._write_lock = threading.Lock()
-        self._logs_write_lock = threading.Lock()
         self._init_schemas(initial_enroll_token)
 
     def upsert(self, model: Any):
-        """Return a dialect-appropriate INSERT statement supporting on_conflict_do_update/nothing."""
-        if self.is_sqlite:
-            return sqlite_insert(model)
-        if self.dialect_name == "postgresql":
-            return pg_insert(model)
-        raise NotImplementedError(f"Upsert not implemented for dialect '{self.dialect_name}'")
+        """Return a PostgreSQL INSERT statement supporting on_conflict_do_update/nothing."""
+        return pg_insert(model)
 
     def logs_upsert(self, model: Any):
-        if self.is_sqlite_logs:
-            return sqlite_insert(model)
-        if self.logs_dialect_name == "postgresql":
-            return pg_insert(model)
-        raise NotImplementedError(f"Upsert not implemented for dialect '{self.logs_dialect_name}'")
+        """Return a PostgreSQL INSERT statement for logs models."""
+        return pg_insert(model)
 
     @contextmanager
     def fairway_session(self) -> Iterator[Session]:
@@ -170,70 +164,63 @@ class DatabaseManager:
 
     @contextmanager
     def fairway_tx(self) -> Iterator[Session]:
-        """Transactional session for fairway state writes (lock-serialized on SQLite)."""
-        lock_ctx = self._write_lock if self.is_sqlite else nullcontext()
-        with lock_ctx:
-            session = self._FairwaySession()
-            try:
-                yield session
-                session.commit()
-            except Exception:
-                session.rollback()
-                raise
-            finally:
-                session.close()
+        """Transactional session for fairway state writes."""
+        session = self._FairwaySession()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     @contextmanager
     def logs_tx(self) -> Iterator[Session]:
-        """Transactional session for access_logs writes (lock-serialized on SQLite)."""
-        lock_ctx = self._logs_write_lock if self.is_sqlite_logs else nullcontext()
-        with lock_ctx:
-            session = self._LogsSession()
-            try:
-                yield session
-                session.commit()
-            except Exception:
-                session.rollback()
-                raise
-            finally:
-                session.close()
+        """Transactional session for access_logs writes."""
+        session = self._LogsSession()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     @staticmethod
-    def _ensure_column(engine: Engine, table: str, column: str, col_ddl: str) -> None:
-        insp = inspect(engine)
+    def _ensure_column(conn: Connection, table: str, column: str, col_ddl: str) -> None:
+        insp = inspect(conn)
         if not insp.has_table(table):
             return
         cols = {c["name"] for c in insp.get_columns(table)}
         if column not in cols:
-            with engine.begin() as conn:
-                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_ddl}"))
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_ddl}"))
 
     def _init_schemas(self, initial_enroll_token: str) -> None:
-        with (self._write_lock if self.is_sqlite else nullcontext()):
-            FairwayBase.metadata.create_all(self.fairway_engine)
+        managed = self.managed_setting_keys()
+        with self.fairway_engine.begin() as conn:
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('fairway_schema_init'))"))
+            FairwayBase.metadata.create_all(bind=conn)
             self._ensure_column(
-                self.fairway_engine, "nodes", "total_challenged", "BIGINT NOT NULL DEFAULT 0"
+                conn, "nodes", "total_challenged", "BIGINT NOT NULL DEFAULT 0"
             )
             self._ensure_column(
-                self.fairway_engine, "blocklists", "action", "TEXT NOT NULL DEFAULT 'ban'"
+                conn, "blocklists", "action", "TEXT NOT NULL DEFAULT 'ban'"
             )
             self._ensure_column(
-                self.fairway_engine,
-                "url_rules",
-                "challenge_difficulty",
-                "INTEGER NOT NULL DEFAULT 0",
+                conn, "url_rules", "challenge_difficulty", "INTEGER NOT NULL DEFAULT 0"
             )
             self._ensure_column(
-                self.fairway_engine, "scenarios", "action", "TEXT NOT NULL DEFAULT 'ban'"
+                conn, "scenarios", "action", "TEXT NOT NULL DEFAULT 'ban'"
             )
             self._ensure_column(
-                self.fairway_engine,
-                "scenarios",
-                "challenge_difficulty",
-                "INTEGER NOT NULL DEFAULT 0",
+                conn, "scenarios", "challenge_difficulty", "INTEGER NOT NULL DEFAULT 0"
             )
 
-        with self.fairway_tx() as session:
+            if self._shared_engine:
+                LogsBase.metadata.create_all(bind=conn)
+
             defaults = {
                 "enroll_token": initial_enroll_token or ("enr_" + secrets.token_hex(24)),
                 "auto_approve_nodes": "true",
@@ -263,27 +250,53 @@ class DatabaseManager:
                 "pow_page_title": "Verifying your browser",
                 "pow_page_subtitle": "Automated anti-scraper check powered by Fairway.",
             }
-            stmt = self.upsert(Setting).values(
-                [{"key": k, "value": v} for k, v in defaults.items()]
-            )
-            session.execute(stmt.on_conflict_do_nothing(index_elements=[Setting.key]))
+            # Keep env/Secret-managed secret values out of PostgreSQL.
+            rows_to_seed = [
+                {"key": k, "value": v}
+                for k, v in defaults.items()
+                if not (k in DEDICATED_SETTING_ENV_VARS and k in managed)
+            ]
+            if rows_to_seed:
+                stmt = self.upsert(Setting).values(rows_to_seed)
+                conn.execute(stmt.on_conflict_do_nothing(index_elements=[Setting.key]))
 
-            if initial_enroll_token:
-                node_count = session.scalar(select(func.count()).select_from(Node)) or 0
+            if initial_enroll_token and "enroll_token" not in managed:
+                node_count = conn.scalar(select(func.count()).select_from(Node)) or 0
                 if node_count == 0:
-                    session.execute(
+                    conn.execute(
                         update(Setting)
                         .where(Setting.key == "enroll_token")
                         .values(value=initial_enroll_token)
                     )
 
-        with (self._logs_write_lock if self.is_sqlite_logs else nullcontext()):
-            if self.is_sqlite_logs:
-                with self.logs_engine.begin() as conn:
-                    conn.execute(text("PRAGMA auto_vacuum = INCREMENTAL;"))
-            LogsBase.metadata.create_all(self.logs_engine)
+        if not self._shared_engine:
+            with self.logs_engine.begin() as logs_conn:
+                logs_conn.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext('fairway_logs_schema_init'))")
+                )
+                LogsBase.metadata.create_all(bind=logs_conn)
+
+    def ping(self) -> bool:
+        """Verify PostgreSQL connectivity (SELECT 1) for readiness probes."""
+        try:
+            with self.fairway_engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            if not self._shared_engine:
+                with self.logs_engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+            return True
+        except Exception as exc:
+            logger.warning("PostgreSQL readiness check failed: %s", exc)
+            return False
+
+    def managed_setting_keys(self) -> set[str]:
+        """Return setting keys currently overridden via ConfigMap/Secret environment variables."""
+        return set(_env_setting_overrides().keys())
 
     def get_setting(self, key: str, default: str = "") -> str:
+        overrides = _env_setting_overrides()
+        if key in overrides:
+            return overrides[key]
         with self.fairway_session() as session:
             val = session.scalar(select(Setting.value).where(Setting.key == key))
             return val if val is not None else default
@@ -291,7 +304,9 @@ class DatabaseManager:
     def get_all_settings(self) -> dict[str, str]:
         with self.fairway_session() as session:
             rows = session.execute(select(Setting.key, Setting.value)).all()
-            return {k: v for k, v in rows}
+            merged = {k: v for k, v in rows}
+        merged.update(_env_setting_overrides())
+        return merged
 
     def set_setting(self, key: str, value: str) -> None:
         with self.fairway_tx() as session:
@@ -317,45 +332,18 @@ class DatabaseManager:
                 )
             )
 
-    def is_empty_config(self) -> bool:
-        with self.fairway_session() as session:
+    def is_empty_config(self, session: Session | None = None) -> bool:
+        def _check(sess: Session) -> bool:
             for model in (Blocklist, URLRule, Scenario, Allowlist, PowPolicy):
-                cnt = session.scalar(select(func.count()).select_from(model)) or 0
+                cnt = sess.scalar(select(func.count()).select_from(model)) or 0
                 if cnt > 0:
                     return False
-        return True
+            return True
 
-    def incremental_vacuum_logs(self, pages: int = 200) -> None:
-        if not self.is_sqlite_logs:
-            return
-        safe_pages = max(1, int(pages))
-        with self.logs_tx() as session:
-            session.execute(text(f"PRAGMA incremental_vacuum({safe_pages});"))
-
-    def backup_fairway_db(self, dst_path: str) -> None:
-        """Create an online WAL-safe SQLite backup with flask_secret_key scrubbed."""
-        if not self.is_sqlite:
-            raise NotImplementedError(
-                "Online SQLite backup is unavailable on non-SQLite backends; use pg_dump or YAML export."
-            )
-        raw_conn = self.fairway_engine.raw_connection()
-        dst = None
-        try:
-            src_sqlite = getattr(raw_conn, "driver_connection", raw_conn)
-            dst = sqlite3.connect(dst_path)
-            src_sqlite.backup(dst)
-            dst.execute("DELETE FROM settings WHERE key = 'flask_secret_key'")
-            dst.commit()
-        finally:
-            if dst is not None:
-                try:
-                    dst.close()
-                except Exception:
-                    pass
-            try:
-                raw_conn.close()
-            except Exception:
-                pass
+        if session is not None:
+            return _check(session)
+        with self.fairway_session() as sess:
+            return _check(sess)
 
     def reset_all_tables(self) -> None:
         """Delete all rows from state and log tables (used by PostgreSQL test fixtures)."""
@@ -372,6 +360,7 @@ class DatabaseManager:
                 OffenseHistory,
                 PowPolicy,
                 Setting,
+                SystemBlob,
             ):
                 session.execute(delete(model))
         with self.logs_tx() as session:

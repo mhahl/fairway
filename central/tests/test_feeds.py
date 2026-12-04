@@ -1,10 +1,11 @@
-"""Tests for blocklist line parser, circuit breaker, Cloudflare sync, and scheduler expiry."""
+"""Tests for blocklist line parser, circuit breaker, Cloudflare sync, and fairway.jobs maintenance."""
 
 import time
 import pytest
 from sqlalchemy import func, select, update
 
 from fairway.feeds import CircuitBreakerError, parse_feed_lines, refresh_blocklist, sync_cloudflare_ips, validate_feed_delta
+from fairway.jobs import run_cloudflare, run_maintenance, run_prune
 from fairway.models import (
     AccessLog,
     Alert,
@@ -15,7 +16,6 @@ from fairway.models import (
     Node,
     OffenseHistory,
 )
-from fairway.scheduler import Scheduler
 
 
 def test_parse_feed_lines_comments_and_min_score():
@@ -91,9 +91,10 @@ def test_circuit_breaker_rejects_broad_empty_and_spike(fairway_ctx, monkeypatch)
         assert bl is not None and "0 entries" in bl.last_error
 
 
-def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
+def test_cloudflare_sync_and_maintenance_job_expiry(fairway_ctx, monkeypatch):
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
+    redis_store = fairway_ctx["redis"]
     heartbeats = fairway_ctx["heartbeats"]
 
     def fake_stream(url):
@@ -102,8 +103,9 @@ def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
         return ["2400:cb00::/32"]
 
     monkeypatch.setattr("fairway.feeds._stream_feed_lines", fake_stream)
-    ok, _ = sync_cloudflare_ips(db, cache)
-    assert ok
+    db.set_setting("cloudflare_auto_sync", "true")
+    cf_res = run_cloudflare(db, cache, redis_store)
+    assert cf_res["skipped"] is False and cf_res["ok"] is True
 
     with db.fairway_session() as session:
         tp = set(
@@ -113,7 +115,7 @@ def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
         )
     assert tp == {"173.245.48.0/20", "103.21.244.0/22", "2400:cb00::/32"}
 
-    # Scheduler expires active decisions when their expires_at passes and invalidates cache
+    # Maintenance job expires active decisions when their expires_at passes and invalidates cache
     now = int(time.time())
     with db.fairway_tx() as session:
         session.add(
@@ -130,13 +132,9 @@ def test_cloudflare_sync_and_scheduler_expiry(fairway_ctx, monkeypatch):
     cache.mark_dirty()
     etag_before = cache.get_etag()
 
-    # Disable blocklist network fetches during scheduler tick test
-    with db.fairway_tx() as session:
-        session.execute(update(Blocklist).values(enabled=0))
-
-    sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats)
-    sched.tick(now_wall=now + 10, now_mono=100.0)
-    sched.stop()
+    res = run_maintenance(db, cache, redis_store, heartbeats=heartbeats, now=now + 10)
+    assert res["skipped"] is False
+    assert res["expired_decisions"] == 1
     with db.fairway_session() as session:
         assert session.scalar(select(Decision).where(Decision.target == "198.51.100.99")) is None
     assert cache.get_etag() != etag_before
@@ -183,9 +181,10 @@ def test_cloudflare_sync_removes_retired_cidrs_and_preserves_custom_proxies(fair
     assert tp == {"173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32", "198.51.100.0/24"}
 
 
-def test_scheduler_prunes_alerts_and_respects_heartbeat_overlay(fairway_ctx):
+def test_jobs_prune_alerts_and_maintenance_respects_heartbeat_overlay(fairway_ctx):
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
+    redis_store = fairway_ctx["redis"]
     heartbeats = fairway_ctx["heartbeats"]
     notifier = fairway_ctx["notifier"]
     now = int(time.time())
@@ -216,20 +215,21 @@ def test_scheduler_prunes_alerts_and_respects_heartbeat_overlay(fairway_ctx):
             ]
         )
 
-    # Record a fresh RAM heartbeat so node is actually online even before flush
+    # Record a fresh Redis heartbeat so node is online when maintenance runs
     heartbeats.record("nd_live", 0, 1, now=now - 5)
 
-    sched = Scheduler(db=db, cache=cache, heartbeats=heartbeats, notifier=notifier)
-    sched._last_heartbeat_flush = 100.0  # Skip flush on this tick to verify overlay check
-    sched.tick(now_wall=now, now_mono=110.0)
-    alerts_del, off_del = sched.prune_old_alerts_and_history(now=now)
-    sched.stop()
+    maint = run_maintenance(db, cache, redis_store, heartbeats=heartbeats, notifier=notifier, now=now)
+    assert maint["flushed_heartbeats"] == 1
+    assert maint["offline_notified"] == 0
+
+    pruned = run_prune(db, redis_store, now=now)
 
     with db.fairway_session() as session:
         node = session.get(Node, "nd_live")
         assert node is not None and node.offline_notified == 0
-    assert alerts_del == 1
-    assert off_del == 1
+        assert node.last_seen == now - 5
+    assert pruned["alerts_deleted"] == 1
+    assert pruned["offenses_deleted"] == 1
 
 
 def test_parse_csv_and_json_formats():
@@ -377,7 +377,7 @@ def test_force_sync_bypasses_spike_and_geoip_blocklists(fairway_ctx, monkeypatch
     assert ok_force and "3,500" in msg_force
 
     # GeoIP country & ASN blocklists compiled locally from GeoIPIndex
-    geo = GeoIPIndex(fairway_ctx["config"].data_dir)
+    geo = GeoIPIndex()
     geo.load_from_lines(
         [
             "203.0.113.0\t203.0.113.255\t14061\tXX\tTEST-HOSTING",

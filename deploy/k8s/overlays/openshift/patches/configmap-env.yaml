@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fairway-config
+data:
+  FAIRWAY_PUBLIC_URL: "https://fairway.lhm.prod.sigaint.au"
+  FAIRWAY_OIDC_ISSUER_URL: "https://id.sigaint.au"
+  FAIRWAY_OIDC_ALLOWED_GROUPS: "grp-global-admins"
+  FAIRWAY_OIDC_EMAIL_DOMAINS: "*"
+  FAIRWAY_SEED_DIR: "/etc/fairway/rules"
+  FAIRWAY_CONFIG_SYNC_MODE: "seed"
+  FAIRWAY_DEV_NO_AUTH: "false"

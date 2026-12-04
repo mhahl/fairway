@@ -1,0 +1,30 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: fairway-db
+  labels:
+    app.kubernetes.io/name: fairway-db
+    app.kubernetes.io/component: database
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  instances: 1
+  bootstrap:
+    initdb:
+      database: fairway
+      owner: fairway
+  storage:
+    size: 10Gi
+    storageClass: ocs-storagecluster-ceph-rbd
+  postgresql:
+    parameters:
+      shared_buffers: "256MB"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  monitoring:
+    enablePodMonitor: true

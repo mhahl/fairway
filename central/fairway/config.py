@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 import os
 
+VALID_CONFIG_SYNC_MODES = ("seed", "merge", "reconcile")
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     raw = os.environ.get(name)
@@ -18,7 +20,6 @@ def allow_private_feeds_enabled() -> bool:
 
 @dataclass(frozen=True)
 class Config:
-    data_dir: str
     seed_dir: str
     public_url: str
     oidc_issuer_url: str
@@ -34,10 +35,15 @@ class Config:
     allow_private_feeds: bool = False
     database_url: str = ""
     logs_database_url: str = ""
+    redis_url: str = ""
+    redis_prefix: str = "fairway"
+    config_sync_mode: str = "seed"
+    flask_secret_key: str = ""
+    pow_secret: str = ""
 
     @property
     def seed_file(self) -> str:
-        """Backward-compatible alias for seed_dir (accepts either directory or file path)."""
+        """Backward-compatible alias for seed_dir (accepts colon-separated dirs or files)."""
         return self.seed_dir
 
     @classmethod
@@ -52,38 +58,93 @@ class Config:
                 os.environ.get("FAIRWAY_SEED_DIR", "").strip()
                 or os.environ.get("FAIRWAY_SEED_FILE", "").strip()
             )
+
+        sync_mode = (
+            str(
+                overrides.get(
+                    "config_sync_mode",
+                    os.environ.get("FAIRWAY_CONFIG_SYNC_MODE", "seed"),
+                )
+                or "seed"
+            )
+            .strip()
+            .lower()
+        )
+        if sync_mode not in VALID_CONFIG_SYNC_MODES:
+            raise ValueError(
+                f"Invalid FAIRWAY_CONFIG_SYNC_MODE {sync_mode!r}; expected one of: {', '.join(VALID_CONFIG_SYNC_MODES)}"
+            )
+
+        redis_prefix = (
+            str(
+                overrides.get(
+                    "redis_prefix",
+                    os.environ.get("FAIRWAY_REDIS_PREFIX", "fairway"),
+                )
+                or "fairway"
+            )
+            .strip()
+            .rstrip(":")
+            or "fairway"
+        )
+
         return cls(
-            data_dir=overrides.get("data_dir", os.environ.get("FAIRWAY_DATA_DIR", "/data")),
             seed_dir=seed_path,
-            public_url=overrides.get(
-                "public_url", os.environ.get("FAIRWAY_PUBLIC_URL", "http://localhost:5000")
+            public_url=str(
+                overrides.get(
+                    "public_url",
+                    os.environ.get("FAIRWAY_PUBLIC_URL", "http://localhost:5000"),
+                )
+                or "http://localhost:5000"
             ).rstrip("/"),
-            oidc_issuer_url=overrides.get(
-                "oidc_issuer_url", os.environ.get("FAIRWAY_OIDC_ISSUER_URL", "")
+            oidc_issuer_url=str(
+                overrides.get(
+                    "oidc_issuer_url", os.environ.get("FAIRWAY_OIDC_ISSUER_URL", "")
+                )
+                or ""
             ),
-            oidc_client_id=overrides.get(
-                "oidc_client_id", os.environ.get("FAIRWAY_OIDC_CLIENT_ID", "")
+            oidc_client_id=str(
+                overrides.get(
+                    "oidc_client_id", os.environ.get("FAIRWAY_OIDC_CLIENT_ID", "")
+                )
+                or ""
             ),
-            oidc_client_secret=overrides.get(
-                "oidc_client_secret", os.environ.get("FAIRWAY_OIDC_CLIENT_SECRET", "")
+            oidc_client_secret=str(
+                overrides.get(
+                    "oidc_client_secret", os.environ.get("FAIRWAY_OIDC_CLIENT_SECRET", "")
+                )
+                or ""
             ),
-            oidc_cookie_secret=overrides.get(
-                "oidc_cookie_secret", os.environ.get("FAIRWAY_OIDC_COOKIE_SECRET", "")
+            oidc_cookie_secret=str(
+                overrides.get(
+                    "oidc_cookie_secret", os.environ.get("FAIRWAY_OIDC_COOKIE_SECRET", "")
+                )
+                or ""
             ),
-            oidc_allowed_groups=overrides.get(
-                "oidc_allowed_groups", os.environ.get("FAIRWAY_OIDC_ALLOWED_GROUPS", "")
+            oidc_allowed_groups=str(
+                overrides.get(
+                    "oidc_allowed_groups", os.environ.get("FAIRWAY_OIDC_ALLOWED_GROUPS", "")
+                )
+                or ""
             ),
-            oidc_email_domains=overrides.get(
-                "oidc_email_domains", os.environ.get("FAIRWAY_OIDC_EMAIL_DOMAINS", "*")
+            oidc_email_domains=str(
+                overrides.get(
+                    "oidc_email_domains", os.environ.get("FAIRWAY_OIDC_EMAIL_DOMAINS", "*")
+                )
+                or "*"
             ),
-            oidc_allowed_emails=overrides.get(
-                "oidc_allowed_emails", os.environ.get("FAIRWAY_OIDC_ALLOWED_EMAILS", "")
+            oidc_allowed_emails=str(
+                overrides.get(
+                    "oidc_allowed_emails", os.environ.get("FAIRWAY_OIDC_ALLOWED_EMAILS", "")
+                )
+                or ""
             ),
             dev_no_auth=bool(
                 overrides.get("dev_no_auth", _env_bool("FAIRWAY_DEV_NO_AUTH", False))
             ),
-            enroll_token=overrides.get(
-                "enroll_token", os.environ.get("FAIRWAY_ENROLL_TOKEN", "")
+            enroll_token=str(
+                overrides.get("enroll_token", os.environ.get("FAIRWAY_ENROLL_TOKEN", ""))
+                or ""
             ),
             disable_background=bool(
                 overrides.get(
@@ -96,12 +157,29 @@ class Config:
                 )
             ),
             database_url=str(
-                overrides.get("database_url", os.environ.get("FAIRWAY_DATABASE_URL", "")) or ""
+                overrides.get("database_url", os.environ.get("FAIRWAY_DATABASE_URL", ""))
+                or ""
             ).strip(),
             logs_database_url=str(
                 overrides.get(
-                    "logs_database_url", os.environ.get("FAIRWAY_LOGS_DATABASE_URL", "")
+                    "logs_database_url",
+                    os.environ.get("FAIRWAY_LOGS_DATABASE_URL", ""),
                 )
                 or ""
             ).strip(),
+            redis_url=str(
+                overrides.get("redis_url", os.environ.get("FAIRWAY_REDIS_URL", "")) or ""
+            ).strip(),
+            redis_prefix=redis_prefix,
+            config_sync_mode=sync_mode,
+            flask_secret_key=str(
+                overrides.get(
+                    "flask_secret_key", os.environ.get("FAIRWAY_FLASK_SECRET_KEY", "")
+                )
+                or ""
+            ),
+            pow_secret=str(
+                overrides.get("pow_secret", os.environ.get("FAIRWAY_POW_SECRET", ""))
+                or ""
+            ),
         )

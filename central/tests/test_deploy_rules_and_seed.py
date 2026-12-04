@@ -1,4 +1,4 @@
-"""Tests for recursive FAIRWAY_SEED_DIR seeding and deploy/rules/ library validation."""
+"""Tests for recursive FAIRWAY_SEED_DIR seeding and deploy/k8s/base/rules/ library validation."""
 
 import os
 import re
@@ -19,7 +19,7 @@ from fairway.yaml_io import (
 )
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-DEPLOY_RULES_DIR = os.path.join(REPO_ROOT, "deploy", "rules")
+DEPLOY_RULES_DIR = os.path.join(REPO_ROOT, "deploy", "k8s", "base", "rules")
 
 
 def _get_csrf(client, path="/rules") -> str:
@@ -30,13 +30,16 @@ def _get_csrf(client, path="/rules") -> str:
     return m.group(1)
 
 
-def test_empty_boot_without_seed_env(tmp_path, monkeypatch):
+def test_empty_boot_without_seed_env(clean_backend, monkeypatch):
     """Without FAIRWAY_SEED_DIR / FAIRWAY_SEED_FILE, Fairway boots with no hardcoded defaults."""
     monkeypatch.delenv("FAIRWAY_SEED_DIR", raising=False)
     monkeypatch.delenv("FAIRWAY_SEED_FILE", raising=False)
     cfg = Config.from_env(
         {
-            "data_dir": str(tmp_path / "empty_data"),
+            "database_url": clean_backend["database_url"],
+            "logs_database_url": clean_backend["logs_database_url"],
+            "redis_url": clean_backend["redis_url"],
+            "redis_prefix": clean_backend["redis_prefix"],
             "dev_no_auth": True,
             "disable_background": True,
         }
@@ -50,10 +53,12 @@ def test_empty_boot_without_seed_env(tmp_path, monkeypatch):
                 assert int(session.scalar(select(func.count()).select_from(model)) or 0) == 0
         assert db.is_empty_config() is True
     finally:
-        flask_app.extensions["fairway"]["db"].close_all()
+        ctx = flask_app.extensions["fairway"]
+        ctx["redis"].close()
+        ctx["db"].close_all()
 
 
-def test_recursive_seed_dir_skips_dotfiles_and_seeds_once(tmp_path):
+def test_recursive_seed_dir_skips_dotfiles_and_seeds_once(tmp_path, clean_backend):
     """Recursive directory seeding loads nested YAML in sorted order, skips dotfiles, and runs once."""
     seed_root = tmp_path / "seed_tree"
     (seed_root / "a_allow").mkdir(parents=True)
@@ -88,7 +93,10 @@ def test_recursive_seed_dir_skips_dotfiles_and_seeds_once(tmp_path):
     assert discovered[0].endswith("01.yaml")
     assert discovered[1].endswith("02.yml")
 
-    db = DatabaseManager(str(tmp_path / "data"))
+    db = DatabaseManager(
+        clean_backend["database_url"],
+        logs_database_url=clean_backend["logs_database_url"],
+    )
     try:
         assert seed_if_empty(db, str(seed_root)) is True
         with db.fairway_session() as session:
@@ -110,7 +118,7 @@ def test_recursive_seed_dir_skips_dotfiles_and_seeds_once(tmp_path):
         db.close_all()
 
 
-def test_recursive_seed_dir_atomic_fail_fast(tmp_path):
+def test_recursive_seed_dir_atomic_fail_fast(tmp_path, clean_backend):
     """If any YAML file in FAIRWAY_SEED_DIR is invalid (e.g. PCRE lookahead), nothing is committed."""
     seed_root = tmp_path / "bad_seed"
     (seed_root / "01_good").mkdir(parents=True)
@@ -133,7 +141,10 @@ def test_recursive_seed_dir_atomic_fail_fast(tmp_path):
         encoding="utf-8",
     )
 
-    db = DatabaseManager(str(tmp_path / "data"))
+    db = DatabaseManager(
+        clean_backend["database_url"],
+        logs_database_url=clean_backend["logs_database_url"],
+    )
     try:
         with pytest.raises(ValueError, match="invalid_re2.yaml"):
             seed_if_empty(db, str(seed_root))
@@ -145,7 +156,7 @@ def test_recursive_seed_dir_atomic_fail_fast(tmp_path):
         db.close_all()
 
 
-def test_single_file_seed_backward_compatibility(tmp_path):
+def test_single_file_seed_backward_compatibility(tmp_path, clean_backend):
     """FAIRWAY_SEED_FILE pointing at a single YAML file continues to work."""
     single = tmp_path / "custom.yaml"
     single.write_text(
@@ -160,7 +171,10 @@ def test_single_file_seed_backward_compatibility(tmp_path):
     )
     cfg = Config.from_env(
         {
-            "data_dir": str(tmp_path / "data"),
+            "database_url": clean_backend["database_url"],
+            "logs_database_url": clean_backend["logs_database_url"],
+            "redis_url": clean_backend["redis_url"],
+            "redis_prefix": clean_backend["redis_prefix"],
             "seed_file": str(single),
             "dev_no_auth": True,
             "disable_background": True,
@@ -173,11 +187,13 @@ def test_single_file_seed_backward_compatibility(tmp_path):
         with db.fairway_session() as session:
             assert session.scalar(select(PowPolicy.id)) == "pol_only"
     finally:
-        flask_app.extensions["fairway"]["db"].close_all()
+        ctx = flask_app.extensions["fairway"]
+        ctx["redis"].close()
+        ctx["db"].close_all()
 
 
 def test_deploy_rules_schema_re2_and_unique_ids():
-    """Every YAML file under deploy/rules/ is schema-valid, RE2-compatible, and has unique IDs."""
+    """Every YAML file under deploy/k8s/base/rules/ is schema-valid, RE2-compatible, and has unique IDs."""
     files = discover_seed_files(DEPLOY_RULES_DIR)
     assert len(files) >= 10
 
@@ -220,7 +236,7 @@ def test_deploy_rules_schema_re2_and_unique_ids():
 
 
 def test_deploy_rules_attack_detection_and_no_benign_false_positives(client):
-    """Modern attack payloads hit expected deploy/rules/ rules while benign traffic stays clean."""
+    """Modern attack payloads hit expected deploy/k8s/base/rules/ rules while benign traffic stays clean."""
     csrf = _get_csrf(client, "/rules")
     headers = {"X-CSRF-Token": csrf, "HX-Request": "true"}
 

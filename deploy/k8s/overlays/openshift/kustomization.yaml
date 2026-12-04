@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: lhm-prod-fairway
+
+resources:
+  - namespace.yaml
+  - ../../base
+  - cnpg-cluster.yaml
+  - external-secret.yaml
+  - certificate.yaml
+  - route.yaml
+  - router-rbac.yaml
+  - networkpolicy-openshift.yaml
+
+patches:
+  - path: patches/configmap-env.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: fairway-redis
+    patch: |-
+      - op: add
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: ocs-storagecluster-ceph-rbd

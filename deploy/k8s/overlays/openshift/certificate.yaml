@@ -1,0 +1,21 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: fairway-tls
+  labels:
+    app.kubernetes.io/name: fairway-central
+    app.kubernetes.io/component: ingress
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretName: fairway-tls
+  issuerRef:
+    name: le-production
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - fairway.lhm.prod.sigaint.au
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always

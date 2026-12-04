@@ -1,10 +1,7 @@
-"""SQLAlchemy 2.0 ORM models for Fairway state (fairway.db / Postgres) and logs (logs.db / Postgres)."""
+"""SQLAlchemy 2.0 ORM models for Fairway state and access logs on PostgreSQL."""
 
-from sqlalchemy import BigInteger, ForeignKey, Index, Integer, Text, text
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, LargeBinary, Text, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-
-# INTEGER PRIMARY KEY AUTOINCREMENT on SQLite; 64-bit BIGINT identity on PostgreSQL
-PKBigInt = BigInteger().with_variant(Integer(), "sqlite")
 
 
 class FairwayBase(DeclarativeBase):
@@ -36,9 +33,8 @@ class Node(FairwayBase):
 
 class Decision(FairwayBase):
     __tablename__ = "decisions"
-    __table_args__ = {"sqlite_autoincrement": True}
 
-    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     target: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     scope: Mapped[str] = mapped_column(Text, nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
@@ -58,9 +54,8 @@ Index("idx_decisions_source", Decision.source)
 
 class Alert(FairwayBase):
     __tablename__ = "alerts"
-    __table_args__ = {"sqlite_autoincrement": True}
 
-    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     ip: Mapped[str] = mapped_column(Text, nullable=False)
     country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     asn_org: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
@@ -72,7 +67,7 @@ class Alert(FairwayBase):
     user_agent: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     ref_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     decision_id: Mapped[int | None] = mapped_column(
-        PKBigInt, ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
@@ -164,9 +159,8 @@ class Scenario(FairwayBase):
 
 class Allowlist(FairwayBase):
     __tablename__ = "allowlists"
-    __table_args__ = {"sqlite_autoincrement": True}
 
-    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     cidr: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     kind: Mapped[str] = mapped_column(Text, nullable=False, default="allow", server_default="allow")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
@@ -210,11 +204,19 @@ class Setting(FairwayBase):
     value: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class SystemBlob(FairwayBase):
+    __tablename__ = "system_blobs"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class AccessLog(LogsBase):
     __tablename__ = "access_logs"
-    __table_args__ = {"sqlite_autoincrement": True}
 
-    id: Mapped[int] = mapped_column(PKBigInt, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     ts: Mapped[int] = mapped_column(BigInteger, nullable=False)
     node_id: Mapped[str] = mapped_column(Text, nullable=False)
     node_name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -237,7 +239,6 @@ Index("idx_logs_ip_ts", AccessLog.ip, AccessLog.ts.desc())
 Index(
     "idx_logs_ref",
     AccessLog.ref_id,
-    sqlite_where=text("ref_id != ''"),
     postgresql_where=text("ref_id != ''"),
 )
 Index("idx_logs_host_ts", AccessLog.host, AccessLog.ts.desc())

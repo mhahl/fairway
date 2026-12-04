@@ -1,0 +1,404 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairway-maintenance
+  labels:
+    app.kubernetes.io/name: fairway-jobs
+    app.kubernetes.io/component: cronjob
+    fairway.io/job: maintenance
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 45
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 55
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fairway-jobs
+            app.kubernetes.io/component: cronjob
+            fairway.io/job: maintenance
+        spec:
+          serviceAccountName: fairway-central
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: maintenance
+              image: ghcr.io/mhahl/fairway-central:latest
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -m
+                - fairway.jobs
+                - maintenance
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              envFrom:
+                - configMapRef:
+                    name: fairway-config
+                - secretRef:
+                    name: fairway-secrets
+              env:
+                - name: FAIRWAY_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-db-app
+                      key: uri
+                - name: FAIRWAY_REDIS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-secrets
+                      key: FAIRWAY_REDIS_PASSWORD
+                - name: FAIRWAY_REDIS_URL
+                  value: "redis://:$(FAIRWAY_REDIS_PASSWORD)@fairway-redis:6379/0"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairway-feeds
+  labels:
+    app.kubernetes.io/name: fairway-jobs
+    app.kubernetes.io/component: cronjob
+    fairway.io/job: feeds
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fairway-jobs
+            app.kubernetes.io/component: cronjob
+            fairway.io/job: feeds
+        spec:
+          serviceAccountName: fairway-central
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: feeds
+              image: ghcr.io/mhahl/fairway-central:latest
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -m
+                - fairway.jobs
+                - feeds
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              envFrom:
+                - configMapRef:
+                    name: fairway-config
+                - secretRef:
+                    name: fairway-secrets
+              env:
+                - name: FAIRWAY_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-db-app
+                      key: uri
+                - name: FAIRWAY_REDIS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-secrets
+                      key: FAIRWAY_REDIS_PASSWORD
+                - name: FAIRWAY_REDIS_URL
+                  value: "redis://:$(FAIRWAY_REDIS_PASSWORD)@fairway-redis:6379/0"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairway-prune
+  labels:
+    app.kubernetes.io/name: fairway-jobs
+    app.kubernetes.io/component: cronjob
+    fairway.io/job: prune
+spec:
+  schedule: "15 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fairway-jobs
+            app.kubernetes.io/component: cronjob
+            fairway.io/job: prune
+        spec:
+          serviceAccountName: fairway-central
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: ghcr.io/mhahl/fairway-central:latest
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -m
+                - fairway.jobs
+                - prune
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              envFrom:
+                - configMapRef:
+                    name: fairway-config
+                - secretRef:
+                    name: fairway-secrets
+              env:
+                - name: FAIRWAY_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-db-app
+                      key: uri
+                - name: FAIRWAY_REDIS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-secrets
+                      key: FAIRWAY_REDIS_PASSWORD
+                - name: FAIRWAY_REDIS_URL
+                  value: "redis://:$(FAIRWAY_REDIS_PASSWORD)@fairway-redis:6379/0"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairway-cloudflare
+  labels:
+    app.kubernetes.io/name: fairway-jobs
+    app.kubernetes.io/component: cronjob
+    fairway.io/job: cloudflare
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fairway-jobs
+            app.kubernetes.io/component: cronjob
+            fairway.io/job: cloudflare
+        spec:
+          serviceAccountName: fairway-central
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cloudflare
+              image: ghcr.io/mhahl/fairway-central:latest
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -m
+                - fairway.jobs
+                - cloudflare
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              envFrom:
+                - configMapRef:
+                    name: fairway-config
+                - secretRef:
+                    name: fairway-secrets
+              env:
+                - name: FAIRWAY_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-db-app
+                      key: uri
+                - name: FAIRWAY_REDIS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-secrets
+                      key: FAIRWAY_REDIS_PASSWORD
+                - name: FAIRWAY_REDIS_URL
+                  value: "redis://:$(FAIRWAY_REDIS_PASSWORD)@fairway-redis:6379/0"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 256Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairway-geoip
+  labels:
+    app.kubernetes.io/name: fairway-jobs
+    app.kubernetes.io/component: cronjob
+    fairway.io/job: geoip
+spec:
+  schedule: "0 4 * * 0"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fairway-jobs
+            app.kubernetes.io/component: cronjob
+            fairway.io/job: geoip
+        spec:
+          serviceAccountName: fairway-central
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: geoip
+              image: ghcr.io/mhahl/fairway-central:latest
+              imagePullPolicy: IfNotPresent
+              command:
+                - python3
+                - -m
+                - fairway.jobs
+                - geoip
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              envFrom:
+                - configMapRef:
+                    name: fairway-config
+                - secretRef:
+                    name: fairway-secrets
+              env:
+                - name: FAIRWAY_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-db-app
+                      key: uri
+                - name: FAIRWAY_REDIS_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fairway-secrets
+                      key: FAIRWAY_REDIS_PASSWORD
+                - name: FAIRWAY_REDIS_URL
+                  value: "redis://:$(FAIRWAY_REDIS_PASSWORD)@fairway-redis:6379/0"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi

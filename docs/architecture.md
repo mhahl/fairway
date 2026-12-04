@@ -20,17 +20,37 @@ Internet Traffic
            │ (5s gzip batches)  │ (15s poll + heartbeat headers)
            ▼                    │
 ┌─────────────────────────────────────────┐
-│  fairway-central (Single Container)     │
-│  • oauth2-proxy (:5000) ─► UI auth      │
-│  • Gunicorn (-w 1 --threads 8, :5001)   │
-│    ├─ SyncCache (pre-gzipped RAM snap)  │
-│    ├─ BehavioralEngine (sliding windows)│
-│    ├─ HeartbeatTracker & Scheduler      │
-│    ├─ GeoIPIndex (IPtoASN bisect RAM)   │
-│    └─ Split SQLite WAL:                 │
-│        • fairway.db (config/state)      │
-│        • logs.db    (access logs)       │
-└─────────────────────────────────────────┘
+│  Ingress / OpenShift Route → Service    │
+└───────────────────┬─────────────────────┘
+                    │
+        ┌───────────┴───────────┐
+        ▼                       ▼
+┌─────────────────────┐ ┌─────────────────────┐
+│ fairway-central #1  │ │ fairway-central #2  │  ◄─ ConfigMaps & Secrets
+│ • oauth2-proxy:5000 │ │ • oauth2-proxy:5000 │     (/etc/fairway/rules,
+│ • Gunicorn    :5001 │ │ • Gunicorn    :5001 │      FAIRWAY_SETTING_*)
+│ • Zero local disk   │ │ • Zero local disk   │
+└──────────┬──────────┘ └──────────┬──────────┘
+           └───────────┬───────────┘
+           ┌───────────┴───────────┐
+           ▼                       ▼
+┌─────────────────────┐ ┌─────────────────────┐
+│ Redis (StatefulSet) │ │ PostgreSQL (CNPG)   │
+│ • Sliding windows   │ │ • Config, decisions │
+│ • SyncCache & ETag  │ │ • Alerts, nodes     │
+│ • Heartbeat deltas  │ │ • Access logs       │
+│ • Rate limits/locks │ │ • GeoIP SystemBlob  │
+└──────────▲──────────┘ └──────────▲──────────┘
+           └───────────┬───────────┘
+           ┌───────────┴───────────┐
+           │ Kubernetes CronJobs   │
+           │ (fairway.jobs CLI)    │
+           │ • maintenance (1m)    │
+           │ • feeds       (5m)    │
+           │ • prune       (1h)    │
+           │ • cloudflare  (daily) │
+           │ • geoip       (weekly)│
+           └───────────────────────┘
 ```
 
 ### Edge Request Hot Path (`fairway-caddy`)
@@ -47,28 +67,55 @@ Every incoming request is evaluated completely in memory with zero synchronous c
 
 ---
 
-## Why Gunicorn Runs with `-w 1 --threads 8`
+## Stateless Multi-Replica Control Plane (PostgreSQL + Redis)
 
-`fairway-central` intentionally runs a **single Gunicorn worker process with 8 threads** (`gunicorn -w 1 --threads 8`) instead of multiple forked processes. Do **not** increase `-w` above `1`:
+`fairway-central` is designed to run horizontally scaled (`replicas >= 2`, with configurable `FAIRWAY_GUNICORN_WORKERS` and `FAIRWAY_GUNICORN_THREADS` and `--no-control-socket` for `readOnlyRootFilesystem: true`) with **zero local persistent volumes**. All cross-request mutable state is externalized to **Redis** and **PostgreSQL**:
 
-1. **Shared in-memory state:** `SyncCache` (pre-collapsed CIDRs, bisect blocklist index, pre-gzipped sync snapshot), `BehavioralEngine` (cross-node sliding-window counters), `HeartbeatTracker` (batched node counters), `EnrollRateLimiter`, and `GeoIPIndex` all live in process memory. Multiple workers would fragment sliding windows, cause inconsistent ETags, and duplicate RAM usage.
-2. **Single background scheduler:** `Scheduler` runs one daemon thread (plus a bounded 2-worker network `ThreadPoolExecutor` for feed/GeoIP/Cloudflare refreshes) and `Notifier` runs one delivery worker thread. Multiple Gunicorn workers would spawn duplicate schedulers racing on feed refreshes, log pruning, and alert delivery.
-3. **SQLite WAL write serialization:** With one process, `DatabaseManager` serializes transactions cleanly via `threading.RLock` (`fairway_tx` / `logs_tx`) without multi-process `SQLITE_BUSY` contention, while concurrent read threads serve `/api/v1/sync` from RAM without hitting SQLite at all.
+| Component | Shared HA State Design |
+|---|---|
+| **`SyncCache`** (`cache.py`) | Redis Hash `cache:gens` (`allowlists`, `rules`, `blocklists`, `pow`, `snapshot`) + shared compiled snapshot (`sync:version` monotonic `INCR`, `sync:etag`, `sync:digest`, `sync:payload_gz`, `sync:meta`) guarded by distributed lock `lock:sync_build`. Every replica serves the exact same monotonic ETag (`vN-digest`), preventing ETag ping-pong on edge nodes and propagating UI or CronJob changes instantly across pods. |
+| **`BehavioralEngine`** (`engine.py`) | Redis Sorted Sets (`ZSET`) with atomic Lua scripts and automatic `EXPIRE (window_sec + 60)` (`win:rule:{id}:{ip}`, `win:sc:{id}:{ip}`, `win:subnet:{cidr}`). Concurrent event batches from the same IP arriving at different pods aggregate cleanly and trigger bans without double-firing. |
+| **`HeartbeatTracker`** (`api.py`) | Redis Hash `hb:node:{id}` + Set `hb:dirty` updated via atomic Lua scripts (`max(last_seen)`, `HINCRBY` counters, `synced_etag`). `get_overlay()` reads live cluster-wide counters from any pod; the `maintenance` CronJob atomically drains deltas to PostgreSQL (re-queuing on DB error). |
+| **`EnrollRateLimiter`** (`api.py`) | Redis Sorted Set `rl:enroll:{ip}` with `EXPIRE 360`, enforcing the global 10 failures / 5 minutes limit across all replicas. |
+| **`Notifier`** (`notifier.py`) | Redis cooldown `SET notify:cool:{ip}:{sc} 1 NX EX 900`, burst ZSET `notify:burst` + suppression key `notify:burst_suppressed`, and failing-feed deduplication Set `notify:failing_feeds`. Web pods deliver via a non-blocking worker thread; short-lived CronJobs run with `sync=True` so alerts flush before pod exit. |
+| **`GeoIPIndex`** (`geoip.py`) | Gzipped IPtoASN TSV stored durably in PostgreSQL `system_blobs` (`key='ip2asn_tsv_gz'`) with Redis version key `geoip:sha256`. Web pods load directly from PostgreSQL on startup (no PVC, no internet call) and hot-reload in memory whenever the `geoip` or `feeds` CronJob updates `geoip:sha256`. |
+| **Flask & OIDC Sessions** | `oauth2-proxy` uses encrypted browser cookies signed with a shared `FAIRWAY_OIDC_COOKIE_SECRET` across replicas (or optional Redis sessions via `FAIRWAY_OIDC_SESSION_STORE=redis`). Flask `secret_key` is auto-generated once in PostgreSQL (or overridden via `FAIRWAY_FLASK_SECRET_KEY`). |
+
+### Health & Readiness Probes
+
+- `GET /healthz`: Fast process liveness probe (`200 {"status": "ok"}`).
+- `GET /readyz`: Verifies PostgreSQL (`SELECT 1`) and Redis (`PING`), returning `200 {"status": "ready", "postgres": "ok", "redis": "ok"}` or `503` when either dependency is unavailable. Both endpoints bypass UI auth and `oauth2-proxy`.
 
 ---
 
-## Split SQLite WAL Storage
+## PostgreSQL Storage, Advisory Locks & ConfigMap/Secret Overrides
 
-`FAIRWAY_DATA_DIR` (default `/data`) stores two independent SQLite databases in WAL mode:
+PostgreSQL (`psycopg3` + SQLAlchemy 2.0) is the sole relational database (`FAIRWAY_DATABASE_URL`, with optional `FAIRWAY_LOGS_DATABASE_URL` to separate high-volume `access_logs` onto a dedicated instance):
 
-- **`fairway.db`** — Control-plane state: `nodes`, `decisions`, `alerts`, `blocklists`, `blocklist_entries`, `url_rules`, `scenarios`, `allowlists` (allowlist + trusted/Cloudflare proxies), `settings`, and `offenses`. Small, high-value, and backed up via `/settings/backup/db`.
-- **`logs.db`** — High-volume `access_logs` telemetry table, pruned hourly in 5,000-row chunks according to `log_retention_days`. Keeping access logs in a separate database prevents heavy log writes and retention deletes from blocking control-plane transactions or bloating backups.
+- **Safe multi-replica startup:** Schema creation, idempotent migrations, default settings, and declarative YAML bootstrap execute under a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock(hashtext('fairway_schema_init'))`) so pods starting concurrently never race.
+- **Authoritative Kubernetes setting overrides:** Environment variables (`FAIRWAY_SETTING_<UPPER_KEY>` and dedicated secret vars `FAIRWAY_ENROLL_TOKEN`, `FAIRWAY_FLASK_SECRET_KEY`, `FAIRWAY_POW_SECRET`, `FAIRWAY_SMTP_PASSWORD`, `FAIRWAY_TELEGRAM_BOT_TOKEN`) take authoritative precedence over PostgreSQL `settings` rows. Secrets stay out of the database and are rendered read-only ("Managed via ConfigMap/Secret") in the Settings UI while unset keys remain UI-editable.
+- **Declarative ConfigMap + Secret rules (`FAIRWAY_SEED_DIR`):** Accepts colon-separated directory/file paths (e.g. `/etc/fairway/rules:/etc/fairway/secret-rules`), recursively loading YAML while skipping Kubernetes ConfigMap/Secret dot-symlinks (`..data`). Controlled by `FAIRWAY_CONFIG_SYNC_MODE`: `seed` (default — bootstrap only when empty), `merge` (upsert), or `reconcile` (replace). Canonical rules live in `deploy/k8s/base/rules/` and are packaged natively by Kustomize (`deploy/k8s/`).
+
+---
+
+## Kubernetes CronJobs (`python3 -m fairway.jobs`)
+
+Scheduled maintenance is decoupled from web pods into stateless, Redis-locked CLI commands orchestrated by Kubernetes `CronJob`s (`concurrencyPolicy: Forbid`):
+
+| Subcommand | Default Schedule | Responsibility |
+|---|---|---|
+| `maintenance` | `* * * * *` | Atomically flush Redis node heartbeats to PostgreSQL, delete expired decisions + invalidate `SyncCache`, detect active nodes offline `>120s` and send alerts. |
+| `feeds` | `*/5 * * * *` | Refresh due enabled HTTP and GeoIP/ASN blocklists (auto-bootstrapping GeoIP into `system_blobs` on first run if empty), invalidate blocklists cache gen, and dispatch feed-error alerts. |
+| `prune` | `15 * * * *` | Chunked retention cleanup for `access_logs`, `alerts`, and `offense_history`. |
+| `cloudflare` | `0 3 * * *` | Sync Cloudflare IPv4/IPv6 ranges into `trusted_proxies` / `cloudflare_proxies` when `cloudflare_auto_sync=true`. |
+| `geoip` | `0 4 * * 0` | Download `ip2asn-combined.tsv.gz`, upsert PostgreSQL `system_blobs`, update Redis `geoip:sha256`, and recompile enabled `geo_country` / `geo_asn` feeds. |
+| `sync-config` | *(on-demand / Job)* | Apply YAML files from `FAIRWAY_SEED_DIR` according to `FAIRWAY_CONFIG_SYNC_MODE` (`seed`, `merge`, or `reconcile`). |
 
 ---
 
 ## Wire API Contract (`/api/v1/*`)
 
-All `/api/v1/*` endpoints bypass `oauth2-proxy` (`--skip-auth-regex=^/api/v1/`).
+All `/api/v1/*` endpoints (along with `/healthz` and `/readyz`) bypass `oauth2-proxy`.
 
 ### 1. Node Enrollment — `POST /api/v1/nodes/enroll`
 
@@ -200,4 +247,4 @@ Authenticated via `Authorization: Bearer sk_node_...`. Accepts JSON or `Content-
 
 **Response (`202 Accepted`):** `{"accepted": 1}`
 
-Central validates each event's IP and `ref_id`, enriches with GeoIP country/ASN, writes to `logs.db`, and feeds the batch into `BehavioralEngine` for scenario and rule-counter evaluation.
+Central validates each event's IP and `ref_id`, enriches with GeoIP country/ASN, writes to PostgreSQL (`access_logs`), and feeds the batch into the Redis-backed `BehavioralEngine` for cross-replica scenario and rule-counter evaluation.

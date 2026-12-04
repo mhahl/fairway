@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export FAIRWAY_DATA_DIR="${FAIRWAY_DATA_DIR:-/data}"
-mkdir -p "$FAIRWAY_DATA_DIR"
+GUNICORN_WORKERS="${FAIRWAY_GUNICORN_WORKERS:-2}"
+GUNICORN_THREADS="${FAIRWAY_GUNICORN_THREADS:-4}"
 
 if [ "${FAIRWAY_DEV_NO_AUTH:-false}" = "true" ]; then
-  echo "[fairway-central] Starting in FAIRWAY_DEV_NO_AUTH=true mode on :5000"
-  exec gunicorn -w 1 --threads 8 --bind 0.0.0.0:5000 --access-logfile - "fairway.app:create_app()"
+  echo "[fairway-central] Starting in FAIRWAY_DEV_NO_AUTH=true mode on :5000 (workers=${GUNICORN_WORKERS}, threads=${GUNICORN_THREADS})"
+  exec gunicorn \
+    --no-control-socket \
+    -w "$GUNICORN_WORKERS" \
+    --threads "$GUNICORN_THREADS" \
+    --bind 0.0.0.0:5000 \
+    --access-logfile - \
+    "fairway.app:create_app()"
 fi
 
 trim() {
@@ -17,33 +23,29 @@ trim() {
 }
 
 # Production OIDC mode via bundled oauth2-proxy
-for var in FAIRWAY_PUBLIC_URL FAIRWAY_OIDC_ISSUER_URL FAIRWAY_OIDC_CLIENT_ID FAIRWAY_OIDC_CLIENT_SECRET; do
+for var in \
+  FAIRWAY_PUBLIC_URL \
+  FAIRWAY_OIDC_ISSUER_URL \
+  FAIRWAY_OIDC_CLIENT_ID \
+  FAIRWAY_OIDC_CLIENT_SECRET \
+  FAIRWAY_OIDC_COOKIE_SECRET; do
   if [ -z "${!var:-}" ]; then
     echo "[fairway-central] ERROR: $var must be set in OIDC mode (or set FAIRWAY_DEV_NO_AUTH=true for local dev)" >&2
     exit 1
   fi
 done
 
-COOKIE_SECRET="${FAIRWAY_OIDC_COOKIE_SECRET:-}"
-if [ -z "$COOKIE_SECRET" ]; then
-  SECRET_FILE="$FAIRWAY_DATA_DIR/.oauth2_cookie_secret"
-  if [ -f "$SECRET_FILE" ]; then
-    COOKIE_SECRET="$(cat "$SECRET_FILE")"
-  else
-    COOKIE_SECRET="$(python3 -c 'import os,base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
-    (
-      umask 077
-      printf '%s' "$COOKIE_SECRET" > "$SECRET_FILE"
-    )
-    chmod 600 "$SECRET_FILE"
-  fi
-fi
-
 PUBLIC_URL="${FAIRWAY_PUBLIC_URL%/}"
 COOKIE_SECURE="true"
 if [[ "$PUBLIC_URL" == http://* ]]; then
   echo "[fairway-central] WARNING: FAIRWAY_PUBLIC_URL uses plain http://; setting cookie-secure=false" >&2
   COOKIE_SECURE="false"
+fi
+
+SESSION_STORE="${FAIRWAY_OIDC_SESSION_STORE:-cookie}"
+if [ "$SESSION_STORE" = "redis" ] && [ -z "${FAIRWAY_REDIS_URL:-}" ]; then
+  echo "[fairway-central] ERROR: FAIRWAY_REDIS_URL must be set when FAIRWAY_OIDC_SESSION_STORE=redis" >&2
+  exit 1
 fi
 
 PROXY_PID=""
@@ -68,7 +70,13 @@ cleanup() {
 }
 trap cleanup TERM INT
 
-gunicorn -w 1 --threads 8 --bind 127.0.0.1:5001 --access-logfile - "fairway.app:create_app()" &
+gunicorn \
+  --no-control-socket \
+  -w "$GUNICORN_WORKERS" \
+  --threads "$GUNICORN_THREADS" \
+  --bind 127.0.0.1:5001 \
+  --access-logfile - \
+  "fairway.app:create_app()" &
 GUNICORN_PID=$!
 
 # Wait briefly for Gunicorn socket before opening oauth2-proxy
@@ -94,7 +102,7 @@ fi
 
 # Pass OIDC secrets via environment variables so they are not exposed in /proc/<pid>/cmdline
 export OAUTH2_PROXY_CLIENT_SECRET="$FAIRWAY_OIDC_CLIENT_SECRET"
-export OAUTH2_PROXY_COOKIE_SECRET="$COOKIE_SECRET"
+export OAUTH2_PROXY_COOKIE_SECRET="$FAIRWAY_OIDC_COOKIE_SECRET"
 
 PROXY_ARGS=(
   "--http-address=0.0.0.0:5000"
@@ -106,10 +114,16 @@ PROXY_ARGS=(
   "--cookie-secure=${COOKIE_SECURE}"
   "--skip-auth-regex=^/api/v1/"
   "--skip-auth-regex=^/healthz$"
+  "--skip-auth-regex=^/readyz$"
   "--pass-user-headers=true"
   "--set-xauthrequest=true"
   "--reverse-proxy=true"
 )
+
+if [ "$SESSION_STORE" = "redis" ]; then
+  export OAUTH2_PROXY_REDIS_CONNECTION_URL="$FAIRWAY_REDIS_URL"
+  PROXY_ARGS+=("--session-store-type=redis")
+fi
 
 IFS=',' read -ra DOMAINS <<< "${FAIRWAY_OIDC_EMAIL_DOMAINS:-*}"
 for d in "${DOMAINS[@]}"; do
@@ -118,11 +132,14 @@ for d in "${DOMAINS[@]}"; do
 done
 
 if [ -n "${FAIRWAY_OIDC_ALLOWED_GROUPS:-}" ]; then
+  PROXY_ARGS+=("--scope=${FAIRWAY_OIDC_SCOPE:-openid email profile groups}")
   IFS=',' read -ra GROUPS <<< "$FAIRWAY_OIDC_ALLOWED_GROUPS"
   for g in "${GROUPS[@]}"; do
     g_trim="$(trim "$g")"
     [ -n "$g_trim" ] && PROXY_ARGS+=("--allowed-group=${g_trim}")
   done
+elif [ -n "${FAIRWAY_OIDC_SCOPE:-}" ]; then
+  PROXY_ARGS+=("--scope=${FAIRWAY_OIDC_SCOPE}")
 fi
 
 if [ -n "${FAIRWAY_OIDC_ALLOWED_EMAILS:-}" ]; then

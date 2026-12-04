@@ -2,12 +2,10 @@
 
 import gzip
 import json
-import os
 import re
-import sqlite3
 import time
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect, select, text
 import yaml
 
 from fairway.db import DatabaseManager
@@ -44,56 +42,36 @@ def _enroll_node(client, name="edge-pow-1") -> str:
     return resp.get_json()["api_key"]
 
 
-def test_legacy_db_schema_migration(tmp_path):
-    """Existing fairway.db without PoW columns/tables migrates idempotently on startup."""
-    data_dir = str(tmp_path / "legacy")
-    os.makedirs(data_dir, exist_ok=True)
-    db_path = os.path.join(data_dir, "fairway.db")
-    conn = sqlite3.connect(db_path)
-    conn.executescript(
-        """
-        CREATE TABLE nodes (
-            id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, api_key_hash TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'active', caddy_version TEXT DEFAULT '',
-            plugin_version TEXT DEFAULT '', last_seen INTEGER NOT NULL DEFAULT 0,
-            total_blocked INTEGER NOT NULL DEFAULT 0, total_requests INTEGER NOT NULL DEFAULT 0,
-            total_dropped INTEGER NOT NULL DEFAULT 0, synced_etag TEXT NOT NULL DEFAULT '',
-            offline_notified INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
-        );
-        CREATE TABLE blocklists (
-            id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT NOT NULL DEFAULT 'http',
-            url TEXT NOT NULL DEFAULT '', format TEXT NOT NULL DEFAULT 'lines',
-            auth_header TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
-            refresh_minutes INTEGER NOT NULL DEFAULT 60, min_score INTEGER NOT NULL DEFAULT 0,
-            entry_count INTEGER NOT NULL DEFAULT 0, etag TEXT NOT NULL DEFAULT '',
-            last_modified TEXT NOT NULL DEFAULT '', last_fetched INTEGER NOT NULL DEFAULT 0,
-            last_error TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE url_rules (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'custom',
-            target TEXT NOT NULL, header_name TEXT NOT NULL DEFAULT '', match_type TEXT NOT NULL,
-            patterns_json TEXT NOT NULL, methods_json TEXT NOT NULL DEFAULT '[]',
-            include_hosts_json TEXT NOT NULL DEFAULT '[]', exclude_hosts_json TEXT NOT NULL DEFAULT '[]',
-            action TEXT NOT NULL DEFAULT 'instant_ban', count_threshold INTEGER NOT NULL DEFAULT 3,
-            count_window_sec INTEGER NOT NULL DEFAULT 300, ban_duration_sec INTEGER NOT NULL DEFAULT 86400,
-            enabled INTEGER NOT NULL DEFAULT 1, dry_run INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE scenarios (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
-            threshold INTEGER NOT NULL, window_sec INTEGER NOT NULL,
-            distinct_paths INTEGER NOT NULL DEFAULT 0, ignore_static_assets INTEGER NOT NULL DEFAULT 1,
-            include_hosts_json TEXT NOT NULL DEFAULT '[]', exclude_hosts_json TEXT NOT NULL DEFAULT '[]',
-            exclude_paths_json TEXT NOT NULL DEFAULT '[]', ban_duration_sec INTEGER NOT NULL DEFAULT 14400,
-            enabled INTEGER NOT NULL DEFAULT 1, dry_run INTEGER NOT NULL DEFAULT 0
-        );
-        INSERT INTO blocklists(id, name, url) VALUES ('legacy_feed', 'Legacy', 'https://example.com/list.txt');
-        """
+def test_postgres_schema_migration_idempotent(clean_backend):
+    """Existing PostgreSQL tables missing PoW columns migrate idempotently on startup."""
+    db0 = DatabaseManager(
+        clean_backend["database_url"],
+        logs_database_url=clean_backend["logs_database_url"],
     )
-    conn.commit()
-    conn.close()
-
-    db = DatabaseManager(data_dir)
     try:
+        # Simulate pre-PoW PostgreSQL schema by dropping migrated columns and inserting a legacy row
+        with db0.fairway_engine.begin() as conn:
+            conn.execute(text("ALTER TABLE nodes DROP COLUMN IF EXISTS total_challenged"))
+            conn.execute(text("ALTER TABLE blocklists DROP COLUMN IF EXISTS action"))
+            conn.execute(text("ALTER TABLE url_rules DROP COLUMN IF EXISTS challenge_difficulty"))
+            conn.execute(text("ALTER TABLE scenarios DROP COLUMN IF EXISTS action"))
+            conn.execute(text("ALTER TABLE scenarios DROP COLUMN IF EXISTS challenge_difficulty"))
+            conn.execute(
+                text(
+                    "INSERT INTO blocklists(id, name, url) "
+                    "VALUES ('legacy_feed', 'Legacy', 'https://example.com/list.txt')"
+                )
+            )
+    finally:
+        db0.close_all()
+
+    # Re-initializing DatabaseManager twice must restore columns idempotently
+    db = DatabaseManager(
+        clean_backend["database_url"],
+        logs_database_url=clean_backend["logs_database_url"],
+    )
+    try:
+        db._init_schemas("")
         insp = inspect(db.fairway_engine)
         assert "total_challenged" in {c["name"] for c in insp.get_columns("nodes")}
         assert "action" in {c["name"] for c in insp.get_columns("blocklists")}

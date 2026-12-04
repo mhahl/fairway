@@ -1,9 +1,6 @@
 """Tests for CrowdSec-style Web Console UI, OIDC auth guard, CSRF, and zero-CDN invariant."""
 
-import os
 import re
-import sqlite3
-import tempfile
 import time
 
 from sqlalchemy import func, select
@@ -28,10 +25,13 @@ def _extract_csrf(html_text: str) -> str:
     return m.group(1)
 
 
-def test_oidc_auth_guard_rejects_spoofed_and_external_requests(tmp_data_dir):
+def test_oidc_auth_guard_rejects_spoofed_and_external_requests(clean_backend):
     cfg = Config.from_env(
         {
-            "data_dir": tmp_data_dir,
+            "database_url": clean_backend["database_url"],
+            "logs_database_url": clean_backend["logs_database_url"],
+            "redis_url": clean_backend["redis_url"],
+            "redis_prefix": clean_backend["redis_prefix"],
             "dev_no_auth": False,
             "disable_background": True,
         }
@@ -62,16 +62,22 @@ def test_oidc_auth_guard_rejects_spoofed_and_external_requests(tmp_data_dir):
         assert r_ok.status_code == 200
         assert b"admin@example.com" in r_ok.data
 
-        # /healthz bypasses OIDC guard
+        # /healthz and /readyz bypass OIDC guard
         assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").status_code == 200
         assert app.config["SESSION_COOKIE_SECURE"] is False
     finally:
-        app.extensions["fairway"]["db"].close_all()
+        ctx = app.extensions["fairway"]
+        ctx["redis"].close()
+        ctx["db"].close_all()
 
     # HTTPS public_url enables SESSION_COOKIE_SECURE in production OIDC mode
     cfg_https = Config.from_env(
         {
-            "data_dir": tmp_data_dir,
+            "database_url": clean_backend["database_url"],
+            "logs_database_url": clean_backend["logs_database_url"],
+            "redis_url": clean_backend["redis_url"],
+            "redis_prefix": clean_backend["redis_prefix"],
             "dev_no_auth": False,
             "public_url": "https://fairway.example.com",
             "disable_background": True,
@@ -81,7 +87,9 @@ def test_oidc_auth_guard_rejects_spoofed_and_external_requests(tmp_data_dir):
     try:
         assert app_https.config["SESSION_COOKIE_SECURE"] is True
     finally:
-        app_https.extensions["fairway"]["db"].close_all()
+        ctx_https = app_https.extensions["fairway"]
+        ctx_https["redis"].close()
+        ctx_https["db"].close_all()
 
 
 def test_all_pages_render_zero_cdn_and_csrf_enforced(client, fairway_ctx):
@@ -1258,7 +1266,7 @@ def test_blocklist_auth_header_masking_and_concurrent_sync_all(client, fairway_c
     assert r_sync_all.status_code == 200
 
 
-def test_settings_routes_and_db_backup_scrubs_secret_key(client, fairway_ctx):
+def test_settings_routes_and_postgres_backup_guidance(client, fairway_ctx):
     db = fairway_ctx["db"]
     csrf_token = _extract_csrf(client.get("/settings").get_data(as_text=True))
     hdrs = {"X-CSRF-Token": csrf_token, "HX-Request": "true"}
@@ -1374,35 +1382,10 @@ def test_settings_routes_and_db_backup_scrubs_secret_key(client, fairway_ctx):
     assert db.get_setting("smtp_port") == "587"
     assert db.get_setting("telegram_chat_id") == "-10012345"
 
-    # 5. DB backup: SQLite scrubs flask_secret_key; PostgreSQL returns 501 & hides UI button
-    db.set_setting("flask_secret_key", "super-secret-flask-signing-key-xyz")
+    # 5. Legacy SQLite DB backup endpoint is removed; UI shows PostgreSQL backup guidance
     r_bak = client.get("/settings/backup/db")
-    if db.is_sqlite:
-        assert r_bak.status_code == 200
-        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        try:
-            tmp.write(r_bak.data)
-            tmp.close()
-            conn = sqlite3.connect(tmp.name)
-            try:
-                row_secret = conn.execute(
-                    "SELECT value FROM settings WHERE key = 'flask_secret_key'"
-                ).fetchone()
-                assert row_secret is None, "flask_secret_key must be scrubbed from DB backup"
-                row_ret = conn.execute(
-                    "SELECT value FROM settings WHERE key = 'log_retention_days'"
-                ).fetchone()
-                assert row_ret is not None and row_ret[0] == "5"
-            finally:
-                conn.close()
-        finally:
-            if os.path.exists(tmp.name):
-                os.remove(tmp.name)
-        # Live DB still retains flask_secret_key
-        assert db.get_setting("flask_secret_key") == "super-secret-flask-signing-key-xyz"
-    else:
-        assert r_bak.status_code == 501
-        assert r_bak.get_json()["error"] == "sqlite_backup_unavailable_on_postgres"
-        settings_html = client.get("/settings").get_data(as_text=True)
-        assert "/settings/backup/db" not in settings_html
-        assert "pg_dump" in settings_html
+    assert r_bak.status_code == 404
+    settings_html = client.get("/settings").get_data(as_text=True)
+    assert "/settings/backup/db" not in settings_html
+    assert "pg_dump" in settings_html
+    assert "CloudNativePG" in settings_html

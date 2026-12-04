@@ -1,6 +1,5 @@
 """Wire API blueprint: /api/v1/nodes/enroll, /api/v1/sync, /api/v1/events."""
 
-from collections import deque
 import gzip
 import hashlib
 import hmac
@@ -10,7 +9,6 @@ import json
 import logging
 import re
 import secrets
-import threading
 import time
 from typing import Any
 
@@ -29,9 +27,104 @@ MAX_EVENTS_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MB uncompressed cap (gzip
 MAX_EVENTS_PER_BATCH = 1000
 ENROLL_WINDOW_SEC = 300
 ENROLL_MAX_FAILURES = 10
-ENROLL_LIMITER_PRUNE_THRESHOLD = 1000
 
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
+
+_LUA_ENROLL_CHECK = """
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+return redis.call('ZCARD', key)
+"""
+
+_LUA_ENROLL_RECORD = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local member = ARGV[4]
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, ttl)
+return redis.call('ZCARD', key)
+"""
+
+_LUA_HB_RECORD = """
+local hkey = KEYS[1]
+local dkey = KEYS[2]
+local nid = ARGV[1]
+local ts = tonumber(ARGV[2])
+local blocked = tonumber(ARGV[3])
+local challenged = tonumber(ARGV[4])
+local requests = tonumber(ARGV[5])
+local dropped = tonumber(ARGV[6])
+local etag = ARGV[7]
+
+local cur_ts = tonumber(redis.call('HGET', hkey, 'last_seen') or '0')
+if ts > cur_ts or cur_ts == 0 then
+    redis.call('HSET', hkey, 'last_seen', tostring(ts))
+end
+redis.call('HINCRBY', hkey, 'blocked', blocked)
+redis.call('HINCRBY', hkey, 'challenged', challenged)
+redis.call('HINCRBY', hkey, 'requests', requests)
+redis.call('HINCRBY', hkey, 'dropped', dropped)
+if etag ~= '' then
+    redis.call('HSET', hkey, 'synced_etag', etag)
+elseif redis.call('HEXISTS', hkey, 'synced_etag') == 0 then
+    redis.call('HSET', hkey, 'synced_etag', '')
+end
+redis.call('SADD', dkey, nid)
+return 1
+"""
+
+_LUA_HB_REQUEUE = """
+local hkey = KEYS[1]
+local dkey = KEYS[2]
+local nid = ARGV[1]
+local ts = tonumber(ARGV[2])
+local blocked = tonumber(ARGV[3])
+local challenged = tonumber(ARGV[4])
+local requests = tonumber(ARGV[5])
+local dropped = tonumber(ARGV[6])
+local etag = ARGV[7]
+
+local cur_ts = tonumber(redis.call('HGET', hkey, 'last_seen') or '0')
+if ts > cur_ts or cur_ts == 0 then
+    redis.call('HSET', hkey, 'last_seen', tostring(ts))
+end
+redis.call('HINCRBY', hkey, 'blocked', blocked)
+redis.call('HINCRBY', hkey, 'challenged', challenged)
+redis.call('HINCRBY', hkey, 'requests', requests)
+redis.call('HINCRBY', hkey, 'dropped', dropped)
+local cur_etag = redis.call('HGET', hkey, 'synced_etag')
+if (not cur_etag or cur_etag == '') and etag ~= '' then
+    redis.call('HSET', hkey, 'synced_etag', etag)
+elseif not cur_etag then
+    redis.call('HSET', hkey, 'synced_etag', '')
+end
+redis.call('SADD', dkey, nid)
+return 1
+"""
+
+_LUA_HB_DRAIN = """
+local hkey = KEYS[1]
+local dkey = KEYS[2]
+local nid = ARGV[1]
+local data = redis.call('HGETALL', hkey)
+redis.call('DEL', hkey)
+redis.call('SREM', dkey, nid)
+return data
+"""
+
+_LUA_HB_RESET_COUNTERS = """
+local hkey = KEYS[1]
+if redis.call('EXISTS', hkey) == 1 then
+    redis.call('HSET', hkey, 'blocked', '0', 'challenged', '0', 'requests', '0', 'dropped', '0')
+    return 1
+end
+return 0
+"""
 
 
 class _PayloadTooLargeError(ValueError):
@@ -121,68 +214,95 @@ def _resolve_enroll_client_ip() -> str:
 
 
 class EnrollRateLimiter:
-    """In-memory sliding-window rate limiter for failed enrollment attempts."""
+    """HA Redis ZSET sliding-window rate limiter for failed enrollment attempts."""
 
-    def __init__(self, max_failures: int = ENROLL_MAX_FAILURES, window_sec: int = ENROLL_WINDOW_SEC) -> None:
+    def __init__(
+        self,
+        redis_store,
+        max_failures: int = ENROLL_MAX_FAILURES,
+        window_sec: int = ENROLL_WINDOW_SEC,
+    ) -> None:
+        self._redis = redis_store
         self.max_failures = max_failures
         self.window_sec = window_sec
-        self._lock = threading.Lock()
-        self._failures: dict[str, deque[float]] = {}
+        self._check_script = self._redis.register_script(_LUA_ENROLL_CHECK)
+        self._record_script = self._redis.register_script(_LUA_ENROLL_RECORD)
 
-    def _prune_locked(self, now: float) -> int:
-        cutoff = now - self.window_sec
-        removed = 0
-        for key in list(self._failures.keys()):
-            dq = self._failures[key]
-            while dq and dq[0] <= cutoff:
-                dq.popleft()
-            if not dq:
-                self._failures.pop(key, None)
-                removed += 1
-        return removed
+    def _key(self, ip: str) -> str:
+        return self._redis.key("rl", "enroll", ip)
 
     def prune(self, now: float | None = None) -> int:
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            return self._prune_locked(now)
+        """No-op retained for backward compatibility; Redis key EXPIRE handles expiry."""
+        return 0
 
     def is_limited(self, ip: str, now: float | None = None) -> bool:
-        now = time.monotonic() if now is None else now
-        cutoff = now - self.window_sec
-        with self._lock:
-            dq = self._failures.get(ip)
-            if not dq:
-                return False
-            while dq and dq[0] <= cutoff:
-                dq.popleft()
-            if not dq:
-                self._failures.pop(ip, None)
-                return False
-            return len(dq) >= self.max_failures
+        ts = time.time() if now is None else float(now)
+        cutoff = ts - self.window_sec
+        count = int(self._check_script(keys=[self._key(ip)], args=[cutoff]) or 0)
+        return count >= self.max_failures
 
     def record_failure(self, ip: str, now: float | None = None) -> None:
-        now = time.monotonic() if now is None else now
-        cutoff = now - self.window_sec
-        with self._lock:
-            if len(self._failures) >= ENROLL_LIMITER_PRUNE_THRESHOLD:
-                self._prune_locked(now)
-            dq = self._failures.setdefault(ip, deque())
-            while dq and dq[0] <= cutoff:
-                dq.popleft()
-            dq.append(now)
+        ts = time.time() if now is None else float(now)
+        cutoff = ts - self.window_sec
+        ttl = max(60, int(self.window_sec) + 60)
+        member = f"{ts:.6f}:{secrets.token_hex(4)}"
+        self._record_script(
+            keys=[self._key(ip)],
+            args=[ts, cutoff, ttl, member],
+        )
 
     def clear(self, ip: str) -> None:
-        with self._lock:
-            self._failures.pop(ip, None)
+        self._redis.client.delete(self._key(ip))
+
+
+def _parse_hb_hash(raw_map: dict[bytes, bytes] | list[Any]) -> dict[str, Any] | None:
+    if not raw_map:
+        return None
+    if isinstance(raw_map, list):
+        pairs = {
+            (
+                raw_map[i].decode("utf-8", errors="replace")
+                if isinstance(raw_map[i], bytes)
+                else str(raw_map[i])
+            ): (
+                raw_map[i + 1].decode("utf-8", errors="replace")
+                if isinstance(raw_map[i + 1], bytes)
+                else str(raw_map[i + 1])
+            )
+            for i in range(0, len(raw_map) - 1, 2)
+        }
+    else:
+        pairs = {
+            (k.decode("utf-8", errors="replace") if isinstance(k, bytes) else str(k)): (
+                v.decode("utf-8", errors="replace") if isinstance(v, bytes) else str(v)
+            )
+            for k, v in raw_map.items()
+        }
+    if not pairs:
+        return None
+    return {
+        "last_seen": _safe_int(pairs.get("last_seen"), 0, min_val=0),
+        "blocked": _safe_int(pairs.get("blocked"), 0, min_val=0),
+        "challenged": _safe_int(pairs.get("challenged"), 0, min_val=0),
+        "requests": _safe_int(pairs.get("requests"), 0, min_val=0),
+        "dropped": _safe_int(pairs.get("dropped"), 0, min_val=0),
+        "synced_etag": pairs.get("synced_etag", ""),
+    }
 
 
 class HeartbeatTracker:
-    """Buffers node heartbeat timestamps, ETag, and counter deltas in RAM before flushing to SQLite."""
+    """HA Redis-backed node heartbeat buffer flushed periodically to PostgreSQL."""
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        # node_id -> {"last_seen": int, "blocked": int, "requests": int, "dropped": int, "synced_etag": str}
-        self._pending: dict[str, dict[str, Any]] = {}
+    def __init__(self, redis_store) -> None:
+        self._redis = redis_store
+        self._k_dirty = self._redis.key("hb", "dirty")
+        self._record_script = self._redis.register_script(_LUA_HB_RECORD)
+        self._requeue_script = self._redis.register_script(_LUA_HB_REQUEUE)
+        self._drain_script = self._redis.register_script(_LUA_HB_DRAIN)
+        self._reset_script = self._redis.register_script(_LUA_HB_RESET_COUNTERS)
+
+    def _node_key(self, node_id: str) -> str:
+        return self._redis.key("hb", "node", node_id)
 
     def record(
         self,
@@ -197,49 +317,69 @@ class HeartbeatTracker:
     ) -> None:
         ts = int(time.time()) if now is None else int(now)
         etag_clean = synced_etag.strip()[:64]
-        with self._lock:
-            entry = self._pending.get(node_id)
-            if entry is None:
-                self._pending[node_id] = {
-                    "last_seen": ts,
-                    "blocked": max(0, blocked_delta),
-                    "challenged": max(0, challenged_delta),
-                    "requests": max(0, requests_delta),
-                    "dropped": max(0, dropped_delta),
-                    "synced_etag": etag_clean,
-                }
-            else:
-                entry["last_seen"] = max(entry["last_seen"], ts)
-                entry["blocked"] += max(0, blocked_delta)
-                entry["challenged"] += max(0, challenged_delta)
-                entry["requests"] += max(0, requests_delta)
-                entry["dropped"] += max(0, dropped_delta)
-                if etag_clean:
-                    entry["synced_etag"] = etag_clean
+        self._record_script(
+            keys=[self._node_key(node_id), self._k_dirty],
+            args=[
+                node_id,
+                ts,
+                max(0, int(blocked_delta)),
+                max(0, int(challenged_delta)),
+                max(0, int(requests_delta)),
+                max(0, int(dropped_delta)),
+                etag_clean,
+            ],
+        )
 
     def get_overlay(self) -> dict[str, dict[str, Any]]:
-        with self._lock:
-            return {nid: dict(vals) for nid, vals in self._pending.items()}
+        raw_ids = self._redis.client.smembers(self._k_dirty)
+        if not raw_ids:
+            return {}
+        node_ids = [
+            nid.decode("utf-8", errors="replace") if isinstance(nid, bytes) else str(nid)
+            for nid in raw_ids
+        ]
+        pipe = self._redis.client.pipeline(transaction=False)
+        for nid in node_ids:
+            pipe.hgetall(self._node_key(nid))
+        results = pipe.execute()
+
+        overlay: dict[str, dict[str, Any]] = {}
+        for nid, raw_map in zip(node_ids, results):
+            parsed = _parse_hb_hash(raw_map)
+            if parsed is not None:
+                overlay[nid] = parsed
+        return overlay
 
     def discard(self, node_id: str) -> None:
-        with self._lock:
-            self._pending.pop(node_id, None)
+        pipe = self._redis.client.pipeline(transaction=False)
+        pipe.delete(self._node_key(node_id))
+        pipe.srem(self._k_dirty, node_id)
+        pipe.execute()
 
     def reset_counters(self, node_id: str) -> None:
-        with self._lock:
-            entry = self._pending.get(node_id)
-            if entry is not None:
-                entry["blocked"] = 0
-                entry["challenged"] = 0
-                entry["requests"] = 0
-                entry["dropped"] = 0
+        self._reset_script(keys=[self._node_key(node_id)], args=[])
 
     def flush_to_db(self, db) -> int:
-        with self._lock:
-            if not self._pending:
-                return 0
-            batch = self._pending
-            self._pending = {}
+        raw_ids = self._redis.client.smembers(self._k_dirty)
+        if not raw_ids:
+            return 0
+        node_ids = [
+            nid.decode("utf-8", errors="replace") if isinstance(nid, bytes) else str(nid)
+            for nid in raw_ids
+        ]
+
+        batch: dict[str, dict[str, Any]] = {}
+        for nid in node_ids:
+            raw_list = self._drain_script(
+                keys=[self._node_key(nid), self._k_dirty],
+                args=[nid],
+            )
+            parsed = _parse_hb_hash(raw_list)
+            if parsed is not None:
+                batch[nid] = parsed
+
+        if not batch:
+            return 0
 
         try:
             with db.fairway_tx() as session:
@@ -261,19 +401,22 @@ class HeartbeatTracker:
                         )
                     )
         except Exception:
-            with self._lock:
-                for node_id, vals in batch.items():
-                    cur = self._pending.get(node_id)
-                    if cur is None:
-                        self._pending[node_id] = vals
-                    else:
-                        cur["last_seen"] = max(cur["last_seen"], vals["last_seen"])
-                        cur["blocked"] += vals["blocked"]
-                        cur["challenged"] = cur.get("challenged", 0) + vals.get("challenged", 0)
-                        cur["requests"] += vals["requests"]
-                        cur["dropped"] += vals["dropped"]
-                        if not cur["synced_etag"] and vals["synced_etag"]:
-                            cur["synced_etag"] = vals["synced_etag"]
+            for node_id, vals in batch.items():
+                try:
+                    self._requeue_script(
+                        keys=[self._node_key(node_id), self._k_dirty],
+                        args=[
+                            node_id,
+                            vals["last_seen"],
+                            vals["blocked"],
+                            vals.get("challenged", 0),
+                            vals["requests"],
+                            vals["dropped"],
+                            vals["synced_etag"],
+                        ],
+                    )
+                except Exception:
+                    logger.exception("Failed to re-queue heartbeat delta for node %s", node_id)
             raise
         return len(batch)
 

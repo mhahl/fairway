@@ -1,11 +1,16 @@
-"""Tests for IPtoASN GeoIP binary search index and Notifier cooldowns."""
+"""Tests for IPtoASN GeoIP binary search index, SystemBlob storage, and Redis Notifier cooldowns."""
 
-from fairway.geoip import GeoIPIndex
+import logging
+import threading
+import time
+
+from fairway.geoip import GEOIP_BLOB_KEY, GeoIPIndex
+from fairway.models import SystemBlob
 from fairway.notifier import Notifier
 
 
-def test_iptoasn_ipv4_and_ipv6_bisect_lookup(tmp_path):
-    idx = GeoIPIndex(str(tmp_path))
+def test_iptoasn_ipv4_and_ipv6_bisect_lookup():
+    idx = GeoIPIndex()
     lines = [
         "1.0.0.0\t1.0.0.255\t13335\tAU\tCLOUDFLARENET",
         "8.8.8.0\t8.8.8.255\t15169\tUS\tGOOGLE",
@@ -26,12 +31,16 @@ def test_iptoasn_ipv4_and_ipv6_bisect_lookup(tmp_path):
 
 def test_notifier_cooldown_and_burst_suppression(fairway_ctx):
     db = fairway_ctx["db"]
+    redis_store = fairway_ctx["redis"]
     db.set_setting("notify_on_ban", "true")
-    notifier = Notifier(db, start_worker=False)
+    notifier = Notifier(db, redis_store, start_worker=False)
 
-    # First ban dispatches; repeat for same (ip, scenario) within 15m is suppressed
+    # First ban dispatches; repeat for same (ip, scenario) within 15m is suppressed via Redis
     assert notifier.notify_ban("198.51.100.1", "http_404_probing", 3600) is True
     assert notifier.notify_ban("198.51.100.1", "http_404_probing", 3600) is False
+
+    cool_key = redis_store.key("notify", "cool", "198.51.100.1", "http_404_probing")
+    assert redis_store.client.ttl(cool_key) > 0
 
     # Burst cap: 10/min total (1 already sent -> 9 more pass, 11th triggers 1 summary, 12th skipped)
     for i in range(2, 11):
@@ -39,18 +48,14 @@ def test_notifier_cooldown_and_burst_suppression(fairway_ctx):
     assert notifier.notify_ban("198.51.100.50", "http_404_probing", 3600) is True  # summary
     assert notifier.notify_ban("198.51.100.51", "http_404_probing", 3600) is False  # suppressed
 
-    # Pruning expired cooldowns clears stale entries
-    assert len(notifier._ban_cooldowns) > 0
-    removed = notifier.prune_cooldowns(now=9999999999.0)
-    assert removed > 0
-    assert len(notifier._ban_cooldowns) == 0
+    # prune_cooldowns() is a safe compatibility no-op (Redis EXPIRE handles TTL)
+    assert notifier.prune_cooldowns(now=9999999999.0) == 0
 
 
-def test_geoip_cidrs_snapshot_concurrent_and_error_logging(tmp_path, caplog):
-    import logging
-    import threading
-
-    idx = GeoIPIndex(str(tmp_path))
+def test_geoip_cidrs_snapshot_concurrent_and_corrupt_blob_logging(fairway_ctx, caplog):
+    db = fairway_ctx["db"]
+    redis_store = fairway_ctx["redis"]
+    idx = GeoIPIndex(db=db, redis_store=redis_store)
     lines = [
         "1.0.0.0\t1.0.0.255\t13335\tAU\tCLOUDFLARENET",
         "8.8.8.0\t8.8.8.255\t15169\tUS\tGOOGLE",
@@ -91,18 +96,24 @@ def test_geoip_cidrs_snapshot_concurrent_and_error_logging(tmp_path, caplog):
         t.join(timeout=5.0)
     assert not errors
 
-    # Corrupt cache file logs a warning instead of failing silently
-    with open(idx.tsv_gz_path, "wb") as fh:
-        fh.write(b"not-a-valid-gzip-stream")
+    # Corrupt PostgreSQL SystemBlob logs a warning instead of failing silently
+    with db.fairway_tx() as session:
+        session.add(
+            SystemBlob(
+                key=GEOIP_BLOB_KEY,
+                sha256="deadbeef",
+                updated_at=int(time.time()),
+                data=b"not-a-valid-gzip-stream",
+            )
+        )
     with caplog.at_level(logging.WARNING, logger="fairway.geoip"):
         assert idx.load_cached() is False
     assert any("Failed to load cached GeoIP database" in rec.message for rec in caplog.records)
 
 
 def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx, monkeypatch, caplog):
-    import logging
-
     db = fairway_ctx["db"]
+    redis_store = fairway_ctx["redis"]
     sent_calls = []
 
     class FakeSMTP:
@@ -151,7 +162,7 @@ def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx
     monkeypatch.setattr("fairway.notifier.smtplib.SMTP", failing_smtp)
     db.set_setting("smtp_host", "smtp.example.test")
     db.set_setting("smtp_to_addrs", "ops@example.test")
-    notifier = Notifier(db, start_worker=False)
+    notifier = Notifier(db, redis_store, start_worker=False)
     with caplog.at_level(logging.WARNING, logger="fairway.notifier"):
         notifier._deliver({"subject": "s", "body": "b", "html_body": "h"})
     assert any("SMTP notification delivery failed" in rec.message for rec in caplog.records)

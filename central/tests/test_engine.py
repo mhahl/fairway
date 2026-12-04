@@ -303,13 +303,15 @@ def test_engine_uses_server_wall_clock_for_ban_expiry(fairway_ctx):
         assert dec.expires_at == dec.created_at + 86400
 
 
-def test_engine_prune_windows_respects_configured_window_sec(fairway_ctx):
+def test_engine_redis_windows_respect_configured_window_sec(fairway_ctx):
     db = fairway_ctx["db"]
     cache = fairway_ctx["cache"]
     engine = fairway_ctx["engine"]
+    redis_store = fairway_ctx["redis"]
     now = int(time.time())
 
     with db.fairway_tx() as session:
+        session.execute(update(Scenario).values(enabled=0))
         session.add_all(
             [
                 Scenario(
@@ -340,13 +342,17 @@ def test_engine_prune_windows_respects_configured_window_sec(fairway_ctx):
         )
     cache.mark_rules_dirty()
 
-    # Seed events: 4000s old for 7200s scenario (still valid) and 120s old for 60s scenario (expired)
+    # Seed an event 4000s old (inside 7200s window, outside 60s window) and then a fresh event
     engine.process_batch("edge-1", [_ev(ip="198.51.100.92", path="/a", status=404, ts=now - 4000)])
-    engine.process_batch("edge-1", [_ev(ip="198.51.100.93", path="/b", status=404, ts=now - 120)])
+    engine.process_batch("edge-1", [_ev(ip="198.51.100.92", path="/b", status=404, ts=now)])
 
-    engine.prune_windows(now=now)
-    assert ("198.51.100.92", "sc_long_win") in engine._scenario_windows
-    assert ("198.51.100.93", "sc_short_win") not in engine._scenario_windows
+    long_key = redis_store.key("win", "sc", "sc_long_win", "198.51.100.92")
+    short_key = redis_store.key("win", "sc", "sc_short_win", "198.51.100.92")
+    assert redis_store.client.zcard(long_key) == 2
+    assert redis_store.client.zcard(short_key) == 1
+    assert redis_store.client.ttl(long_key) > 0
+    assert redis_store.client.ttl(short_key) > 0
+    assert engine.prune_windows(now=now) is None
 
 
 def test_engine_normalize_host_trims_trailing_dots():

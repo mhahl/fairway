@@ -11,8 +11,7 @@ FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 AS oauth2-proxy
 
 FROM docker.io/library/python:3.15-slim
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    FAIRWAY_DATA_DIR=/data
+    PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
 COPY requirements.txt ./
@@ -24,16 +23,14 @@ COPY --from=css-builder /build/fairway/static/app.css ./fairway/static/app.css
 COPY seed ./seed
 COPY entrypoint.sh /app/entrypoint.sh
 
-RUN groupadd --system fairway \
-    && useradd --system --gid fairway --home-dir /app --shell /usr/sbin/nologin fairway \
+RUN useradd --system --uid 999 --gid 0 --home-dir /app --shell /usr/sbin/nologin fairway \
     && chmod +x /app/entrypoint.sh \
-    && mkdir -p /data \
-    && chown -R fairway:fairway /app /data
+    && chgrp -R 0 /app \
+    && chmod -R g=u /app
 
-USER fairway
+USER 999:0
 
 EXPOSE 5000
-VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=3).read()"]

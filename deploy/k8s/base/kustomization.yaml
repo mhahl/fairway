@@ -1,0 +1,48 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: fairway
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: fairway
+
+resources:
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - pdb.yaml
+  - redis-statefulset.yaml
+  - redis-service.yaml
+  - cronjobs.yaml
+  - networkpolicy.yaml
+
+images:
+  - name: ghcr.io/mhahl/fairway-central
+    newTag: latest
+
+configMapGenerator:
+  - name: fairway-config
+    literals:
+      - FAIRWAY_PUBLIC_URL=http://localhost:5000
+      - FAIRWAY_SEED_DIR=/etc/fairway/rules:/etc/fairway/secret-rules
+      - FAIRWAY_CONFIG_SYNC_MODE=seed
+      - FAIRWAY_REDIS_PREFIX=fairway
+      - FAIRWAY_GUNICORN_WORKERS=2
+      - FAIRWAY_GUNICORN_THREADS=4
+      - FAIRWAY_DEV_NO_AUTH=false
+      - FAIRWAY_OIDC_EMAIL_DOMAINS=*
+  - name: fairway-rules
+    files:
+      - allowlists--01-private-and-loopback.yaml=rules/allowlists/01-private-and-loopback.yaml
+      - blocklists--01-threat-feeds.yaml=rules/blocklists/01-threat-feeds.yaml
+      - blocklists--02-geo-and-asn-examples.yaml=rules/blocklists/02-geo-and-asn-examples.yaml
+      - pow--01-pow-defaults-and-policies.yaml=rules/pow/01-pow-defaults-and-policies.yaml
+      - scenarios--01-core-behavioral.yaml=rules/scenarios/01-core-behavioral.yaml
+      - scenarios--02-strict-and-pow-escalation.yaml=rules/scenarios/02-strict-and-pow-escalation.yaml
+      - url_rules--01-secrets-and-recon.yaml=rules/url_rules/01-secrets-and-recon.yaml
+      - url_rules--02-injection-and-rce.yaml=rules/url_rules/02-injection-and-rce.yaml
+      - url_rules--03-cve-and-framework-traps.yaml=rules/url_rules/03-cve-and-framework-traps.yaml
+      - url_rules--04-scanners-bots-and-ai.yaml=rules/url_rules/04-scanners-bots-and-ai.yaml
+      - url_rules--05-protocol-and-header-abuse.yaml=rules/url_rules/05-protocol-and-header-abuse.yaml

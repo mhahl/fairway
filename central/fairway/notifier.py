@@ -1,10 +1,10 @@
-"""Async SMTP + Telegram notification worker with cooldown and burst suppression."""
+"""HA Redis-coordinated SMTP + Telegram notifier supporting async web workers and sync CronJobs."""
 
-from collections import deque
 from email.message import EmailMessage
 import html
 import logging
 import queue
+import secrets
 import smtplib
 import threading
 import time
@@ -16,7 +16,38 @@ logger = logging.getLogger(__name__)
 BAN_COOLDOWN_SEC = 900  # 15 minutes per (ip, scenario)
 BURST_WINDOW_SEC = 60
 BURST_MAX_PER_MIN = 10
-COOLDOWN_PRUNE_THRESHOLD = 2000
+
+_LUA_ALLOW_BAN_DISPATCH = """
+local cool_key = KEYS[1]
+local burst_key = KEYS[2]
+local supp_key = KEYS[3]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local cool_ttl = tonumber(ARGV[3])
+local burst_ttl = tonumber(ARGV[4])
+local burst_max = tonumber(ARGV[5])
+local member = ARGV[6]
+
+local acquired = redis.call('SET', cool_key, '1', 'NX', 'EX', cool_ttl)
+if not acquired then
+    return 'skip'
+end
+
+redis.call('ZREMRANGEBYSCORE', burst_key, '-inf', cutoff)
+local count = redis.call('ZCARD', burst_key)
+if count >= burst_max then
+    local supp = redis.call('SET', supp_key, '1', 'NX', 'EX', burst_ttl)
+    if supp then
+        return 'summary'
+    end
+    return 'skip'
+end
+
+redis.call('DEL', supp_key)
+redis.call('ZADD', burst_key, now, member)
+redis.call('EXPIRE', burst_key, burst_ttl + 60)
+return 'send'
+"""
 
 
 def _sanitize_header(value: str) -> str:
@@ -33,19 +64,29 @@ def _parse_smtp_port(raw: str | int | None, default: int = 587) -> int:
 
 
 class Notifier:
-    """Single-worker async notification dispatcher with cooldown and deduplication."""
+    """HA notification dispatcher with Redis-backed cooldowns, burst suppression, and sync/async modes."""
 
-    def __init__(self, db, *, start_worker: bool = True) -> None:
+    def __init__(
+        self,
+        db,
+        redis_store,
+        *,
+        start_worker: bool = True,
+        sync: bool = False,
+    ) -> None:
         self._db = db
+        self._redis = redis_store
+        self._sync = bool(sync)
         self._queue: queue.Queue[dict] = queue.Queue(maxsize=500)
-        self._lock = threading.Lock()
-        self._ban_cooldowns: dict[tuple[str, str], float] = {}
-        self._burst_timestamps: deque[float] = deque()
-        self._burst_suppressed = False
-        self._failing_feeds: set[str] = set()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        if start_worker:
+
+        self._k_burst = self._redis.key("notify", "burst")
+        self._k_burst_suppressed = self._redis.key("notify", "burst_suppressed")
+        self._k_failing_feeds = self._redis.key("notify", "failing_feeds")
+        self._allow_ban_script = self._redis.register_script(_LUA_ALLOW_BAN_DISPATCH)
+
+        if not self._sync and start_worker:
             self._thread = threading.Thread(
                 target=self._run_loop, name="fairway-notifier", daemon=True
             )
@@ -57,51 +98,44 @@ class Notifier:
             self._thread.join(timeout=2.0)
 
     def _enqueue(self, subject: str, body: str, html_body: str) -> bool:
+        item = {"subject": subject, "body": body, "html_body": html_body}
+        if self._sync:
+            self._deliver(item)
+            return True
         try:
-            self._queue.put_nowait(
-                {"subject": subject, "body": body, "html_body": html_body}
-            )
+            self._queue.put_nowait(item)
             return True
         except queue.Full:
-            logger.warning("Notification queue full; dropping message: %s", _sanitize_header(subject))
+            logger.warning(
+                "Notification queue full; dropping message: %s",
+                _sanitize_header(subject),
+            )
             return False
 
-    def _prune_cooldowns_locked(self, now: float) -> int:
-        cutoff = now - BAN_COOLDOWN_SEC
-        expired = [k for k, ts in self._ban_cooldowns.items() if ts <= cutoff]
-        for k in expired:
-            self._ban_cooldowns.pop(k, None)
-        return len(expired)
-
     def prune_cooldowns(self, now: float | None = None) -> int:
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            return self._prune_cooldowns_locked(now)
+        """No-op retained for backward compatibility; Redis key EXPIRE handles cooldown expiry."""
+        return 0
 
     def _allow_ban_dispatch(self, ip: str, scenario: str, now: float | None = None) -> str:
-        """Returns 'send', 'summary', or 'skip'."""
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            if len(self._ban_cooldowns) >= COOLDOWN_PRUNE_THRESHOLD:
-                self._prune_cooldowns_locked(now)
-            last = self._ban_cooldowns.get((ip, scenario))
-            if last is not None and (now - last) < BAN_COOLDOWN_SEC:
-                return "skip"
-            self._ban_cooldowns[(ip, scenario)] = now
-
-            cutoff = now - BURST_WINDOW_SEC
-            while self._burst_timestamps and self._burst_timestamps[0] <= cutoff:
-                self._burst_timestamps.popleft()
-
-            if len(self._burst_timestamps) >= BURST_MAX_PER_MIN:
-                if not self._burst_suppressed:
-                    self._burst_suppressed = True
-                    return "summary"
-                return "skip"
-
-            self._burst_suppressed = False
-            self._burst_timestamps.append(now)
-            return "send"
+        """Returns 'send', 'summary', or 'skip' atomically across all replicas."""
+        ts = time.time() if now is None else float(now)
+        cutoff = ts - BURST_WINDOW_SEC
+        cool_key = self._redis.key("notify", "cool", ip, scenario)
+        member = f"{ts:.6f}:{secrets.token_hex(4)}"
+        res = self._allow_ban_script(
+            keys=[cool_key, self._k_burst, self._k_burst_suppressed],
+            args=[
+                ts,
+                cutoff,
+                BAN_COOLDOWN_SEC,
+                BURST_WINDOW_SEC,
+                BURST_MAX_PER_MIN,
+                member,
+            ],
+        )
+        if isinstance(res, bytes):
+            return res.decode("utf-8", errors="replace")
+        return str(res)
 
     def notify_ban(
         self,
@@ -158,10 +192,9 @@ class Notifier:
         return self._enqueue(subject, body, html_body)
 
     def notify_feed_error(self, feed_id: str, feed_name: str, error_msg: str) -> bool:
-        with self._lock:
-            if feed_id in self._failing_feeds:
-                return False
-            self._failing_feeds.add(feed_id)
+        added = int(self._redis.client.sadd(self._k_failing_feeds, feed_id) or 0)
+        if added == 0:
+            return False
         if self._db.get_setting("notify_on_feed_error", "false").lower() != "true":
             return False
         subject = f"[Fairway] Blocklist feed error: {feed_name}"
@@ -174,8 +207,7 @@ class Notifier:
         return self._enqueue(subject, body, html_body)
 
     def clear_feed_error(self, feed_id: str) -> None:
-        with self._lock:
-            self._failing_feeds.discard(feed_id)
+        self._redis.client.srem(self._k_failing_feeds, feed_id)
 
     def send_test(self, channel: str) -> tuple[bool, str]:
         """Synchronously send a test notification on 'smtp' or 'telegram'."""

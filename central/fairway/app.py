@@ -1,4 +1,4 @@
-"""Flask application factory for fairway-central."""
+"""Flask application factory for stateless HA fairway-central."""
 
 import hmac
 import logging
@@ -12,8 +12,12 @@ from .api import EnrollRateLimiter, HeartbeatTracker, api_bp
 from .cache import SyncCache
 from .config import Config
 from .db import DatabaseManager
+from .engine import BehavioralEngine
+from .geoip import GeoIPIndex
 from .models import Alert, Decision, Node, PowPolicy
-from .yaml_io import seed_if_empty
+from .notifier import Notifier
+from .redis_store import RedisStore
+from .yaml_io import sync_config_dirs
 
 logger = logging.getLogger(__name__)
 
@@ -25,50 +29,31 @@ def create_app(
 ) -> Flask:
     cfg = config or Config.from_env()
     db = DatabaseManager(
-        cfg.data_dir,
-        initial_enroll_token=cfg.enroll_token,
-        database_url=cfg.database_url,
+        cfg.database_url,
         logs_database_url=cfg.logs_database_url,
+        initial_enroll_token=cfg.enroll_token,
     )
-    cache = SyncCache(db)
-    seed_if_empty(db, cfg.seed_dir, cache=cache)
+    redis_store = RedisStore(cfg.redis_url, prefix=cfg.redis_prefix)
+    cache = SyncCache(db, redis_store)
+    sync_config_dirs(db, cfg.seed_dir, mode=cfg.config_sync_mode, cache=cache)
 
-    geoip = None
-    notifier = None
-    engine = None
-    scheduler = None
+    geoip = GeoIPIndex(db=db, redis_store=redis_store)
+    geoip.load_cached()
 
-    try:
-        from .geoip import GeoIPIndex
-
-        geoip = GeoIPIndex(cfg.data_dir)
-    except ImportError as exc:
-        logger.warning("GeoIPIndex unavailable: %s", exc)
-
-    try:
-        from .notifier import Notifier
-
-        notifier = Notifier(
-            db,
-            start_worker=not cfg.disable_background
-            if start_background is None
-            else start_background,
-        )
-    except ImportError as exc:
-        logger.warning("Notifier unavailable: %s", exc)
-
-    try:
-        from .engine import BehavioralEngine
-
-        engine = BehavioralEngine(db, cache, geoip=geoip, notifier=notifier)
-    except ImportError as exc:
-        logger.warning("BehavioralEngine unavailable: %s", exc)
-
-    heartbeats = HeartbeatTracker()
-    enroll_limiter = EnrollRateLimiter()
+    should_start_bg = (
+        (not cfg.disable_background) if start_background is None else start_background
+    )
+    notifier = Notifier(db, redis_store, start_worker=should_start_bg)
+    engine = BehavioralEngine(db, cache, redis_store, geoip=geoip, notifier=notifier)
+    heartbeats = HeartbeatTracker(redis_store)
+    enroll_limiter = EnrollRateLimiter(redis_store)
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
-    app.secret_key = db.get_setting("flask_secret_key", "") or secrets.token_hex(32)
+    app.secret_key = (
+        cfg.flask_secret_key
+        or db.get_setting("flask_secret_key", "")
+        or secrets.token_hex(32)
+    )
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -81,13 +66,13 @@ def create_app(
     app.extensions["fairway"] = {
         "config": cfg,
         "db": db,
+        "redis": redis_store,
         "cache": cache,
         "heartbeats": heartbeats,
         "enroll_limiter": enroll_limiter,
         "geoip": geoip,
         "notifier": notifier,
         "engine": engine,
-        "scheduler": None,
     }
 
     app.register_blueprint(api_bp)
@@ -96,10 +81,25 @@ def create_app(
     def healthz():
         return jsonify({"status": "ok"}), 200
 
+    @app.get("/readyz")
+    def readyz():
+        pg_ok = db.ping()
+        redis_ok = redis_store.ping()
+        body = {
+            "status": "ready" if (pg_ok and redis_ok) else "not_ready",
+            "postgres": "ok" if pg_ok else "error",
+            "redis": "ok" if redis_ok else "error",
+        }
+        return jsonify(body), (200 if (pg_ok and redis_ok) else 503)
+
     @app.before_request
     def _enforce_ui_auth_and_csrf():
         path = request.path
-        if path.startswith("/api/v1/") or path == "/healthz" or path.startswith("/static/"):
+        if (
+            path.startswith("/api/v1/")
+            or path in ("/healthz", "/readyz")
+            or path.startswith("/static/")
+        ):
             return None
 
         if cfg.dev_no_auth:
@@ -219,28 +219,5 @@ def create_app(
         app.register_blueprint(ui_bp)
     except ImportError as exc:
         logger.warning("UI blueprint unavailable: %s", exc)
-
-    should_start_bg = (
-        (not cfg.disable_background) if start_background is None else start_background
-    )
-    if should_start_bg:
-        if geoip is not None:
-            geoip.load_cached()
-        try:
-            from .scheduler import Scheduler
-
-            scheduler = Scheduler(
-                db=db,
-                cache=cache,
-                heartbeats=heartbeats,
-                engine=engine,
-                geoip=geoip,
-                notifier=notifier,
-                enroll_limiter=enroll_limiter,
-            )
-            scheduler.start()
-            app.extensions["fairway"]["scheduler"] = scheduler
-        except ImportError as exc:
-            logger.warning("Scheduler unavailable: %s", exc)
 
     return app

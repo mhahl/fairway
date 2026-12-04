@@ -1,17 +1,16 @@
-"""Tests for SQLAlchemy 2.0 ORM models, DatabaseManager, and dual-backend portability."""
+"""Tests for SQLAlchemy 2.0 ORM models, PostgreSQL DatabaseManager, and SystemBlob."""
 
-import os
-import sqlite3
+import hashlib
 import time
 
 import pytest
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, update
 
-from fairway.db import DatabaseManager, normalize_database_url, scalar_max
-from fairway.models import Alert, Blocklist, BlocklistEntry, Decision, Node, Setting
+from fairway.db import DatabaseManager, normalize_database_url, scalar_max, validate_postgres_url
+from fairway.models import Alert, Blocklist, BlocklistEntry, Decision, Node, Setting, SystemBlob
 
 
-def test_normalize_database_url():
+def test_normalize_and_validate_postgres_url():
     assert normalize_database_url("") == ""
     assert normalize_database_url("   ") == ""
     assert (
@@ -26,30 +25,44 @@ def test_normalize_database_url():
         normalize_database_url("postgresql+psycopg://u:p@db:5432/fairway")
         == "postgresql+psycopg://u:p@db:5432/fairway"
     )
+
     assert (
-        normalize_database_url("sqlite:////tmp/fairway.db")
-        == "sqlite:////tmp/fairway.db"
+        validate_postgres_url("postgres://u:p@db:5432/fairway")
+        == "postgresql+psycopg://u:p@db:5432/fairway"
     )
+    for invalid in ("", "   ", "sqlite:////tmp/fairway.db", "mysql://u:p@db/fw"):
+        with pytest.raises(ValueError, match="PostgreSQL"):
+            validate_postgres_url(invalid)
+        with pytest.raises(ValueError, match="PostgreSQL"):
+            DatabaseManager(invalid)
 
 
-def test_sqlite_wal_pragmas_and_split_files(tmp_path):
-    data_dir = str(tmp_path / "orm_sqlite")
-    db = DatabaseManager(data_dir)
-    try:
-        assert db.is_sqlite is True
-        assert db.is_sqlite_logs is True
-        assert db.dialect_name == "sqlite"
-        assert os.path.exists(db.fairway_path)
-        assert os.path.exists(db.logs_path)
+def test_postgres_dialect_ping_and_system_blob(fairway_ctx):
+    db = fairway_ctx["db"]
+    assert db.dialect_name == "postgresql"
+    assert db.logs_dialect_name == "postgresql"
+    assert db.ping() is True
+    assert not hasattr(db, "is_sqlite")
+    assert not hasattr(db, "backup_fairway_db")
 
-        with db.fairway_session() as session:
-            assert session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
-            assert int(session.execute(text("PRAGMA foreign_keys;")).scalar()) == 1
-        with db.logs_session() as session:
-            assert session.execute(text("PRAGMA journal_mode;")).scalar().lower() == "wal"
-            assert int(session.execute(text("PRAGMA auto_vacuum;")).scalar()) == 2
-    finally:
-        db.close_all()
+    payload = b"sample-geoip-bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    now = int(time.time())
+    with db.fairway_tx() as session:
+        session.add(
+            SystemBlob(
+                key="test_blob",
+                sha256=digest,
+                updated_at=now,
+                data=payload,
+            )
+        )
+    with db.fairway_session() as session:
+        blob = session.get(SystemBlob, "test_blob")
+        assert blob is not None
+        assert blob.sha256 == digest
+        assert bytes(blob.data) == payload
+        assert blob.updated_at == now
 
 
 def test_foreign_key_cascade_and_set_null(fairway_ctx):
@@ -118,8 +131,8 @@ def test_foreign_key_cascade_and_set_null(fairway_ctx):
         assert alert_after.decision_id is None
 
 
-def test_upsert_and_scalar_max_portability(fairway_ctx):
-    """DatabaseManager.upsert() and scalar_max() work identically on SQLite and PostgreSQL."""
+def test_upsert_and_scalar_max_postgres(fairway_ctx):
+    """DatabaseManager.upsert() and scalar_max() work cleanly on PostgreSQL."""
     db = fairway_ctx["db"]
     now = int(time.time())
 
@@ -154,8 +167,6 @@ def test_upsert_and_scalar_max_portability(fairway_ctx):
             )
         )
     with db.fairway_tx() as session:
-        from sqlalchemy import update
-
         session.execute(
             update(Node)
             .where(Node.id == "nd_smax")
@@ -165,8 +176,6 @@ def test_upsert_and_scalar_max_portability(fairway_ctx):
         assert session.scalar(select(Node.last_seen).where(Node.id == "nd_smax")) == now + 100
 
     with db.fairway_tx() as session:
-        from sqlalchemy import update
-
         session.execute(
             update(Node)
             .where(Node.id == "nd_smax")
@@ -176,42 +185,13 @@ def test_upsert_and_scalar_max_portability(fairway_ctx):
         assert session.scalar(select(Node.last_seen).where(Node.id == "nd_smax")) == now + 200
 
 
-def test_backup_fairway_db_sqlite_and_postgres_501(client, fairway_ctx, tmp_path, monkeypatch):
-    db = fairway_ctx["db"]
-
-    if db.is_sqlite:
-        db.set_setting("flask_secret_key", "do-not-leak-in-backup")
-        db.set_setting("orm_backup_marker", "preserved")
-        out_path = str(tmp_path / "bak.db")
-        db.backup_fairway_db(out_path)
-        conn = sqlite3.connect(out_path)
-        try:
-            assert (
-                conn.execute(
-                    "SELECT value FROM settings WHERE key = 'flask_secret_key'"
-                ).fetchone()
-                is None
-            )
-            marker = conn.execute(
-                "SELECT value FROM settings WHERE key = 'orm_backup_marker'"
-            ).fetchone()
-            assert marker is not None and marker[0] == "preserved"
-        finally:
-            conn.close()
-
-        # Verify PostgreSQL fallback path on /settings/backup/db and /settings UI
-        monkeypatch.setattr(db, "is_sqlite", False)
-        monkeypatch.setattr(db, "dialect_name", "postgresql")
-
+def test_sqlite_backup_route_removed_and_settings_shows_postgres_guidance(client):
     r_bak = client.get("/settings/backup/db")
-    assert r_bak.status_code == 501
-    assert r_bak.get_json()["error"] == "sqlite_backup_unavailable_on_postgres"
+    assert r_bak.status_code == 404
 
     r_settings = client.get("/settings")
     assert r_settings.status_code == 200
     html = r_settings.get_data(as_text=True)
     assert "/settings/backup/db" not in html
     assert "pg_dump" in html
-
-    with pytest.raises(RuntimeError, match="unavailable on non-SQLite"):
-        db.backup_fairway_db(str(tmp_path / "should_fail.db"))
+    assert "CloudNativePG" in html

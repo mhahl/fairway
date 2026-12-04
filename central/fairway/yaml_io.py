@@ -10,11 +10,12 @@ import secrets
 import time
 from typing import Any
 
-from sqlalchemy import case, delete, or_, select
+from sqlalchemy import case, delete, or_, select, text
 import yaml
 
 logger = logging.getLogger(__name__)
 
+from .cache import CF_AUTO_NOTE
 from .feeds import (
     VALID_FEED_FORMATS,
     VALID_FEED_KINDS,
@@ -55,7 +56,15 @@ VALID_SCENARIO_KINDS = {
     "pow_abuse",
 }
 VALID_ALLOWLIST_KINDS = {"allow", "trusted_proxy"}
+VALID_CONFIG_SYNC_MODES = {"seed", "merge", "reconcile"}
 DEFAULT_POW_EXEMPT_PATHS = ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]
+
+
+def _split_seed_paths(seed_path: str) -> list[str]:
+    """Split a colon-separated path string into ordered non-empty path segments."""
+    if not seed_path:
+        return []
+    return [seg.strip() for seg in str(seed_path).split(":") if seg.strip()]
 
 
 def validate_re2_regex(pattern: str) -> None:
@@ -998,8 +1007,8 @@ def upsert_pow_policy_from_yaml(
 
 
 def default_catalog_path(seed_path: str = "") -> str:
-    if seed_path:
-        abs_seed = os.path.abspath(seed_path)
+    for seg in _split_seed_paths(seed_path):
+        abs_seed = os.path.abspath(seg)
         base_dir = abs_seed if os.path.isdir(abs_seed) else os.path.dirname(abs_seed)
         cand = os.path.join(base_dir, "blocklist_catalog.yaml")
         if os.path.isfile(cand):
@@ -1069,46 +1078,87 @@ def install_catalog_feed(db, catalog_path: str, feed_id: str, cache=None) -> tup
 
 
 def discover_seed_files(seed_path: str) -> list[str]:
-    """Return sorted list of YAML files from a single seed file or recursive seed directory.
+    """Return ordered list of YAML files from one or more colon-separated files/directories.
 
-    Hidden directories and files (names starting with '.') are skipped.
+    Hidden directories and files (names starting with '.', including Kubernetes ConfigMap/Secret
+    '..data' / '..2026_*' symlinks) are skipped. Non-existent path segments are ignored so
+    optional Secret mounts never break startup.
     """
-    if not seed_path or not os.path.exists(seed_path):
-        return []
-    if os.path.isfile(seed_path):
-        return [seed_path]
-    if not os.path.isdir(seed_path):
+    segments = _split_seed_paths(seed_path)
+    if not segments:
         return []
 
     def _on_walk_error(err: OSError) -> None:
         raise err
 
     found: list[str] = []
-    for root, dirnames, filenames in os.walk(seed_path, onerror=_on_walk_error):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        for fname in sorted(filenames):
-            if fname.startswith("."):
-                continue
-            if fname.lower().endswith((".yaml", ".yml")):
-                found.append(os.path.join(root, fname))
+    seen_real: set[str] = set()
+
+    def _append_unique(fpath: str) -> None:
+        real = os.path.realpath(fpath)
+        if real not in seen_real:
+            seen_real.add(real)
+            found.append(fpath)
+
+    for seg in segments:
+        if not os.path.exists(seg):
+            continue
+        if os.path.isfile(seg):
+            _append_unique(seg)
+            continue
+        if not os.path.isdir(seg):
+            continue
+        for root, dirnames, filenames in os.walk(seg, onerror=_on_walk_error):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                if fname.lower().endswith((".yaml", ".yml")):
+                    _append_unique(os.path.join(root, fname))
+
     return found
 
 
-def seed_if_empty(db, seed_path: str, cache=None) -> bool:
-    """Seed configuration on first boot from a YAML file or recursive directory.
+def sync_config_dirs(
+    db,
+    seed_paths: str,
+    *,
+    mode: str = "seed",
+    cache=None,
+) -> dict[str, Any]:
+    """Synchronize YAML config from colon-separated files/directories into PostgreSQL.
+
+    Modes:
+      - 'seed': apply only if the database has no existing rules/blocklists/scenarios/allowlists/pow_policies.
+      - 'merge': non-destructive upsert of all YAML documents over existing rows.
+      - 'reconcile': upsert all YAML documents and prune rows absent from the YAML tree
+        (preserving auto-synced Cloudflare trusted proxies).
 
     All discovered YAML files are parsed and validated before any rows are written,
-    and applied inside a single atomic transaction so an invalid file never leaves
-    partially seeded state.
+    and applied inside a single advisory-locked PostgreSQL transaction.
     """
-    if not seed_path or not os.path.exists(seed_path):
-        return False
-    if not db.is_empty_config():
-        return False
+    sync_mode = (mode or "seed").strip().lower()
+    if sync_mode not in VALID_CONFIG_SYNC_MODES:
+        raise ValueError(
+            f"Invalid config sync mode {sync_mode!r}; expected one of: {', '.join(sorted(VALID_CONFIG_SYNC_MODES))}"
+        )
 
-    files = discover_seed_files(seed_path)
+    counts = {
+        "blocklists": 0,
+        "url_rules": 0,
+        "scenarios": 0,
+        "allowlists": 0,
+        "pow_policies": 0,
+    }
+    if not seed_paths:
+        return {"applied": False, "mode": sync_mode, "files": 0, "counts": counts}
+
+    if sync_mode == "seed" and not db.is_empty_config():
+        return {"applied": False, "mode": sync_mode, "files": 0, "counts": counts}
+
+    files = discover_seed_files(seed_paths)
     if not files:
-        return False
+        return {"applied": False, "mode": sync_mode, "files": 0, "counts": counts}
 
     validated_docs: list[tuple[str, dict]] = []
     for fpath in files:
@@ -1122,14 +1172,65 @@ def seed_if_empty(db, seed_path: str, cache=None) -> bool:
 
     active = {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies", "pow"}
     now = int(time.time())
-    counts = {
-        "blocklists": 0,
-        "url_rules": 0,
-        "scenarios": 0,
-        "allowlists": 0,
-        "pow_policies": 0,
-    }
+
     with db.fairway_tx() as session:
+        session.execute(text("SELECT pg_advisory_xact_lock(hashtext('fairway_schema_init'))"))
+        if sync_mode == "seed" and not db.is_empty_config(session=session):
+            return {"applied": False, "mode": sync_mode, "files": len(files), "counts": counts}
+
+        if sync_mode == "reconcile":
+            keep_blocklists = {
+                str(bl["id"])
+                for _, d in validated_docs
+                for bl in d.get("blocklists", [])
+            }
+            keep_url_rules = {
+                str(r["id"])
+                for _, d in validated_docs
+                for r in d.get("url_rules", [])
+            }
+            keep_scenarios = {
+                str(s["id"])
+                for _, d in validated_docs
+                for s in d.get("scenarios", [])
+            }
+            keep_pow_policies = {
+                str(p["id"])
+                for _, d in validated_docs
+                for p in d.get("pow_policies", [])
+            }
+            keep_allowlists = {
+                str(ipaddress.ip_network(str(a["cidr"]).strip(), strict=False))
+                for _, d in validated_docs
+                for a in d.get("allowlists", [])
+            }
+
+            if keep_blocklists:
+                session.execute(delete(Blocklist).where(Blocklist.id.notin_(keep_blocklists)))
+            else:
+                session.execute(delete(Blocklist))
+            if keep_url_rules:
+                session.execute(delete(URLRule).where(URLRule.id.notin_(keep_url_rules)))
+            else:
+                session.execute(delete(URLRule))
+            if keep_scenarios:
+                session.execute(delete(Scenario).where(Scenario.id.notin_(keep_scenarios)))
+            else:
+                session.execute(delete(Scenario))
+            if keep_pow_policies:
+                session.execute(delete(PowPolicy).where(PowPolicy.id.notin_(keep_pow_policies)))
+            else:
+                session.execute(delete(PowPolicy))
+            if keep_allowlists:
+                session.execute(
+                    delete(Allowlist).where(
+                        Allowlist.note != CF_AUTO_NOTE,
+                        Allowlist.cidr.notin_(keep_allowlists),
+                    )
+                )
+            else:
+                session.execute(delete(Allowlist).where(Allowlist.note != CF_AUTO_NOTE))
+
         for _fpath, data in validated_docs:
             _apply_validated_data(db, session, data, active, now, counts)
 
@@ -1137,21 +1238,33 @@ def seed_if_empty(db, seed_path: str, cache=None) -> bool:
         cache.mark_dirty()
 
     logger.info(
-        "Seeded %d file(s) from %s (url_rules=%d, scenarios=%d, blocklists=%d, pow_policies=%d, allowlists=%d)",
+        "Synced (%s) %d file(s) from %s (url_rules=%d, scenarios=%d, blocklists=%d, pow_policies=%d, allowlists=%d)",
+        sync_mode,
         len(validated_docs),
-        seed_path,
+        seed_paths,
         counts["url_rules"],
         counts["scenarios"],
         counts["blocklists"],
         counts["pow_policies"],
         counts["allowlists"],
     )
-    return True
+    return {
+        "applied": True,
+        "mode": sync_mode,
+        "files": len(validated_docs),
+        "counts": counts,
+    }
+
+
+def seed_if_empty(db, seed_path: str, cache=None) -> bool:
+    """Seed configuration on first boot from colon-separated YAML files/directories."""
+    res = sync_config_dirs(db, seed_path, mode="seed", cache=cache)
+    return bool(res["applied"])
 
 
 def default_presets_dir(seed_path: str = "") -> str:
-    if seed_path:
-        abs_seed = os.path.abspath(seed_path)
+    for seg in _split_seed_paths(seed_path):
+        abs_seed = os.path.abspath(seg)
         base_dir = abs_seed if os.path.isdir(abs_seed) else os.path.dirname(abs_seed)
         cand = os.path.join(base_dir, "presets")
         if os.path.isdir(cand):

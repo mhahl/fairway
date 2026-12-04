@@ -8,7 +8,6 @@ import os
 import posixpath
 import re
 import secrets
-import tempfile
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -22,10 +21,9 @@ from flask import (
     redirect,
     render_template,
     request,
-    send_file,
     url_for,
 )
-from sqlalchemy import BigInteger, case, cast, delete, func, or_, select, update
+from sqlalchemy import BigInteger, case, cast, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from .engine import host_matches_patterns
@@ -1402,12 +1400,15 @@ def rotate_node_key(node_id: str):
 def update_nodes_enrollment():
     ctx = _ctx()
     db = ctx["db"]
+    managed = db.managed_setting_keys()
     action = request.form.get("action", "toggle_auto").strip()
     if action == "rotate_token":
-        db.set_setting("enroll_token", "enr_" + secrets.token_hex(24))
+        if "enroll_token" not in managed:
+            db.set_setting("enroll_token", "enr_" + secrets.token_hex(24))
     else:
-        cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
-        db.set_setting("auto_approve_nodes", "false" if cur else "true")
+        if "auto_approve_nodes" not in managed:
+            cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
+            db.set_setting("auto_approve_nodes", "false" if cur else "true")
     return redirect(url_for("ui.nodes"))
 
 
@@ -3368,16 +3369,20 @@ def _settings_context() -> dict[str, Any]:
             )
         ]
     settings = db.get_all_settings()
-    logs_size = (
-        os.path.getsize(db.logs_path)
-        if db.is_sqlite_logs and os.path.exists(db.logs_path)
-        else 0
-    )
+    managed_keys = db.managed_setting_keys()
+    logs_size = 0
+    try:
+        with db.logs_session() as logs_sess:
+            logs_size = int(
+                logs_sess.scalar(text("SELECT pg_total_relation_size('access_logs')")) or 0
+            )
+    except Exception:
+        logs_size = 0
     return {
         "allowlists": allowlists,
         "s": settings,
+        "managed_keys": managed_keys,
         "logs_size": logs_size,
-        "db_is_sqlite": db.is_sqlite,
         "db_backend": db.dialect_name,
     }
 
@@ -3452,13 +3457,16 @@ def delete_allowlist(entry_id: int):
 def update_enrollment_settings():
     ctx = _ctx()
     db = ctx["db"]
+    managed = db.managed_setting_keys()
     action = request.form.get("action", "toggle_auto")
     if action == "rotate_token":
-        new_tok = "enr_" + secrets.token_hex(24)
-        db.set_setting("enroll_token", new_tok)
+        if "enroll_token" not in managed:
+            new_tok = "enr_" + secrets.token_hex(24)
+            db.set_setting("enroll_token", new_tok)
         return redirect(url_for("ui.settings"))
-    cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
-    db.set_setting("auto_approve_nodes", "false" if cur else "true")
+    if "auto_approve_nodes" not in managed:
+        cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
+        db.set_setting("auto_approve_nodes", "false" if cur else "true")
     return redirect(url_for("ui.settings"))
 
 
@@ -3466,12 +3474,15 @@ def update_enrollment_settings():
 def update_retention():
     ctx = _ctx()
     db = ctx["db"]
+    managed = db.managed_setting_keys()
     action = request.form.get("action", "save")
-    days = _parse_int(request.form.get("log_retention_days"), 7, min_val=1, max_val=30)
-    db.set_setting("log_retention_days", str(days))
+    if "log_retention_days" in managed:
+        days = _parse_int(db.get_setting("log_retention_days", "7"), 7, min_val=1, max_val=30)
+    else:
+        days = _parse_int(request.form.get("log_retention_days"), 7, min_val=1, max_val=30)
+        db.set_setting("log_retention_days", str(days))
     if action == "prune":
         cutoff = int(time.time()) - days * 86400
-        deleted_any = False
         while True:
             with db.logs_tx() as session:
                 subq = (
@@ -3483,12 +3494,8 @@ def update_retention():
                     delete(AccessLog).where(AccessLog.id.in_(subq))
                 )
                 deleted = res.rowcount or 0
-            if deleted > 0:
-                deleted_any = True
             if deleted < 5000:
                 break
-        if deleted_any:
-            db.incremental_vacuum_logs(200)
     return redirect(url_for("ui.settings"))
 
 
@@ -3496,6 +3503,7 @@ def update_retention():
 def update_notifications():
     ctx = _ctx()
     db = ctx["db"]
+    managed = db.managed_setting_keys()
     test_channel = request.form.get("test_channel", "").strip()
 
     updates = {
@@ -3514,6 +3522,7 @@ def update_notifications():
         updates["smtp_password"] = request.form["smtp_password"]
     if request.form.get("telegram_bot_token", ""):
         updates["telegram_bot_token"] = request.form["telegram_bot_token"].strip()
+    updates = {k: v for k, v in updates.items() if k not in managed}
     db.set_settings_bulk(updates)
 
     if test_channel and ctx.get("notifier") is not None:
@@ -3527,51 +3536,6 @@ def update_notifications():
         resp.headers.update(_toast_headers("Notification settings saved", "success"))
         return resp
     return redirect(url_for("ui.settings"))
-
-
-@ui_bp.get("/settings/backup/db")
-def download_db_backup():
-    db = _ctx()["db"]
-    if not db.is_sqlite:
-        return (
-            jsonify(
-                {
-                    "error": "sqlite_backup_unavailable_on_postgres",
-                    "message": (
-                        "Online SQLite backups are unavailable when running on PostgreSQL. "
-                        "Use pg_dump for database backups or Export YAML for configuration."
-                    ),
-                }
-            ),
-            501,
-        )
-
-    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-    tmp.close()
-    try:
-        db.backup_fairway_db(tmp.name)
-    except Exception:
-        try:
-            os.remove(tmp.name)
-        except OSError:
-            pass
-        raise
-
-    resp = send_file(
-        tmp.name,
-        as_attachment=True,
-        download_name="fairway-backup.db",
-        mimetype="application/x-sqlite3",
-    )
-
-    @resp.call_on_close
-    def _cleanup():
-        try:
-            os.remove(tmp.name)
-        except OSError:
-            pass
-
-    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -4039,6 +4003,7 @@ def apply_pow_yaml_editor():
 def update_pow_settings():
     ctx = _ctx()
     db = ctx["db"]
+    managed = db.managed_setting_keys()
     default_difficulty = _parse_int(request.form.get("pow_default_difficulty"), 4, min_val=1, max_val=8)
     cookie_ttl_sec = _parse_int(request.form.get("pow_cookie_ttl_sec"), 86400, min_val=60, max_val=30 * 86400)
     challenge_ttl_sec = _parse_int(request.form.get("pow_challenge_ttl_sec"), 300, min_val=30, max_val=3600)
@@ -4048,15 +4013,15 @@ def update_pow_settings():
         or "Automated anti-scraper check powered by Fairway."
     )[:240]
 
-    db.set_settings_bulk(
-        {
-            "pow_default_difficulty": str(default_difficulty),
-            "pow_cookie_ttl_sec": str(cookie_ttl_sec),
-            "pow_challenge_ttl_sec": str(challenge_ttl_sec),
-            "pow_page_title": page_title,
-            "pow_page_subtitle": page_subtitle,
-        }
-    )
+    updates = {
+        "pow_default_difficulty": str(default_difficulty),
+        "pow_cookie_ttl_sec": str(cookie_ttl_sec),
+        "pow_challenge_ttl_sec": str(challenge_ttl_sec),
+        "pow_page_title": page_title,
+        "pow_page_subtitle": page_subtitle,
+    }
+    updates = {k: v for k, v in updates.items() if k not in managed}
+    db.set_settings_bulk(updates)
     ctx["cache"].mark_pow_dirty()
 
     if request.headers.get("HX-Request"):
@@ -4069,8 +4034,10 @@ def update_pow_settings():
 @ui_bp.post("/pow/rotate-secret")
 def rotate_pow_secret():
     ctx = _ctx()
-    ctx["db"].set_setting("pow_secret", secrets.token_hex(32))
-    ctx["cache"].mark_pow_dirty()
+    db = ctx["db"]
+    if "pow_secret" not in db.managed_setting_keys():
+        db.set_setting("pow_secret", secrets.token_hex(32))
+        ctx["cache"].mark_pow_dirty()
     return redirect(url_for("ui.pow_shield", tab="settings"))
 
 
