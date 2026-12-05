@@ -391,7 +391,7 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
             "block_status": "444",
             "rate_limit_requests": "10",
             "rate_limit_window_sec": "60",
-            "expires_in_hours": "24",
+            "expires_in_sec": "86400",
         },
         headers={"HX-Request": "true"},
     )
@@ -482,7 +482,7 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
             "csrf_token": csrf,
             "method": "GET",
             "host": "example.com",
-            "path": "/admin/settings",
+            "url": "/admin/settings",
             "client_ip": "203.0.113.5",
             "http_version": "HTTP/1.1",
             "cookie": "",
@@ -491,7 +491,7 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
     assert r_test_cn.status_code == 200
     body_cn = r_test_cn.get_data(as_text=True)
     assert "Geo-block admin updated" in body_cn
-    assert "HTTP 404" in body_cn
+    assert "block 404" in body_cn
     assert "CN" in body_cn
 
     # AU IP is excluded -> does not match rule_ui_geo_admin
@@ -501,7 +501,7 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
             "csrf_token": csrf,
             "method": "GET",
             "host": "example.com",
-            "path": "/admin/settings",
+            "url": "/admin/settings",
             "client_ip": "1.0.0.1",
             "http_version": "HTTP/1.1",
             "cookie": "",
