@@ -19,7 +19,7 @@ from .config import Config
 from .db import DatabaseManager
 from .feeds import refresh_blocklist, sync_cloudflare_ips
 from .geoip import GeoIPIndex
-from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory
+from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory, URLRule
 from .notifier import Notifier
 from .redis_store import RedisStore
 from .yaml_io import VALID_CONFIG_SYNC_MODES, sync_config_dirs
@@ -68,14 +68,26 @@ def run_maintenance(
         # 1. Flush Redis node heartbeats -> PostgreSQL
         flushed = hb.flush_to_db(db)
 
-        # 2. Delete expired decisions & bump Redis snapshot generation if any expired
+        # 2. Delete expired decisions & auto-disable expired temporary URL rules
         with db.fairway_tx() as session:
             res = session.execute(
                 delete(Decision).where(Decision.expires_at > 0, Decision.expires_at <= ts)
             )
             expired_count = int(res.rowcount or 0)
+            rule_res = session.execute(
+                update(URLRule)
+                .where(
+                    URLRule.enabled == 1,
+                    URLRule.expires_at > 0,
+                    URLRule.expires_at <= ts,
+                )
+                .values(enabled=0)
+            )
+            expired_rules_count = int(rule_res.rowcount or 0)
         if expired_count > 0:
             cache.mark_decisions_dirty()
+        if expired_rules_count > 0:
+            cache.mark_rules_dirty()
 
         # 3. Detect offline active nodes (> 120s since last_seen, including Redis overlay)
         offline_count = 0
@@ -109,6 +121,7 @@ def run_maintenance(
             "skipped": False,
             "flushed_heartbeats": flushed,
             "expired_decisions": expired_count,
+            "expired_rules": expired_rules_count,
             "offline_notified": offline_count,
         }
 
@@ -361,6 +374,7 @@ def run_geoip(
                 )
                 if feed_ok:
                     recompiled += 1
+            cache.mark_rules_dirty()
 
         return {
             "skipped": False,

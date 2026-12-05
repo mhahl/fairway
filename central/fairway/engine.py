@@ -344,7 +344,9 @@ class BehavioralEngine:
                                     events_count=cnt,
                                 )
 
-            # 2. Behavioral Scenarios
+            # 2. Behavioral Scenarios (skip if explicitly bypassed by an allow URL rule)
+            if action == "rule_allow":
+                continue
             static = is_static_asset(path)
             for sc in scenarios:
                 if not sc["enabled"]:
@@ -364,7 +366,7 @@ class BehavioralEngine:
                 kind = sc["kind"]
                 matched = False
                 if kind == "404_probing":
-                    matched = status == 404
+                    matched = status == 404 and action != "blocked"
                 elif kind == "auth_bruteforce":
                     matched = status in (401, 403) and rule_id == "" and action == "allow"
                 elif kind == "crawl_non_statics":
@@ -372,7 +374,7 @@ class BehavioralEngine:
                 elif kind == "rate_flood":
                     matched = action != "challenge_passed"
                 elif kind == "5xx_abuse":
-                    matched = 500 <= status <= 599
+                    matched = 500 <= status <= 599 and action != "blocked"
                 elif kind == "pow_abuse":
                     matched = action == "challenge_failed"
 

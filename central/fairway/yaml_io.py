@@ -30,9 +30,25 @@ def _val(obj: Any, key: str, default: Any = None) -> Any:
         return obj.get(key, default)
     return getattr(obj, key, default)
 
-VALID_TARGETS = {"path", "query", "path_and_query", "user_agent", "header"}
-VALID_MATCH_TYPES = {"prefix", "contains_ci", "exact", "regex"}
-VALID_RULE_ACTIONS = {"instant_ban", "block_and_count", "challenge", "log_only"}
+VALID_TARGETS = {
+    "path",
+    "query",
+    "path_and_query",
+    "user_agent",
+    "header",
+    "http_version",
+    "content_length",
+    "cookie",
+}
+VALID_MATCH_TYPES = {"prefix", "contains_ci", "exact", "regex", "missing"}
+VALID_RULE_ACTIONS = {
+    "allow",
+    "instant_ban",
+    "block_and_count",
+    "block",
+    "challenge",
+    "log_only",
+}
 VALID_BLOCKLIST_ACTIONS = {"ban", "challenge"}
 VALID_SCENARIO_ACTIONS = {"ban", "challenge"}
 VALID_HTTP_METHODS = {
@@ -47,6 +63,63 @@ VALID_HTTP_METHODS = {
     "CONNECT",
 }
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
+ASN_TOKEN_RE = re.compile(r"^(?:AS)?([1-9][0-9]{0,9})$", re.IGNORECASE)
+CONTENT_LENGTH_PAT_RE = re.compile(r"^(>=|<=|>|<|=)?\s*([0-9]+)$")
+
+
+def normalize_country_codes(items: list[Any], *, ctx: str = "countries") -> list[str]:
+    out: list[str] = []
+    for raw in items:
+        tok = str(raw).strip().upper()
+        if not tok:
+            continue
+        if not COUNTRY_CODE_RE.match(tok):
+            raise ValueError(f"{ctx}: invalid ISO-2 country code '{raw}' (expected e.g. AU, US)")
+        if tok not in out:
+            out.append(tok)
+    return out
+
+
+def normalize_asns(items: list[Any], *, ctx: str = "asns") -> list[str]:
+    out: list[str] = []
+    for raw in items:
+        tok = str(raw).strip().upper()
+        if not tok:
+            continue
+        m = ASN_TOKEN_RE.match(tok)
+        if not m:
+            raise ValueError(f"{ctx}: invalid ASN '{raw}' (expected e.g. AS14061 or 14061)")
+        norm = f"AS{m.group(1)}"
+        if norm not in out:
+            out.append(norm)
+    return out
+
+
+def normalize_cidrs(items: list[Any], *, ctx: str = "cidrs") -> list[str]:
+    out: list[str] = []
+    for raw in items:
+        tok = str(raw).strip()
+        if not tok:
+            continue
+        try:
+            net = ipaddress.ip_network(tok, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"{ctx}: invalid IP/CIDR '{raw}'") from exc
+        norm = str(net)
+        if norm not in out:
+            out.append(norm)
+    return out
+
+
+def validate_content_length_pattern(pat: str) -> str:
+    m = CONTENT_LENGTH_PAT_RE.match(pat.strip())
+    if not m:
+        raise ValueError(
+            f"Invalid content_length pattern '{pat}' (expected e.g. '>1048576', '>=0', '=0')"
+        )
+    op = m.group(1) or ">="
+    return f"{op}{int(m.group(2))}"
 VALID_SCENARIO_KINDS = {
     "404_probing",
     "auth_bruteforce",
@@ -177,33 +250,79 @@ def _validate_data(data: Any) -> dict:
     for rule in data.get("url_rules", []):
         if not isinstance(rule, dict) or not rule.get("id") or not rule.get("name"):
             raise ValueError("Each url_rule must include id and name")
-        if rule.get("target") not in VALID_TARGETS:
-            raise ValueError(f"Invalid url_rule target: {rule.get('target')}")
+        rid = rule.get("id")
+        target = rule.get("target")
+        if target not in VALID_TARGETS:
+            raise ValueError(f"Invalid url_rule target: {target}")
         header_name = str(rule.get("header_name", "")).strip()
-        if rule.get("target") == "header":
+        if target == "header":
             if not header_name or not HEADER_NAME_RE.match(header_name):
                 raise ValueError(
-                    f"url_rule {rule.get('id')} with target='header' requires a valid header_name"
+                    f"url_rule {rid} with target='header' requires a valid header_name"
                 )
-        if rule.get("match_type") not in VALID_MATCH_TYPES:
-            raise ValueError(f"Invalid url_rule match_type: {rule.get('match_type')}")
+        elif target == "cookie" and header_name and not HEADER_NAME_RE.match(header_name):
+            raise ValueError(
+                f"url_rule {rid} with target='cookie' has invalid cookie name '{header_name}'"
+            )
+        mtype = rule.get("match_type")
+        if mtype not in VALID_MATCH_TYPES:
+            raise ValueError(f"Invalid url_rule match_type: {mtype}")
         if rule.get("action", "instant_ban") not in VALID_RULE_ACTIONS:
             raise ValueError(f"Invalid url_rule action: {rule.get('action')}")
         chal_diff = int(rule.get("challenge_difficulty", 0) or 0)
         if chal_diff < 0 or chal_diff > 8:
-            raise ValueError(f"url_rule {rule.get('id')} challenge_difficulty must be 0..8")
+            raise ValueError(f"url_rule {rid} challenge_difficulty must be 0..8")
+        b_status = int(rule.get("block_status", 0) or 0)
+        if b_status != 0 and (b_status < 400 or b_status > 599):
+            raise ValueError(f"url_rule {rid} block_status must be 0 or 400..599")
+        rl_req = int(rule.get("rate_limit_requests", 0) or 0)
+        rl_win = int(rule.get("rate_limit_window_sec", 0) or 0)
+        if rl_req < 0 or rl_win < 0 or (rl_req > 0 and rl_win < 1) or (rl_win > 0 and rl_req < 1):
+            raise ValueError(
+                f"url_rule {rid} rate_limit_requests and rate_limit_window_sec must both be >= 1 when enabled"
+            )
+        exp_at = int(rule.get("expires_at", 0) or 0)
+        if exp_at < 0:
+            raise ValueError(f"url_rule {rid} expires_at must be >= 0")
         methods = rule.get("methods", [])
         if not isinstance(methods, list):
-            raise ValueError(f"url_rule {rule.get('id')} methods must be a list")
+            raise ValueError(f"url_rule {rid} methods must be a list")
         for m in methods:
             if str(m).strip().upper() not in VALID_HTTP_METHODS:
-                raise ValueError(f"Invalid HTTP method in url_rule {rule.get('id')}: {m}")
+                raise ValueError(f"Invalid HTTP method in url_rule {rid}: {m}")
+        for lf in (
+            "include_hosts",
+            "exclude_hosts",
+            "include_paths",
+            "exclude_paths",
+            "include_countries",
+            "exclude_countries",
+            "include_asns",
+            "exclude_asns",
+            "include_cidrs",
+            "exclude_cidrs",
+        ):
+            val = rule.get(lf, [])
+            if val is not None and not isinstance(val, list):
+                raise ValueError(f"url_rule {rid} {lf} must be a list")
+        normalize_country_codes(rule.get("include_countries") or [], ctx=f"url_rule {rid}")
+        normalize_country_codes(rule.get("exclude_countries") or [], ctx=f"url_rule {rid}")
+        normalize_asns(rule.get("include_asns") or [], ctx=f"url_rule {rid}")
+        normalize_asns(rule.get("exclude_asns") or [], ctx=f"url_rule {rid}")
+        normalize_cidrs(rule.get("include_cidrs") or [], ctx=f"url_rule {rid}")
+        normalize_cidrs(rule.get("exclude_cidrs") or [], ctx=f"url_rule {rid}")
+
         patterns = rule.get("patterns", [])
-        if not isinstance(patterns, list) or not patterns:
-            raise ValueError(f"url_rule {rule.get('id')} must have a non-empty patterns list")
-        if rule.get("match_type") == "regex":
+        if not isinstance(patterns, list):
+            raise ValueError(f"url_rule {rid} patterns must be a list")
+        if mtype != "missing" and not patterns:
+            raise ValueError(f"url_rule {rid} must have a non-empty patterns list")
+        if mtype == "regex":
             for p in patterns:
                 validate_re2_regex(str(p))
+        if target == "content_length" and mtype != "missing":
+            for p in patterns:
+                validate_content_length_pattern(str(p))
 
     for sc in data.get("scenarios", []):
         if not isinstance(sc, dict) or not sc.get("id") or not sc.get("name"):
@@ -322,24 +441,43 @@ def _apply_validated_data(
     for rule in (data.get("url_rules", []) if "url_rules" in active else []):
         header_name = (
             str(rule.get("header_name", "")).strip()
-            if rule.get("target") == "header"
+            if rule.get("target") in ("header", "cookie")
             else ""
         )
         methods = [
             str(m).strip().upper()
-            for m in rule.get("methods", [])
+            for m in (rule.get("methods") or [])
             if str(m).strip()
         ]
         include_hosts = [
             str(h).strip().lower()
-            for h in rule.get("include_hosts", [])
+            for h in (rule.get("include_hosts") or [])
             if str(h).strip()
         ]
         exclude_hosts = [
             str(h).strip().lower()
-            for h in rule.get("exclude_hosts", [])
+            for h in (rule.get("exclude_hosts") or [])
             if str(h).strip()
         ]
+        include_paths = [
+            str(p).strip()
+            for p in (rule.get("include_paths") or [])
+            if str(p).strip()
+        ]
+        exclude_paths = [
+            str(p).strip()
+            for p in (rule.get("exclude_paths") or [])
+            if str(p).strip()
+        ]
+        include_countries = normalize_country_codes(rule.get("include_countries") or [])
+        exclude_countries = normalize_country_codes(rule.get("exclude_countries") or [])
+        include_asns = normalize_asns(rule.get("include_asns") or [])
+        exclude_asns = normalize_asns(rule.get("exclude_asns") or [])
+        include_cidrs = normalize_cidrs(rule.get("include_cidrs") or [])
+        exclude_cidrs = normalize_cidrs(rule.get("exclude_cidrs") or [])
+        patterns = [str(p) for p in (rule.get("patterns") or [])]
+        if rule.get("target") == "content_length" and rule.get("match_type") != "missing":
+            patterns = [validate_content_length_pattern(p) for p in patterns]
         stmt = db.upsert(URLRule).values(
             id=str(rule["id"]),
             name=str(rule["name"]),
@@ -347,15 +485,28 @@ def _apply_validated_data(
             target=str(rule["target"]),
             header_name=header_name,
             match_type=str(rule["match_type"]),
-            patterns_json=json.dumps([str(p) for p in rule.get("patterns", [])]),
+            negate=1 if rule.get("negate", False) else 0,
+            patterns_json=json.dumps(patterns),
             methods_json=json.dumps(methods),
             include_hosts_json=json.dumps(include_hosts),
             exclude_hosts_json=json.dumps(exclude_hosts),
+            include_paths_json=json.dumps(include_paths),
+            exclude_paths_json=json.dumps(exclude_paths),
+            include_countries_json=json.dumps(include_countries),
+            exclude_countries_json=json.dumps(exclude_countries),
+            include_asns_json=json.dumps(include_asns),
+            exclude_asns_json=json.dumps(exclude_asns),
+            include_cidrs_json=json.dumps(include_cidrs),
+            exclude_cidrs_json=json.dumps(exclude_cidrs),
             action=str(rule.get("action", "instant_ban")),
+            block_status=int(rule.get("block_status", 0) or 0),
             challenge_difficulty=max(0, min(8, int(rule.get("challenge_difficulty", 0) or 0))),
+            rate_limit_requests=max(0, int(rule.get("rate_limit_requests", 0) or 0)),
+            rate_limit_window_sec=max(0, int(rule.get("rate_limit_window_sec", 0) or 0)),
             count_threshold=int(rule.get("count_threshold", 3)),
             count_window_sec=int(rule.get("count_window_sec", 300)),
             ban_duration_sec=int(rule.get("ban_duration_sec", 86400)),
+            expires_at=max(0, int(rule.get("expires_at", 0) or 0)),
             enabled=1 if rule.get("enabled", True) else 0,
             dry_run=1 if rule.get("dry_run", False) else 0,
         )
@@ -368,15 +519,28 @@ def _apply_validated_data(
                     "target": stmt.excluded.target,
                     "header_name": stmt.excluded.header_name,
                     "match_type": stmt.excluded.match_type,
+                    "negate": stmt.excluded.negate,
                     "patterns_json": stmt.excluded.patterns_json,
                     "methods_json": stmt.excluded.methods_json,
                     "include_hosts_json": stmt.excluded.include_hosts_json,
                     "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
+                    "include_paths_json": stmt.excluded.include_paths_json,
+                    "exclude_paths_json": stmt.excluded.exclude_paths_json,
+                    "include_countries_json": stmt.excluded.include_countries_json,
+                    "exclude_countries_json": stmt.excluded.exclude_countries_json,
+                    "include_asns_json": stmt.excluded.include_asns_json,
+                    "exclude_asns_json": stmt.excluded.exclude_asns_json,
+                    "include_cidrs_json": stmt.excluded.include_cidrs_json,
+                    "exclude_cidrs_json": stmt.excluded.exclude_cidrs_json,
                     "action": stmt.excluded.action,
+                    "block_status": stmt.excluded.block_status,
                     "challenge_difficulty": stmt.excluded.challenge_difficulty,
+                    "rate_limit_requests": stmt.excluded.rate_limit_requests,
+                    "rate_limit_window_sec": stmt.excluded.rate_limit_window_sec,
                     "count_threshold": stmt.excluded.count_threshold,
                     "count_window_sec": stmt.excluded.count_window_sec,
                     "ban_duration_sec": stmt.excluded.ban_duration_sec,
+                    "expires_at": stmt.excluded.expires_at,
                     "enabled": stmt.excluded.enabled,
                     "dry_run": stmt.excluded.dry_run,
                 },
@@ -631,25 +795,52 @@ def export_blocklists_yaml(db) -> str:
 
 
 def rule_row_to_yaml_dict(r) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "id": _val(r, "id"),
         "name": _val(r, "name"),
         "category": _val(r, "category"),
         "target": _val(r, "target"),
         "header_name": _val(r, "header_name"),
         "match_type": _val(r, "match_type"),
-        "patterns": json.loads(_val(r, "patterns_json")),
-        "methods": json.loads(_val(r, "methods_json") or "[]"),
-        "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
-        "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
-        "action": _val(r, "action"),
-        "challenge_difficulty": int(_val(r, "challenge_difficulty") or 0),
-        "count_threshold": int(_val(r, "count_threshold")),
-        "count_window_sec": int(_val(r, "count_window_sec")),
-        "ban_duration_sec": int(_val(r, "ban_duration_sec")),
-        "enabled": bool(_val(r, "enabled")),
-        "dry_run": bool(_val(r, "dry_run")),
     }
+    if bool(_val(r, "negate", 0)):
+        out["negate"] = True
+    out["patterns"] = json.loads(_val(r, "patterns_json") or "[]")
+    out["methods"] = json.loads(_val(r, "methods_json") or "[]")
+    out["include_hosts"] = json.loads(_val(r, "include_hosts_json") or "[]")
+    out["exclude_hosts"] = json.loads(_val(r, "exclude_hosts_json") or "[]")
+    for field, col in (
+        ("include_paths", "include_paths_json"),
+        ("exclude_paths", "exclude_paths_json"),
+        ("include_countries", "include_countries_json"),
+        ("exclude_countries", "exclude_countries_json"),
+        ("include_asns", "include_asns_json"),
+        ("exclude_asns", "exclude_asns_json"),
+        ("include_cidrs", "include_cidrs_json"),
+        ("exclude_cidrs", "exclude_cidrs_json"),
+    ):
+        vals = json.loads(_val(r, col, "[]") or "[]")
+        if vals:
+            out[field] = vals
+    out["action"] = _val(r, "action")
+    b_status = int(_val(r, "block_status", 0) or 0)
+    if b_status:
+        out["block_status"] = b_status
+    out["challenge_difficulty"] = int(_val(r, "challenge_difficulty") or 0)
+    rl_req = int(_val(r, "rate_limit_requests", 0) or 0)
+    rl_win = int(_val(r, "rate_limit_window_sec", 0) or 0)
+    if rl_req and rl_win:
+        out["rate_limit_requests"] = rl_req
+        out["rate_limit_window_sec"] = rl_win
+    out["count_threshold"] = int(_val(r, "count_threshold"))
+    out["count_window_sec"] = int(_val(r, "count_window_sec"))
+    out["ban_duration_sec"] = int(_val(r, "ban_duration_sec"))
+    exp_at = int(_val(r, "expires_at", 0) or 0)
+    if exp_at:
+        out["expires_at"] = exp_at
+    out["enabled"] = bool(_val(r, "enabled"))
+    out["dry_run"] = bool(_val(r, "dry_run"))
+    return out
 
 
 def scenario_row_to_yaml_dict(r) -> dict[str, Any]:

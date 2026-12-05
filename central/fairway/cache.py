@@ -305,9 +305,10 @@ def _subtract_allowlist(nets: list[IPNet], allows: list[IPNet]) -> list[IPNet]:
 class SyncCache:
     """HA Redis-coordinated cache holding the compiled /api/v1/sync payload and rule lookups."""
 
-    def __init__(self, db, redis_store) -> None:
+    def __init__(self, db, redis_store, *, geoip=None) -> None:
         self._db = db
         self._redis = redis_store
+        self._geoip = geoip
         self._state_lock = threading.RLock()
         self._build_lock = threading.Lock()
 
@@ -474,15 +475,28 @@ class SyncCache:
                 "target": r.target,
                 "header_name": r.header_name or "",
                 "match_type": r.match_type,
-                "patterns": json.loads(r.patterns_json),
+                "negate": bool(getattr(r, "negate", 0)),
+                "patterns": json.loads(r.patterns_json or "[]"),
                 "methods": json.loads(r.methods_json or "[]"),
                 "include_hosts": json.loads(r.include_hosts_json or "[]"),
                 "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
+                "include_paths": json.loads(getattr(r, "include_paths_json", "[]") or "[]"),
+                "exclude_paths": json.loads(getattr(r, "exclude_paths_json", "[]") or "[]"),
+                "include_countries": json.loads(getattr(r, "include_countries_json", "[]") or "[]"),
+                "exclude_countries": json.loads(getattr(r, "exclude_countries_json", "[]") or "[]"),
+                "include_asns": json.loads(getattr(r, "include_asns_json", "[]") or "[]"),
+                "exclude_asns": json.loads(getattr(r, "exclude_asns_json", "[]") or "[]"),
+                "include_cidrs": json.loads(getattr(r, "include_cidrs_json", "[]") or "[]"),
+                "exclude_cidrs": json.loads(getattr(r, "exclude_cidrs_json", "[]") or "[]"),
                 "action": r.action,
+                "block_status": int(getattr(r, "block_status", 0) or 0),
                 "challenge_difficulty": int(r.challenge_difficulty or 0),
+                "rate_limit_requests": int(getattr(r, "rate_limit_requests", 0) or 0),
+                "rate_limit_window_sec": int(getattr(r, "rate_limit_window_sec", 0) or 0),
                 "count_threshold": int(r.count_threshold),
                 "count_window_sec": int(r.count_window_sec),
                 "ban_duration_sec": int(r.ban_duration_sec),
+                "expires_at": int(getattr(r, "expires_at", 0) or 0),
                 "enabled": bool(r.enabled),
                 "dry_run": bool(r.dry_run),
             }
@@ -495,12 +509,25 @@ class SyncCache:
                         "target": rule_obj["target"],
                         "header_name": rule_obj["header_name"],
                         "match_type": rule_obj["match_type"],
+                        "negate": rule_obj["negate"],
                         "patterns": rule_obj["patterns"],
                         "methods": rule_obj["methods"],
                         "include_hosts": rule_obj["include_hosts"],
                         "exclude_hosts": rule_obj["exclude_hosts"],
+                        "include_paths": rule_obj["include_paths"],
+                        "exclude_paths": rule_obj["exclude_paths"],
+                        "include_countries": rule_obj["include_countries"],
+                        "exclude_countries": rule_obj["exclude_countries"],
+                        "include_asns": rule_obj["include_asns"],
+                        "exclude_asns": rule_obj["exclude_asns"],
+                        "include_cidrs": rule_obj["include_cidrs"],
+                        "exclude_cidrs": rule_obj["exclude_cidrs"],
                         "action": rule_obj["action"],
+                        "block_status": rule_obj["block_status"],
                         "challenge_difficulty": rule_obj["challenge_difficulty"],
+                        "rate_limit_requests": rule_obj["rate_limit_requests"],
+                        "rate_limit_window_sec": rule_obj["rate_limit_window_sec"],
+                        "expires_at": rule_obj["expires_at"],
                         "dry_run": rule_obj["dry_run"],
                     }
                 )
@@ -789,6 +816,39 @@ class SyncCache:
                 _intervals_to_ips_and_cidrs(cand_chal_v4_iv, 4, challenge_ips, challenge_cidrs)
                 _intervals_to_ips_and_cidrs(cand_chal_v6_iv, 6, challenge_ips, challenge_cidrs)
 
+                active_sync_rules = [
+                    r
+                    for r in sync_url_rules
+                    if not (r.get("expires_at", 0) > 0 and r["expires_at"] <= now)
+                ]
+                used_countries: set[str] = set()
+                used_asns: set[str] = set()
+                for r in active_sync_rules:
+                    for cc in r.get("include_countries") or []:
+                        if cc:
+                            used_countries.add(str(cc).strip().upper())
+                    for cc in r.get("exclude_countries") or []:
+                        if cc:
+                            used_countries.add(str(cc).strip().upper())
+                    for asn in r.get("include_asns") or []:
+                        if asn:
+                            used_asns.add(str(asn).strip().upper())
+                    for asn in r.get("exclude_asns") or []:
+                        if asn:
+                            used_asns.add(str(asn).strip().upper())
+
+                geo_cidrs: dict[str, list[str]] = {}
+                asn_cidrs: dict[str, list[str]] = {}
+                if self._geoip is not None and (used_countries or used_asns):
+                    for cc in sorted(used_countries):
+                        geo_cidrs[cc] = [
+                            cidr for cidr, _ in self._geoip.cidrs_for_countries([cc])
+                        ]
+                    for asn in sorted(used_asns):
+                        asn_cidrs[asn] = [
+                            cidr for cidr, _ in self._geoip.cidrs_for_asns([asn])
+                        ]
+
                 body_core = {
                     "trusted_proxies": trusted_proxies,
                     "cloudflare_proxies": cloudflare_proxies,
@@ -799,7 +859,9 @@ class SyncCache:
                         "challenge_ips": challenge_ips,
                         "challenge_cidrs": challenge_cidrs,
                     },
-                    "url_rules": sync_url_rules,
+                    "url_rules": active_sync_rules,
+                    "geo_cidrs": geo_cidrs,
+                    "asn_cidrs": asn_cidrs,
                     "pow": sync_pow,
                 }
                 core_bytes = json.dumps(
@@ -811,7 +873,7 @@ class SyncCache:
                     "snapshot_gen": target_gen,
                     "decision_ip_count": len(ips),
                     "decision_cidr_count": len(cidrs),
-                    "url_rule_count": len(sync_url_rules),
+                    "url_rule_count": len(active_sync_rules),
                     "decision_challenge_ip_count": len(challenge_ips),
                     "decision_challenge_cidr_count": len(challenge_cidrs),
                     "pow_policy_count": len(sync_pow.get("policies", [])),
@@ -847,7 +909,7 @@ class SyncCache:
                     gzip_bytes=gzip_bytes,
                     decision_ip_count=len(ips),
                     decision_cidr_count=len(cidrs),
-                    url_rule_count=len(sync_url_rules),
+                    url_rule_count=len(active_sync_rules),
                     decision_challenge_ip_count=len(challenge_ips),
                     decision_challenge_cidr_count=len(challenge_cidrs),
                     pow_policy_count=len(sync_pow.get("policies", [])),

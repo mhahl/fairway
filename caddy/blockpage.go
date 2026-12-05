@@ -20,6 +20,20 @@ func writeBlockResponse(w http.ResponseWriter, r *http.Request, mode string, sta
 		statusCode = http.StatusForbidden
 	}
 
+	// 444 (Nginx-style connection close without response body)
+	if statusCode == 444 {
+		if h, ok := w.(http.Hijacker); ok {
+			if conn, _, err := h.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		w.Header().Set("Connection", "close")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(444)
+		return
+	}
+
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Fairway-Ref", refID)
 

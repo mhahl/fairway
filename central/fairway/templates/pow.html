@@ -136,8 +136,8 @@
           <label for="pow-default-mode" class="font-medium text-base-content/75">Default Challenge Mode</label>
           {% set cur_mode = s.pow_default_mode or 'auto' %}
           <select id="pow-default-mode" name="pow_default_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background PoW)</option>
-            <option value="interactive" {{ 'selected' if cur_mode == 'interactive' }}>Interactive (click to verify + PoW)</option>
+            <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background challenge)</option>
+            <option value="interactive" {{ 'selected' if cur_mode == 'interactive' }}>Interactive (click to verify)</option>
           </select>
         </div>
 
@@ -179,7 +179,7 @@
         >
           {{ icon('external', 'w-3.5 h-3.5') }} Open Live Preview
         </a>
-        <button type="submit" class="btn btn-sm btn-primary">Save PoW Settings</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save Challenge Settings</button>
       </div>
     </form>
   </section>
@@ -188,7 +188,7 @@
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
     <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
       <div>
-        <h2 class="text-sm font-semibold">Fleet PoW Signing Secret</h2>
+        <h2 class="text-sm font-semibold">Fleet Challenge Signing Secret</h2>
         <p class="text-xs text-base-content/55 mt-1">
           Synced securely over <code class="font-mono">/api/v1/sync</code> so pass cookies work across every edge node. Cookies are host-only and bound to <code class="font-mono">Host + User-Agent + /24 (IPv4) or /64 (IPv6)</code>. Never included in YAML exports.
         </p>
@@ -199,7 +199,7 @@
           :type="showSecret ? 'text' : 'password'"
           readonly
           value="{{ s.pow_secret }}"
-          aria-label="Fleet PoW Signing Secret"
+          aria-label="Fleet Challenge Signing Secret"
           class="input input-sm flex-1 min-w-0 bg-base-200 border border-base-content/10 font-mono text-xs"
         >
         <button type="button" @click="showSecret = !showSecret" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0" x-text="showSecret ? 'Hide' : 'Reveal'"></button>
@@ -207,7 +207,7 @@
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-content/10 text-xs">
         <span class="text-base-content/55">Rotating invalidates all active <code class="font-mono">_fairway_pow</code> cookies on next sync.</span>
-        <form action="{{ url_for('ui.rotate_pow_secret') }}" method="post" onsubmit="return confirm('Rotate fleet PoW signing secret? All currently verified browsers will re-solve the challenge on next sync.');">
+        <form action="{{ url_for('ui.rotate_pow_secret') }}" method="post" onsubmit="return confirm('Rotate fleet challenge signing secret? All currently verified browsers will re-solve the challenge on next sync.');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="btn btn-xs bg-warning/15 text-warning border border-warning/25 shrink-0">Rotate Secret</button>
         </form>

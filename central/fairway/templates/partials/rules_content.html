@@ -64,6 +64,12 @@
             </td>
             <td class="max-w-[380px]">
               <div class="flex flex-wrap gap-1 mb-1">
+                {% if r.negate %}
+                <span class="badge badge-xs badge-soft badge-error font-mono" title="Negated pattern match">NOT</span>
+                {% endif %}
+                {% if r.match_type == 'missing' and not r.patterns %}
+                <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px]">(missing)</code>
+                {% endif %}
                 {% for p in r.patterns[:4] %}
                 <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[190px]" title="{{ p }}">{{ p }}</code>
                 {% endfor %}
@@ -73,7 +79,7 @@
               </div>
               <div class="flex flex-wrap items-center gap-1 text-[10px]">
                 <span class="badge badge-xs badge-ghost font-mono">
-                  {{ r.target }}{% if r.target == 'header' and r.header_name %}:{{ r.header_name }}{% endif %}
+                  {{ r.target }}{% if r.target in ('header', 'cookie') and r.header_name %}:{{ r.header_name }}{% endif %}
                 </span>
                 <span class="badge badge-xs badge-soft badge-primary font-mono">{{ r.match_type }}</span>
                 {% for m in r.methods %}
@@ -85,6 +91,36 @@
                 {% for h in r.exclude_hosts %}
                 <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded host">!{{ h }}</span>
                 {% endfor %}
+                {% for ipath in r.include_paths %}
+                <span class="badge badge-xs badge-soft badge-info font-mono" title="Included path prefix">{{ ipath }}</span>
+                {% endfor %}
+                {% for epath in r.exclude_paths %}
+                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded path prefix">!{{ epath }}</span>
+                {% endfor %}
+                {% for cc in r.include_countries %}
+                <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included country">geo:{{ cc }}</span>
+                {% endfor %}
+                {% for cc in r.exclude_countries %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Allowed/excluded country">!geo:{{ cc }}</span>
+                {% endfor %}
+                {% for asn in r.include_asns %}
+                <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included ASN">{{ asn }}</span>
+                {% endfor %}
+                {% for asn in r.exclude_asns %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded ASN">!{{ asn }}</span>
+                {% endfor %}
+                {% for cidr in r.include_cidrs %}
+                <span class="badge badge-xs badge-soft badge-info font-mono" title="Included source CIDR">{{ cidr }}</span>
+                {% endfor %}
+                {% for cidr in r.exclude_cidrs %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded source CIDR">!{{ cidr }}</span>
+                {% endfor %}
+                {% if r.rate_limit_requests and r.rate_limit_window_sec %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Instant edge rate limit">{{ r.rate_limit_requests }}/{{ r.rate_limit_window_sec|fmt_dur }}</span>
+                {% endif %}
+                {% if r.expires_at %}
+                <span class="badge badge-xs badge-soft {{ 'badge-error' if r.is_expired else 'badge-info' }} font-mono" title="Temporary rule expiration">{{ 'expired' if r.is_expired else 'TTL ' ~ (r.expires_at|fmt_ttl) }}</span>
+                {% endif %}
               </div>
             </td>
             <td>
@@ -96,17 +132,21 @@
                 aria-label="Action for {{ r.name }}"
                 class="select select-xs bg-base-200 border border-base-content/10 font-mono"
               >
-                {% for act in ('instant_ban', 'block_and_count', 'challenge', 'log_only') %}
+                {% for act in ('allow', 'block', 'instant_ban', 'block_and_count', 'challenge', 'log_only') %}
                 <option value="{{ act }}" {{ 'selected' if r.action == act }}>{{ act }}</option>
                 {% endfor %}
               </select>
               <div class="mt-1 font-mono tabular-nums text-[10px] text-base-content/60">
-                {% if r.action == 'block_and_count' %}
-                  {{ r.count_threshold }}/{{ r.count_window_sec|fmt_dur }} &rarr; ban {{ r.ban_duration_sec|fmt_dur }}
+                {% if r.action == 'allow' %}
+                  <span class="text-success">bypass rules &amp; challenge</span>
+                {% elif r.action == 'block' %}
+                  <span class="text-error">reject {{ r.block_status or 403 }} (no ban)</span>
+                {% elif r.action == 'block_and_count' %}
+                  {{ r.count_threshold }}/{{ r.count_window_sec|fmt_dur }} &rarr; ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
                 {% elif r.action == 'instant_ban' %}
-                  ban {{ r.ban_duration_sec|fmt_dur }}
+                  ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
                 {% elif r.action == 'challenge' %}
-                  <span class="text-info">PoW {{ 'D' ~ r.challenge_difficulty if r.challenge_difficulty else '(default D)' }}</span>
+                  <span class="text-info">Challenge {{ 'D' ~ r.challenge_difficulty if r.challenge_difficulty else '(default D)' }}</span>
                 {% else %}
                   log only
                 {% endif %}

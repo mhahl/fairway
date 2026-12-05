@@ -1,14 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="fw-bg" x1="6" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0284c7"/>
-      <stop offset="52%" stop-color="#0052b4"/>
-      <stop offset="100%" stop-color="#0b2e6f"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="url(#fw-bg)"/>
-  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
+  <rect width="64" height="64" rx="16" fill="#0061b9"/>
   <path d="M16 14H48L43.5 23.5H25.5V50H16V14Z" fill="#ffffff"/>
   <path d="M30 30H44.5L40 39.5H30V30Z" fill="#ffffff"/>
-  <path d="M30 44H38L35 50H30V44Z" fill="#7dd3fc" fill-opacity="0.9"/>
+  <path d="M30 44H38L35 50H30V44Z" fill="#7dd3fc"/>
 </svg>

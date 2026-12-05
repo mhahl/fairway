@@ -7,7 +7,9 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gaissmai/bart"
 	"go.uber.org/zap"
@@ -20,24 +22,39 @@ type URLRulePayload struct {
 	Target              string   `json:"target"`
 	HeaderName          string   `json:"header_name,omitempty"`
 	MatchType           string   `json:"match_type"`
+	Negate              bool     `json:"negate,omitempty"`
 	Patterns            []string `json:"patterns"`
 	Methods             []string `json:"methods,omitempty"`
 	IncludeHosts        []string `json:"include_hosts,omitempty"`
 	ExcludeHosts        []string `json:"exclude_hosts"`
+	IncludePaths        []string `json:"include_paths,omitempty"`
+	ExcludePaths        []string `json:"exclude_paths,omitempty"`
+	IncludeCountries    []string `json:"include_countries,omitempty"`
+	ExcludeCountries    []string `json:"exclude_countries,omitempty"`
+	IncludeASNs         []string `json:"include_asns,omitempty"`
+	ExcludeASNs         []string `json:"exclude_asns,omitempty"`
+	IncludeCIDRs        []string `json:"include_cidrs,omitempty"`
+	ExcludeCIDRs        []string `json:"exclude_cidrs,omitempty"`
 	Action              string   `json:"action"`
+	BlockStatus         int      `json:"block_status,omitempty"`
 	ChallengeDifficulty int      `json:"challenge_difficulty,omitempty"`
+	RateLimitRequests   int      `json:"rate_limit_requests,omitempty"`
+	RateLimitWindowSec  int      `json:"rate_limit_window_sec,omitempty"`
+	ExpiresAt           int64    `json:"expires_at,omitempty"`
 	DryRun              bool     `json:"dry_run"`
 }
 
 // SyncPayload mirrors the JSON payload returned by GET /api/v1/sync.
 type SyncPayload struct {
-	ETag              string            `json:"etag"`
-	TrustedProxies    []string          `json:"trusted_proxies"`
-	CloudflareProxies []string          `json:"cloudflare_proxies"`
-	Allowlist         []string          `json:"allowlist"`
-	Decisions         DecisionsPayload  `json:"decisions"`
-	URLRules          []URLRulePayload  `json:"url_rules"`
-	Pow               *PowConfigPayload `json:"pow,omitempty"`
+	ETag              string              `json:"etag"`
+	TrustedProxies    []string            `json:"trusted_proxies"`
+	CloudflareProxies []string            `json:"cloudflare_proxies"`
+	Allowlist         []string            `json:"allowlist"`
+	Decisions         DecisionsPayload    `json:"decisions"`
+	URLRules          []URLRulePayload    `json:"url_rules"`
+	GeoCIDRs          map[string][]string `json:"geo_cidrs,omitempty"`
+	ASNCIDRs          map[string][]string `json:"asn_cidrs,omitempty"`
+	Pow               *PowConfigPayload   `json:"pow,omitempty"`
 }
 
 type DecisionsPayload struct {
@@ -95,6 +112,59 @@ func (hm hostMatcher) matchSpecificity(host string) int {
 	return 0
 }
 
+type contentLengthCheck struct {
+	op    string
+	value int64
+}
+
+func parseContentLengthCheck(raw string) (contentLengthCheck, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return contentLengthCheck{}, false
+	}
+	op := ">="
+	for _, pfx := range []string{">=", "<=", ">", "<", "="} {
+		if strings.HasPrefix(s, pfx) {
+			op = pfx
+			s = strings.TrimSpace(s[len(pfx):])
+			break
+		}
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < 0 {
+		return contentLengthCheck{}, false
+	}
+	return contentLengthCheck{op: op, value: v}, true
+}
+
+func evalContentLengthChecks(cl int64, checks []contentLengthCheck) bool {
+	for _, c := range checks {
+		switch c.op {
+		case ">=":
+			if cl >= c.value {
+				return true
+			}
+		case "<=":
+			if cl <= c.value {
+				return true
+			}
+		case ">":
+			if cl > c.value {
+				return true
+			}
+		case "<":
+			if cl < c.value {
+				return true
+			}
+		case "=":
+			if cl == c.value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // CompiledURLRule is an immutable pre-compiled URL/header rule.
 type CompiledURLRule struct {
 	ID                  string
@@ -102,14 +172,28 @@ type CompiledURLRule struct {
 	Target              string
 	HeaderName          string
 	MatchType           string
+	Negate              bool
 	Patterns            []string
 	LowerPats           []string
 	Regexes             []*regexp.Regexp
+	ContentLengthChecks []contentLengthCheck
 	Methods             map[string]struct{}
 	IncludeHosts        hostMatcher
 	ExcludeHosts        hostMatcher
+	LowerIncludePaths   []string
+	LowerExcludePaths   []string
+	IncludeCountries    []string
+	ExcludeCountries    []string
+	IncludeASNs         []string
+	ExcludeASNs         []string
+	IncludeCIDRs        *bart.Lite
+	ExcludeCIDRs        *bart.Lite
 	Action              string
+	BlockStatus         int
 	ChallengeDifficulty int
+	RateLimitRequests   int
+	RateLimitWindowSec  int
+	ExpiresAt           int64
 	DryRun              bool
 }
 
@@ -123,6 +207,8 @@ type MatcherState struct {
 	bannedCIDRs     *bart.Lite
 	challengedIPs   map[netip.Addr]struct{}
 	challengedCIDRs *bart.Lite
+	geoTries        map[string]*bart.Lite
+	asnTries        map[string]*bart.Lite
 	urlRules        []CompiledURLRule
 	pow             CompiledPowConfig
 	hasPathRule     bool
@@ -133,19 +219,23 @@ type MatcherState struct {
 
 func rulePrecedence(r CompiledURLRule) int {
 	if r.DryRun {
-		return 4
+		return 6
 	}
 	switch r.Action {
-	case "instant_ban":
+	case "allow":
 		return 0
-	case "block_and_count":
+	case "instant_ban":
 		return 1
-	case "challenge":
+	case "block_and_count":
 		return 2
-	case "log_only":
+	case "block":
 		return 3
-	default:
+	case "challenge":
+		return 4
+	case "log_only":
 		return 5
+	default:
+		return 7
 	}
 }
 
@@ -205,6 +295,44 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		}
 	}
 
+	geoTries := make(map[string]*bart.Lite, len(p.GeoCIDRs))
+	for cc, cidrList := range p.GeoCIDRs {
+		up := strings.ToUpper(strings.TrimSpace(cc))
+		if up == "" || len(cidrList) == 0 {
+			continue
+		}
+		tr := &bart.Lite{}
+		inserted := false
+		for _, s := range cidrList {
+			if pfx, err := parsePrefixClean(s); err == nil {
+				tr.Insert(pfx)
+				inserted = true
+			}
+		}
+		if inserted {
+			geoTries[up] = tr
+		}
+	}
+
+	asnTries := make(map[string]*bart.Lite, len(p.ASNCIDRs))
+	for asn, cidrList := range p.ASNCIDRs {
+		up := strings.ToUpper(strings.TrimSpace(asn))
+		if up == "" || len(cidrList) == 0 {
+			continue
+		}
+		tr := &bart.Lite{}
+		inserted := false
+		for _, s := range cidrList {
+			if pfx, err := parsePrefixClean(s); err == nil {
+				tr.Insert(pfx)
+				inserted = true
+			}
+		}
+		if inserted {
+			asnTries[up] = tr
+		}
+	}
+
 	powCfg := compilePowConfig(p.Pow)
 
 	var hasPathRule, hasQueryRule, hasCombinedRule, hasUARule bool
@@ -223,51 +351,146 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		headerName := ""
 		if r.Target == "header" {
 			headerName = http.CanonicalHeaderKey(strings.TrimSpace(r.HeaderName))
+		} else if r.Target == "cookie" {
+			headerName = strings.TrimSpace(r.HeaderName)
 		}
+
+		var lowerIncPaths, lowerExcPaths []string
+		for _, lp := range r.IncludePaths {
+			clean := strings.ToLower(strings.TrimSpace(lp))
+			if clean != "" {
+				lowerIncPaths = append(lowerIncPaths, clean)
+			}
+		}
+		for _, lp := range r.ExcludePaths {
+			clean := strings.ToLower(strings.TrimSpace(lp))
+			if clean != "" {
+				lowerExcPaths = append(lowerExcPaths, clean)
+			}
+		}
+
+		var incCountries, excCountries []string
+		for _, cc := range r.IncludeCountries {
+			up := strings.ToUpper(strings.TrimSpace(cc))
+			if up != "" {
+				incCountries = append(incCountries, up)
+			}
+		}
+		for _, cc := range r.ExcludeCountries {
+			up := strings.ToUpper(strings.TrimSpace(cc))
+			if up != "" {
+				excCountries = append(excCountries, up)
+			}
+		}
+
+		var incASNs, excASNs []string
+		for _, asn := range r.IncludeASNs {
+			up := strings.ToUpper(strings.TrimSpace(asn))
+			if up != "" {
+				incASNs = append(incASNs, up)
+			}
+		}
+		for _, asn := range r.ExcludeASNs {
+			up := strings.ToUpper(strings.TrimSpace(asn))
+			if up != "" {
+				excASNs = append(excASNs, up)
+			}
+		}
+
+		var incCIDRs, excCIDRs *bart.Lite
+		if len(r.IncludeCIDRs) > 0 {
+			tr := &bart.Lite{}
+			for _, s := range r.IncludeCIDRs {
+				if pfx, err := parsePrefixClean(s); err == nil {
+					tr.Insert(pfx)
+				}
+			}
+			incCIDRs = tr
+		}
+		if len(r.ExcludeCIDRs) > 0 {
+			tr := &bart.Lite{}
+			for _, s := range r.ExcludeCIDRs {
+				if pfx, err := parsePrefixClean(s); err == nil {
+					tr.Insert(pfx)
+				}
+			}
+			excCIDRs = tr
+		}
+
+		bStatus := r.BlockStatus
+		if bStatus < 400 || bStatus > 599 {
+			bStatus = 0
+		}
+
 		compiled := CompiledURLRule{
 			ID:                  r.ID,
 			Name:                r.Name,
 			Target:              r.Target,
 			HeaderName:          headerName,
 			MatchType:           r.MatchType,
+			Negate:              r.Negate,
 			Methods:             methods,
 			IncludeHosts:        compileHostMatcher(r.IncludeHosts),
 			ExcludeHosts:        compileHostMatcher(r.ExcludeHosts),
+			LowerIncludePaths:   lowerIncPaths,
+			LowerExcludePaths:   lowerExcPaths,
+			IncludeCountries:    incCountries,
+			ExcludeCountries:    excCountries,
+			IncludeASNs:         incASNs,
+			ExcludeASNs:         excASNs,
+			IncludeCIDRs:        incCIDRs,
+			ExcludeCIDRs:        excCIDRs,
 			Action:              r.Action,
+			BlockStatus:         bStatus,
 			ChallengeDifficulty: r.ChallengeDifficulty,
+			RateLimitRequests:   r.RateLimitRequests,
+			RateLimitWindowSec:  r.RateLimitWindowSec,
+			ExpiresAt:           r.ExpiresAt,
 			DryRun:              r.DryRun,
 		}
-		for _, pat := range r.Patterns {
-			if pat == "" && (r.MatchType == "prefix" || r.MatchType == "contains_ci" || r.MatchType == "regex") {
-				if logger != nil {
-					logger.Warn(
-						"skipping empty pattern in url_rule",
-						zap.String("rule_id", r.ID),
-						zap.String("match_type", r.MatchType),
-					)
+		if r.MatchType != "missing" {
+			for _, pat := range r.Patterns {
+				if pat == "" && (r.MatchType == "prefix" || r.MatchType == "contains_ci" || r.MatchType == "regex") {
+					if logger != nil {
+						logger.Warn(
+							"skipping empty pattern in url_rule",
+							zap.String("rule_id", r.ID),
+							zap.String("match_type", r.MatchType),
+						)
+					}
+					continue
 				}
+				if r.Target == "content_length" {
+					if chk, ok := parseContentLengthCheck(pat); ok {
+						compiled.Patterns = append(compiled.Patterns, pat)
+						compiled.ContentLengthChecks = append(compiled.ContentLengthChecks, chk)
+					}
+					continue
+				}
+				if r.MatchType == "regex" {
+					if re, err := regexp.Compile(pat); err == nil {
+						compiled.Patterns = append(compiled.Patterns, pat)
+						compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
+						compiled.Regexes = append(compiled.Regexes, re)
+					} else if logger != nil {
+						logger.Warn(
+							"skipping invalid RE2 regex pattern in url_rule",
+							zap.String("rule_id", r.ID),
+							zap.String("pattern", pat),
+							zap.Error(err),
+						)
+					}
+					continue
+				}
+				compiled.Patterns = append(compiled.Patterns, pat)
+				compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
+			}
+			if len(compiled.Patterns) == 0 || (r.MatchType == "regex" && len(compiled.Regexes) == 0) {
 				continue
 			}
-			if r.MatchType == "regex" {
-				if re, err := regexp.Compile(pat); err == nil {
-					compiled.Patterns = append(compiled.Patterns, pat)
-					compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
-					compiled.Regexes = append(compiled.Regexes, re)
-				} else if logger != nil {
-					logger.Warn(
-						"skipping invalid RE2 regex pattern in url_rule",
-						zap.String("rule_id", r.ID),
-						zap.String("pattern", pat),
-						zap.Error(err),
-					)
-				}
+			if r.Target == "content_length" && len(compiled.ContentLengthChecks) == 0 {
 				continue
 			}
-			compiled.Patterns = append(compiled.Patterns, pat)
-			compiled.LowerPats = append(compiled.LowerPats, strings.ToLower(pat))
-		}
-		if len(compiled.Patterns) == 0 || (r.MatchType == "regex" && len(compiled.Regexes) == 0) {
-			continue
 		}
 		switch r.Target {
 		case "path":
@@ -299,6 +522,8 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		bannedCIDRs:     bannedCIDRs,
 		challengedIPs:   challengedIPs,
 		challengedCIDRs: challengedCIDRs,
+		geoTries:        geoTries,
+		asnTries:        asnTries,
 		urlRules:        rules,
 		pow:             powCfg,
 		hasPathRule:     hasPathRule,
@@ -451,13 +676,44 @@ func (m *MatcherState) MatchPowPolicy(r *http.Request, host string) (matched boo
 	return true, isExempt, win.DryRun, win.Difficulty, win.Interactive, win.ID
 }
 
+func matchesAnyTrie(ip netip.Addr, codes []string, tries map[string]*bart.Lite) bool {
+	if !ip.IsValid() || len(codes) == 0 || len(tries) == 0 {
+		return false
+	}
+	u := ip.Unmap().WithZone("")
+	for _, code := range codes {
+		if tr, ok := tries[code]; ok && tr != nil && tr.Contains(u) {
+			return true
+		}
+	}
+	return false
+}
+
+func pathMatchesAnyPrefix(lowerPath string, prefixes []string) bool {
+	for _, pfx := range prefixes {
+		if pfx != "" && strings.HasPrefix(lowerPath, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
 // MatchURLRule evaluates all compiled URL/header rules against normalized request fields.
 func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
+	return m.MatchURLRuleWithContext(r, netip.Addr{}, time.Now().Unix(), nil)
+}
+
+// MatchURLRuleWithContext evaluates compiled URL/header rules with client IP, timestamp, and edge rate limiter.
+func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.Addr, nowUnix int64, rl *edgeRateLimiter) (CompiledURLRule, bool) {
 	if m == nil || len(m.urlRules) == 0 {
 		return CompiledURLRule{}, false
 	}
 
 	host := normalizeHost(r.Host)
+	var cleanIP netip.Addr
+	if clientIP.IsValid() {
+		cleanIP = clientIP.Unmap().WithZone("")
+	}
 
 	var (
 		pathCandidates     []string
@@ -466,6 +722,8 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 		lowerQueries       []string
 		combinedCandidates []string
 		lowerCombined      []string
+		cleanPathLower     string
+		cleanPathReady     bool
 		uaTargets          [1]string
 		lowerUATargets     [1]string
 		uaReady            bool
@@ -482,6 +740,9 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 	}
 
 	for _, rule := range m.urlRules {
+		if rule.ExpiresAt > 0 && nowUnix > 0 && nowUnix >= rule.ExpiresAt {
+			continue
+		}
 		if len(rule.Methods) > 0 {
 			if _, ok := rule.Methods[strings.ToUpper(r.Method)]; !ok {
 				continue
@@ -493,34 +754,79 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 		if !rule.ExcludeHosts.isEmpty() && rule.ExcludeHosts.matches(host) {
 			continue
 		}
-		var targets []string
-		var lowerTargets []string
+		if len(rule.LowerIncludePaths) > 0 || len(rule.LowerExcludePaths) > 0 {
+			if !cleanPathReady {
+				cleanPathLower = strings.ToLower(canonicalCleanPath(r))
+				cleanPathReady = true
+			}
+			if len(rule.LowerIncludePaths) > 0 && !pathMatchesAnyPrefix(cleanPathLower, rule.LowerIncludePaths) {
+				continue
+			}
+			if len(rule.LowerExcludePaths) > 0 && pathMatchesAnyPrefix(cleanPathLower, rule.LowerExcludePaths) {
+				continue
+			}
+		}
+		if rule.IncludeCIDRs != nil && (!cleanIP.IsValid() || !rule.IncludeCIDRs.Contains(cleanIP)) {
+			continue
+		}
+		if rule.ExcludeCIDRs != nil && cleanIP.IsValid() && rule.ExcludeCIDRs.Contains(cleanIP) {
+			continue
+		}
+		if len(rule.IncludeCountries) > 0 && !matchesAnyTrie(cleanIP, rule.IncludeCountries, m.geoTries) {
+			continue
+		}
+		if len(rule.ExcludeCountries) > 0 && matchesAnyTrie(cleanIP, rule.ExcludeCountries, m.geoTries) {
+			continue
+		}
+		if len(rule.IncludeASNs) > 0 && !matchesAnyTrie(cleanIP, rule.IncludeASNs, m.asnTries) {
+			continue
+		}
+		if len(rule.ExcludeASNs) > 0 && matchesAnyTrie(cleanIP, rule.ExcludeASNs, m.asnTries) {
+			continue
+		}
+
 		needLower := rule.MatchType == "prefix" || rule.MatchType == "contains_ci"
+		matched := false
 
 		switch rule.Target {
 		case "path":
-			targets = pathCandidates
-			if needLower {
-				if lowerPaths == nil {
-					lowerPaths = lowerSlice(pathCandidates)
+			if rule.MatchType == "missing" {
+				matched = len(pathCandidates) == 0 || (len(pathCandidates) == 1 && pathCandidates[0] == "")
+			} else {
+				var lt []string
+				if needLower {
+					if lowerPaths == nil {
+						lowerPaths = lowerSlice(pathCandidates)
+					}
+					lt = lowerPaths
 				}
-				lowerTargets = lowerPaths
+				matched = matchTargets(rule, pathCandidates, lt)
 			}
 		case "query":
-			targets = queryCandidates
-			if needLower {
-				if lowerQueries == nil {
-					lowerQueries = lowerSlice(queryCandidates)
+			if rule.MatchType == "missing" {
+				matched = r.URL == nil || r.URL.RawQuery == ""
+			} else {
+				var lt []string
+				if needLower {
+					if lowerQueries == nil {
+						lowerQueries = lowerSlice(queryCandidates)
+					}
+					lt = lowerQueries
 				}
-				lowerTargets = lowerQueries
+				matched = matchTargets(rule, queryCandidates, lt)
 			}
 		case "path_and_query":
-			targets = combinedCandidates
-			if needLower {
-				if lowerCombined == nil {
-					lowerCombined = lowerSlice(combinedCandidates)
+			if rule.MatchType == "missing" {
+				matched = len(combinedCandidates) == 0
+			} else {
+				var lt []string
+				if needLower {
+					if lowerCombined == nil {
+						lowerCombined = lowerSlice(combinedCandidates)
+					}
+					lt = lowerCombined
 				}
-				lowerTargets = lowerCombined
+				matched = matchTargets(rule, combinedCandidates, lt)
 			}
 		case "user_agent":
 			if !uaReady {
@@ -528,27 +834,106 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 				lowerUATargets[0] = strings.ToLower(uaTargets[0])
 				uaReady = true
 			}
-			targets = uaTargets[:]
-			lowerTargets = lowerUATargets[:]
+			if rule.MatchType == "missing" {
+				matched = strings.TrimSpace(uaTargets[0]) == ""
+			} else {
+				matched = matchTargets(rule, uaTargets[:], lowerUATargets[:])
+			}
 		case "header":
 			if rule.HeaderName == "" {
 				continue
 			}
 			vals := r.Header.Values(rule.HeaderName)
-			if len(vals) == 0 {
-				continue
+			if rule.MatchType == "missing" {
+				matched = len(vals) == 0
+				if !matched {
+					allBlank := true
+					for _, v := range vals {
+						if strings.TrimSpace(v) != "" {
+							allBlank = false
+							break
+						}
+					}
+					matched = allBlank
+				}
+			} else if len(vals) > 0 {
+				var lt []string
+				if needLower {
+					lt = lowerSlice(vals)
+				}
+				matched = matchTargets(rule, vals, lt)
 			}
-			targets = vals
-			if needLower {
-				lowerTargets = lowerSlice(vals)
+		case "http_version":
+			proto := r.Proto
+			if proto == "" {
+				proto = "HTTP/1.1"
+			}
+			if rule.MatchType == "missing" {
+				matched = false
+			} else {
+				t := []string{proto}
+				var lt []string
+				if needLower {
+					lt = []string{strings.ToLower(proto)}
+				}
+				matched = matchTargets(rule, t, lt)
+			}
+		case "content_length":
+			rawCL := strings.TrimSpace(r.Header.Get("Content-Length"))
+			cl := r.ContentLength
+			if rawCL != "" {
+				if parsedCL, err := strconv.ParseInt(rawCL, 10, 64); err == nil && parsedCL >= 0 {
+					cl = parsedCL
+				}
+			}
+			if rule.MatchType == "missing" {
+				matched = rawCL == "" && cl <= 0
+			} else if cl >= 0 {
+				matched = evalContentLengthChecks(cl, rule.ContentLengthChecks)
+			}
+		case "cookie":
+			if rule.HeaderName != "" {
+				c, err := r.Cookie(rule.HeaderName)
+				if rule.MatchType == "missing" {
+					matched = err != nil || c == nil || c.Value == ""
+				} else if err == nil && c != nil {
+					t := []string{c.Value}
+					var lt []string
+					if needLower {
+						lt = []string{strings.ToLower(c.Value)}
+					}
+					matched = matchTargets(rule, t, lt)
+				}
+			} else {
+				vals := r.Header.Values("Cookie")
+				if rule.MatchType == "missing" {
+					matched = len(vals) == 0
+				} else if len(vals) > 0 {
+					var lt []string
+					if needLower {
+						lt = lowerSlice(vals)
+					}
+					matched = matchTargets(rule, vals, lt)
+				}
 			}
 		default:
 			continue
 		}
 
-		if matchTargets(rule, targets, lowerTargets) {
-			return rule, true
+		if rule.Negate {
+			matched = !matched
 		}
+		if !matched {
+			continue
+		}
+
+		if rule.RateLimitRequests > 0 && rule.RateLimitWindowSec > 0 {
+			if rl == nil || !rl.Exceeds(rule.ID, cleanIP, rule.RateLimitRequests, rule.RateLimitWindowSec, nowUnix) {
+				continue
+			}
+		}
+
+		return rule, true
 	}
 	return CompiledURLRule{}, false
 }

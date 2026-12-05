@@ -53,8 +53,8 @@
           <label for="pow-pol-mode" class="font-medium text-base-content/75">Challenge Mode</label>
           {% set pm = policy.mode if is_edit else 'auto' %}
           <select id="pow-pol-mode" name="mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="auto" {{ 'selected' if pm != 'interactive' }}>Auto (silent PoW)</option>
-            <option value="interactive" {{ 'selected' if pm == 'interactive' }}>Interactive (click + PoW)</option>
+            <option value="auto" {{ 'selected' if pm != 'interactive' }}>Auto (silent challenge)</option>
+            <option value="interactive" {{ 'selected' if pm == 'interactive' }}>Interactive (click to verify)</option>
           </select>
         </div>
       </div>
@@ -73,7 +73,7 @@
       <div>
         <label for="pow-pol-expaths" class="font-medium text-base-content/75">Exempt Path Prefixes (one per line or comma-separated)</label>
         <textarea id="pow-pol-expaths" name="exempt_paths" rows="4" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">{{ (policy.exempt_paths if is_edit else default_exempt_paths)|join('\n') }}</textarea>
-        <p class="mt-1 text-[11px] text-base-content/50">Use this to exempt webhooks, public APIs, RSS feeds, or health probes from strict PoW checks.</p>
+        <p class="mt-1 text-[11px] text-base-content/50">Use this to exempt webhooks, public APIs, RSS feeds, or health probes from strict challenge checks.</p>
       </div>
 
       <div>
@@ -108,7 +108,7 @@
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">
-        <label for="pow-yaml-text" class="font-medium text-base-content/75">PoW Policy YAML Definition</label>
+        <label for="pow-yaml-text" class="font-medium text-base-content/75">Challenge Policy YAML Definition</label>
         <button type="button" @click="copyText($refs.powPolYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy YAML</button>
       </div>
       <textarea

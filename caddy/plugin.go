@@ -39,6 +39,7 @@ type App struct {
 
 	state              atomic.Pointer[MatcherState]
 	localBans          *localBanCache
+	rateLimiter        *edgeRateLimiter
 	powReplay          *powReplayCache
 	ephemeralPowSecret []byte
 	nodeBlocked        atomic.Bool
@@ -76,6 +77,7 @@ func (a *App) Provision(ctx caddy.Context) error {
 		},
 	}
 	a.localBans = newLocalBanCache(localInstantBanTTL)
+	a.rateLimiter = newEdgeRateLimiter()
 	a.powReplay = newPowReplayCache()
 	a.ephemeralPowSecret = make([]byte, 32)
 	_, _ = rand.Read(a.ephemeralPowSecret)
@@ -342,19 +344,36 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 		powCfg, powSecret := a.activePowConfig(state)
 		needChallenge := false
 		dryRunChallenge := false
+		ruleBypassed := false
 		reqDifficulty := 0
 		reqInteractive := false
 		challengeRuleID := ""
 
 		if state != nil {
-			if rule, matched := state.MatchURLRule(r); matched {
-				if rule.Action == "instant_ban" || rule.Action == "block_and_count" {
+			if rule, matched := state.MatchURLRuleWithContext(r, clientIP, nowUnix, a.rateLimiter); matched {
+				if rule.Action == "allow" {
+					if !rule.DryRun && !effectiveDryRun {
+						ruleBypassed = true
+						matchedRuleID = rule.ID
+						action = "rule_allow"
+					} else {
+						matchedRuleID = rule.ID
+						action = "dry_run_rule"
+					}
+				} else if rule.Action == "instant_ban" || rule.Action == "block_and_count" || rule.Action == "block" {
 					if !rule.DryRun && !effectiveDryRun {
 						if rule.Action == "instant_ban" && clientIP.IsValid() && a.localBans != nil {
 							a.localBans.Add(clientIP, nowUnix)
 						}
 						refID := newRefID()
-						writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+						blockStatus := a.cfg.BlockStatus
+						if rule.BlockStatus >= 400 && rule.BlockStatus <= 599 {
+							blockStatus = rule.BlockStatus
+						}
+						if blockStatus < 400 || blockStatus > 599 {
+							blockStatus = http.StatusForbidden
+						}
+						writeBlockResponse(w, r, a.cfg.BlockMode, blockStatus, refID)
 						a.blockedDelta.Add(1)
 						a.enqueueEvent(AccessEvent{
 							Ts:        nowUnix,
@@ -363,7 +382,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 							Method:    r.Method,
 							Path:      evPath,
 							Query:     evQuery,
-							Status:    a.cfg.BlockStatus,
+							Status:    blockStatus,
 							LatencyMs: 0,
 							UA:        evUA,
 							RuleID:    rule.ID,
@@ -395,7 +414,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				}
 			}
 
-			if clientIP.IsValid() && state.IsChallenged(clientIP) {
+			if !ruleBypassed && clientIP.IsValid() && state.IsChallenged(clientIP) {
 				if !effectiveDryRun {
 					needChallenge = true
 					if powCfg.DefaultDifficulty > reqDifficulty {
@@ -412,45 +431,47 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 				}
 			}
 
-			polMatched, polExempt, polDryRun, polDiff, polInteractive, polID := state.MatchPowPolicy(r, host)
-			if polMatched {
-				if !polExempt {
-					if !polDryRun && !effectiveDryRun {
-						needChallenge = true
-						if polDiff > reqDifficulty {
-							reqDifficulty = polDiff
-						}
-						if polInteractive {
-							reqInteractive = true
-						}
-						if challengeRuleID == "" {
-							challengeRuleID = polID
-						}
-					} else {
-						dryRunChallenge = true
-						if matchedRuleID == "" {
-							matchedRuleID = polID
+			if !ruleBypassed {
+				polMatched, polExempt, polDryRun, polDiff, polInteractive, polID := state.MatchPowPolicy(r, host)
+				if polMatched {
+					if !polExempt {
+						if !polDryRun && !effectiveDryRun {
+							needChallenge = true
+							if polDiff > reqDifficulty {
+								reqDifficulty = polDiff
+							}
+							if polInteractive {
+								reqInteractive = true
+							}
+							if challengeRuleID == "" {
+								challengeRuleID = polID
+							}
+						} else {
+							dryRunChallenge = true
+							if matchedRuleID == "" {
+								matchedRuleID = polID
+							}
 						}
 					}
-				}
-			} else if m.Challenge {
-				if !isPowExemptByLists(r, true, m.getExemptPaths(), nil) {
-					cDiff := clampPowDifficulty(m.ChallengeDifficulty, powCfg.DefaultDifficulty)
-					if !effectiveDryRun {
-						needChallenge = true
-						if cDiff > reqDifficulty {
-							reqDifficulty = cDiff
-						}
-						if m.ChallengeInteractive || powCfg.DefaultInteractive {
-							reqInteractive = true
-						}
-						if challengeRuleID == "" {
-							challengeRuleID = "caddyfile_challenge"
-						}
-					} else {
-						dryRunChallenge = true
-						if matchedRuleID == "" {
-							matchedRuleID = "caddyfile_challenge"
+				} else if m.Challenge {
+					if !isPowExemptByLists(r, true, m.getExemptPaths(), nil) {
+						cDiff := clampPowDifficulty(m.ChallengeDifficulty, powCfg.DefaultDifficulty)
+						if !effectiveDryRun {
+							needChallenge = true
+							if cDiff > reqDifficulty {
+								reqDifficulty = cDiff
+							}
+							if m.ChallengeInteractive || powCfg.DefaultInteractive {
+								reqInteractive = true
+							}
+							if challengeRuleID == "" {
+								challengeRuleID = "caddyfile_challenge"
+							}
+						} else {
+							dryRunChallenge = true
+							if matchedRuleID == "" {
+								matchedRuleID = "caddyfile_challenge"
+							}
 						}
 					}
 				}

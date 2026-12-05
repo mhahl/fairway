@@ -77,10 +77,14 @@ from .yaml_io import (
     install_preset_pack,
     list_blocklist_catalog,
     list_preset_packs,
+    normalize_asns,
+    normalize_cidrs,
+    normalize_country_codes,
     upsert_blocklist_from_yaml,
     upsert_pow_policy_from_yaml,
     upsert_scenario_from_yaml,
     upsert_url_rule_from_yaml,
+    validate_content_length_pattern,
     validate_re2_regex,
     validate_yaml_diff,
 )
@@ -2609,12 +2613,17 @@ def _parse_token_list(raw: str, *, lower: bool = False, upper: bool = False) -> 
     return tokens
 
 
-def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
+def _validate_url_rule_form(form, *, existing_expires_at: int = 0) -> tuple[dict[str, Any] | None, str | None]:
     name = form.get("name", "").strip()
     category = form.get("category", "custom").strip() or "custom"
     target = form.get("target", "path").strip()
-    header_name = form.get("header_name", "").strip() if target == "header" else ""
+    header_name = (
+        form.get("header_name", "").strip()
+        if target in ("header", "cookie")
+        else ""
+    )
     match_type = form.get("match_type", "prefix").strip()
+    negate = 1 if form.get("negate", "") in ("1", "true", "on") else 0
     patterns = [p.strip() for p in form.get("patterns", "").splitlines() if p.strip()]
     methods = _parse_token_list(form.get("methods", ""), upper=True)
     # Also accept checkbox multi-values if submitted as method_opt
@@ -2624,26 +2633,88 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
             methods.append(mu)
     include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
     exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
+    include_paths = _parse_token_list(form.get("include_paths", ""))
+    exclude_paths = _parse_token_list(form.get("exclude_paths", ""))
     action = form.get("action", "instant_ban").strip()
     dry_run = 1 if form.get("dry_run", "") in ("1", "true", "on") else 0
+
+    try:
+        include_countries = normalize_country_codes(
+            _parse_token_list(form.get("include_countries", ""), upper=True),
+            ctx="Include Countries",
+        )
+        exclude_countries = normalize_country_codes(
+            _parse_token_list(form.get("exclude_countries", ""), upper=True),
+            ctx="Exclude Countries",
+        )
+        include_asns = normalize_asns(
+            _parse_token_list(form.get("include_asns", ""), upper=True),
+            ctx="Include ASNs",
+        )
+        exclude_asns = normalize_asns(
+            _parse_token_list(form.get("exclude_asns", ""), upper=True),
+            ctx="Exclude ASNs",
+        )
+        include_cidrs = normalize_cidrs(
+            _parse_token_list(form.get("include_cidrs", "")),
+            ctx="Include CIDRs",
+        )
+        exclude_cidrs = normalize_cidrs(
+            _parse_token_list(form.get("exclude_cidrs", "")),
+            ctx="Exclude CIDRs",
+        )
+    except ValueError as exc:
+        return None, str(exc)
 
     try:
         count_threshold = max(1, int(form.get("count_threshold", "3") or "3"))
         count_window_sec = max(10, int(form.get("count_window_sec", "300") or "300"))
         ban_duration_sec = max(60, int(form.get("ban_duration_sec", "86400") or "86400"))
         challenge_difficulty = int(form.get("challenge_difficulty", "0") or "0")
+        block_status = int(form.get("block_status", "0") or "0")
+        rate_limit_requests = max(0, int(form.get("rate_limit_requests", "0") or "0"))
+        rate_limit_window_sec = max(0, int(form.get("rate_limit_window_sec", "0") or "0"))
     except ValueError:
-        return None, "Threshold, window, difficulty, and ban duration must be integers"
+        return None, "Numeric fields (threshold, window, status, rate limit, difficulty, ban duration) must be integers"
+
+    expires_in_raw = (form.get("expires_in_sec", "") or "").strip()
+    expires_at_raw = (form.get("expires_at", "") or "").strip()
+    expires_at = existing_expires_at
+    if expires_in_raw == "keep":
+        expires_at = existing_expires_at
+    elif expires_in_raw == "0":
+        expires_at = 0
+    elif expires_in_raw:
+        try:
+            dur = int(expires_in_raw)
+        except ValueError:
+            return None, "Expiration duration must be an integer"
+        expires_at = (int(time.time()) + dur) if dur > 0 else 0
+    elif expires_at_raw:
+        try:
+            expires_at = max(0, int(expires_at_raw))
+        except ValueError:
+            return None, "expires_at must be a Unix timestamp integer"
 
     if challenge_difficulty < 0 or challenge_difficulty > 8:
         return None, "Challenge difficulty must be between 0 (default) and 8"
+    if block_status != 0 and (block_status < 400 or block_status > 599):
+        return None, "Block status must be 0 (global default) or between 400 and 599"
+    if (rate_limit_requests > 0 and rate_limit_window_sec < 1) or (
+        rate_limit_window_sec > 0 and rate_limit_requests < 1
+    ):
+        return None, "Edge rate limit requires both requests >= 1 and window >= 1s (or both 0)"
 
-    if not name or not patterns:
-        return None, "Rule name and at least one pattern are required"
+    if not name:
+        return None, "Rule name is required"
+    if match_type != "missing" and not patterns:
+        return None, "At least one pattern is required (unless match type is 'missing')"
     if target not in VALID_TARGETS:
         return None, f"Invalid target: {target}"
     if target == "header" and (not header_name or not HEADER_NAME_RE.match(header_name)):
         return None, "Header target requires a valid HTTP header name (e.g. Referer)"
+    if target == "cookie" and header_name and not HEADER_NAME_RE.match(header_name):
+        return None, "Cookie name contains invalid characters"
     if match_type not in VALID_MATCH_TYPES:
         return None, f"Invalid match type: {match_type}"
     if action not in VALID_RULE_ACTIONS:
@@ -2657,6 +2728,11 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
                 validate_re2_regex(p)
         except (re.error, ValueError) as exc:
             return None, f"Invalid regex: {exc}"
+    if target == "content_length" and match_type != "missing":
+        try:
+            patterns = [validate_content_length_pattern(p) for p in patterns]
+        except ValueError as exc:
+            return None, str(exc)
 
     return {
         "name": name,
@@ -2664,15 +2740,28 @@ def _validate_url_rule_form(form) -> tuple[dict[str, Any] | None, str | None]:
         "target": target,
         "header_name": header_name,
         "match_type": match_type,
+        "negate": negate,
         "patterns": patterns,
         "methods": methods,
         "include_hosts": include_hosts,
         "exclude_hosts": exclude_hosts,
+        "include_paths": include_paths,
+        "exclude_paths": exclude_paths,
+        "include_countries": include_countries,
+        "exclude_countries": exclude_countries,
+        "include_asns": include_asns,
+        "exclude_asns": exclude_asns,
+        "include_cidrs": include_cidrs,
+        "exclude_cidrs": exclude_cidrs,
         "action": action,
+        "block_status": block_status,
         "challenge_difficulty": challenge_difficulty,
+        "rate_limit_requests": rate_limit_requests,
+        "rate_limit_window_sec": rate_limit_window_sec,
         "count_threshold": count_threshold,
         "count_window_sec": count_window_sec,
         "ban_duration_sec": ban_duration_sec,
+        "expires_at": expires_at,
         "dry_run": dry_run,
     }, None
 
@@ -2814,14 +2903,29 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
             for r in s_session.scalars(select(Scenario).order_by(Scenario.id))
         ]
 
+    now_ts = int(time.time())
     all_url_rules = []
     categories_set: set[str] = set()
     for item in url_rule_rows:
         item["header_name"] = item.get("header_name") or ""
+        item["negate"] = bool(item.get("negate"))
         item["patterns"] = json.loads(item["patterns_json"] or "[]")
         item["methods"] = json.loads(item.get("methods_json") or "[]")
         item["include_hosts"] = json.loads(item.get("include_hosts_json") or "[]")
         item["exclude_hosts"] = json.loads(item["exclude_hosts_json"] or "[]")
+        item["include_paths"] = json.loads(item.get("include_paths_json") or "[]")
+        item["exclude_paths"] = json.loads(item.get("exclude_paths_json") or "[]")
+        item["include_countries"] = json.loads(item.get("include_countries_json") or "[]")
+        item["exclude_countries"] = json.loads(item.get("exclude_countries_json") or "[]")
+        item["include_asns"] = json.loads(item.get("include_asns_json") or "[]")
+        item["exclude_asns"] = json.loads(item.get("exclude_asns_json") or "[]")
+        item["include_cidrs"] = json.loads(item.get("include_cidrs_json") or "[]")
+        item["exclude_cidrs"] = json.loads(item.get("exclude_cidrs_json") or "[]")
+        item["block_status"] = int(item.get("block_status") or 0)
+        item["rate_limit_requests"] = int(item.get("rate_limit_requests") or 0)
+        item["rate_limit_window_sec"] = int(item.get("rate_limit_window_sec") or 0)
+        item["expires_at"] = int(item.get("expires_at") or 0)
+        item["is_expired"] = bool(item["expires_at"] > 0 and item["expires_at"] <= now_ts)
         item["hits_24h"] = rule_hits_map.get(item["id"], 0)
         item["alerts_24h"] = alert_counts_map.get(item["id"], 0)
         categories_set.add(item["category"])
@@ -2863,6 +2967,14 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
                     *item["methods"],
                     *item["include_hosts"],
                     *item["exclude_hosts"],
+                    *item["include_paths"],
+                    *item["exclude_paths"],
+                    *item["include_countries"],
+                    *item["exclude_countries"],
+                    *item["include_asns"],
+                    *item["exclude_asns"],
+                    *item["include_cidrs"],
+                    *item["exclude_cidrs"],
                 ]
             ).lower()
             if q_low not in hay:
@@ -2942,10 +3054,23 @@ def partial_edit_url_rule_modal(rule_id: str):
         return Response("Rule not found", status=404)
     rule_yaml = dump_url_rule_yaml(rule)
     rule["header_name"] = rule.get("header_name") or ""
+    rule["negate"] = bool(rule.get("negate"))
     rule["patterns"] = json.loads(rule["patterns_json"] or "[]")
     rule["methods"] = json.loads(rule.get("methods_json") or "[]")
     rule["include_hosts"] = json.loads(rule.get("include_hosts_json") or "[]")
     rule["exclude_hosts"] = json.loads(rule["exclude_hosts_json"] or "[]")
+    rule["include_paths"] = json.loads(rule.get("include_paths_json") or "[]")
+    rule["exclude_paths"] = json.loads(rule.get("exclude_paths_json") or "[]")
+    rule["include_countries"] = json.loads(rule.get("include_countries_json") or "[]")
+    rule["exclude_countries"] = json.loads(rule.get("exclude_countries_json") or "[]")
+    rule["include_asns"] = json.loads(rule.get("include_asns_json") or "[]")
+    rule["exclude_asns"] = json.loads(rule.get("exclude_asns_json") or "[]")
+    rule["include_cidrs"] = json.loads(rule.get("include_cidrs_json") or "[]")
+    rule["exclude_cidrs"] = json.loads(rule.get("exclude_cidrs_json") or "[]")
+    rule["block_status"] = int(rule.get("block_status") or 0)
+    rule["rate_limit_requests"] = int(rule.get("rate_limit_requests") or 0)
+    rule["rate_limit_window_sec"] = int(rule.get("rate_limit_window_sec") or 0)
+    rule["expires_at"] = int(rule.get("expires_at") or 0)
     mode = request.args.get("mode", "form")
     if mode not in ("form", "yaml"):
         mode = "form"
@@ -3031,15 +3156,28 @@ def create_url_rule():
                 target=parsed["target"],
                 header_name=parsed["header_name"],
                 match_type=parsed["match_type"],
+                negate=parsed["negate"],
                 patterns_json=json.dumps(parsed["patterns"]),
                 methods_json=json.dumps(parsed["methods"]),
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                include_paths_json=json.dumps(parsed["include_paths"]),
+                exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                include_countries_json=json.dumps(parsed["include_countries"]),
+                exclude_countries_json=json.dumps(parsed["exclude_countries"]),
+                include_asns_json=json.dumps(parsed["include_asns"]),
+                exclude_asns_json=json.dumps(parsed["exclude_asns"]),
+                include_cidrs_json=json.dumps(parsed["include_cidrs"]),
+                exclude_cidrs_json=json.dumps(parsed["exclude_cidrs"]),
                 action=parsed["action"],
+                block_status=parsed["block_status"],
                 challenge_difficulty=parsed["challenge_difficulty"],
+                rate_limit_requests=parsed["rate_limit_requests"],
+                rate_limit_window_sec=parsed["rate_limit_window_sec"],
                 count_threshold=parsed["count_threshold"],
                 count_window_sec=parsed["count_window_sec"],
                 ban_duration_sec=parsed["ban_duration_sec"],
+                expires_at=parsed["expires_at"],
                 enabled=1,
                 dry_run=parsed["dry_run"],
             )
@@ -3056,7 +3194,11 @@ def create_url_rule():
 @ui_bp.post("/rules/url/<rule_id>/edit")
 def edit_url_rule(rule_id: str):
     ctx = _ctx()
-    parsed, err = _validate_url_rule_form(request.form)
+    with ctx["db"].fairway_session() as session:
+        existing_exp = int(
+            session.scalar(select(URLRule.expires_at).where(URLRule.id == rule_id)) or 0
+        )
+    parsed, err = _validate_url_rule_form(request.form, existing_expires_at=existing_exp)
     if err or parsed is None:
         return _render_with_toast(
             "partials/rules_content.html",
@@ -3075,15 +3217,28 @@ def edit_url_rule(rule_id: str):
                 target=parsed["target"],
                 header_name=parsed["header_name"],
                 match_type=parsed["match_type"],
+                negate=parsed["negate"],
                 patterns_json=json.dumps(parsed["patterns"]),
                 methods_json=json.dumps(parsed["methods"]),
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                include_paths_json=json.dumps(parsed["include_paths"]),
+                exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                include_countries_json=json.dumps(parsed["include_countries"]),
+                exclude_countries_json=json.dumps(parsed["exclude_countries"]),
+                include_asns_json=json.dumps(parsed["include_asns"]),
+                exclude_asns_json=json.dumps(parsed["exclude_asns"]),
+                include_cidrs_json=json.dumps(parsed["include_cidrs"]),
+                exclude_cidrs_json=json.dumps(parsed["exclude_cidrs"]),
                 action=parsed["action"],
+                block_status=parsed["block_status"],
                 challenge_difficulty=parsed["challenge_difficulty"],
+                rate_limit_requests=parsed["rate_limit_requests"],
+                rate_limit_window_sec=parsed["rate_limit_window_sec"],
                 count_threshold=parsed["count_threshold"],
                 count_window_sec=parsed["count_window_sec"],
                 ban_duration_sec=parsed["ban_duration_sec"],
+                expires_at=parsed["expires_at"],
                 dry_run=parsed["dry_run"],
             )
         )
@@ -3129,15 +3284,28 @@ def clone_url_rule(rule_id: str):
                 target=row["target"],
                 header_name=row["header_name"],
                 match_type=row["match_type"],
+                negate=int(row.get("negate") or 0),
                 patterns_json=row["patterns_json"],
                 methods_json=row["methods_json"],
                 include_hosts_json=row["include_hosts_json"],
                 exclude_hosts_json=row["exclude_hosts_json"],
+                include_paths_json=row.get("include_paths_json", "[]"),
+                exclude_paths_json=row.get("exclude_paths_json", "[]"),
+                include_countries_json=row.get("include_countries_json", "[]"),
+                exclude_countries_json=row.get("exclude_countries_json", "[]"),
+                include_asns_json=row.get("include_asns_json", "[]"),
+                exclude_asns_json=row.get("exclude_asns_json", "[]"),
+                include_cidrs_json=row.get("include_cidrs_json", "[]"),
+                exclude_cidrs_json=row.get("exclude_cidrs_json", "[]"),
                 action=row["action"],
+                block_status=int(row.get("block_status") or 0),
                 challenge_difficulty=int(row["challenge_difficulty"] or 0),
+                rate_limit_requests=int(row.get("rate_limit_requests") or 0),
+                rate_limit_window_sec=int(row.get("rate_limit_window_sec") or 0),
                 count_threshold=row["count_threshold"],
                 count_window_sec=row["count_window_sec"],
                 ban_duration_sec=row["ban_duration_sec"],
+                expires_at=int(row.get("expires_at") or 0),
                 enabled=1,
                 dry_run=1,
             )
@@ -3169,7 +3337,7 @@ def update_url_rule(rule_id: str):
                 .where(URLRule.id == rule_id)
                 .values(dry_run=case((URLRule.dry_run == 1, 0), else_=1))
             )
-        if action in ("instant_ban", "block_and_count", "challenge", "log_only"):
+        if action in VALID_RULE_ACTIONS:
             session.execute(
                 update(URLRule).where(URLRule.id == rule_id).values(action=action)
             )
@@ -3225,7 +3393,7 @@ def bulk_url_rules_action():
                     tokens.append(tok)
 
     valid_ops = ("enable", "disable", "dry_run_on", "dry_run_off", "set_action", "delete")
-    valid_actions = ("instant_ban", "block_and_count", "challenge", "log_only")
+    valid_actions = tuple(sorted(VALID_RULE_ACTIONS))
     if op not in valid_ops or (op == "set_action" and target_action not in valid_actions):
         return _render_with_toast(
             "partials/rules_content.html",
@@ -3651,6 +3819,41 @@ def _lenient_decode_pass(s: str, plus_as_space: bool = False) -> str:
     return "".join(out)
 
 
+def _eval_content_length_pat(cl_val: int, pat: str) -> bool:
+    s = pat.strip()
+    op = ">="
+    for pfx in (">=", "<=", ">", "<", "="):
+        if s.startswith(pfx):
+            op = pfx
+            s = s[len(pfx) :].strip()
+            break
+    try:
+        v = int(s)
+    except ValueError:
+        return False
+    if op == ">=":
+        return cl_val >= v
+    if op == "<=":
+        return cl_val <= v
+    if op == ">":
+        return cl_val > v
+    if op == "<":
+        return cl_val < v
+    return cl_val == v
+
+
+def _ip_in_cidrs(ip_obj, cidrs: list[str]) -> bool:
+    if ip_obj is None or not cidrs:
+        return False
+    for c in cidrs:
+        try:
+            if ip_obj in ipaddress.ip_network(c, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 @ui_bp.post("/partials/rules/test")
 def test_url_rule_match():
     ctx = _ctx()
@@ -3660,6 +3863,43 @@ def test_url_rule_match():
     ua = request.form.get("ua", "Mozilla/5.0").strip()
     test_header_name = request.form.get("header_name", "").strip().lower()
     test_header_value = request.form.get("header_value", "").strip()
+    test_client_ip_str = request.form.get("client_ip", "").strip()
+    test_http_version = (request.form.get("http_version", "HTTP/2.0") or "HTTP/2.0").strip()
+    test_content_length_raw = request.form.get("content_length", "").strip()
+    test_cookie_raw = request.form.get("cookie", "").strip()
+
+    test_ip_obj = None
+    test_country = ""
+    test_asn = ""
+    if test_client_ip_str:
+        try:
+            test_ip_obj = ipaddress.ip_address(test_client_ip_str)
+            geoip = ctx.get("geoip")
+            if geoip is not None:
+                cc, asn_org = geoip.lookup(str(test_ip_obj))
+                test_country = (cc or "").upper()
+                if asn_org:
+                    test_asn = asn_org.split(" ", 1)[0].upper()
+        except ValueError:
+            test_ip_obj = None
+
+    test_cookies: dict[str, str] = {}
+    if test_cookie_raw:
+        for seg in test_cookie_raw.split(";"):
+            if "=" in seg:
+                ck, cv = seg.split("=", 1)
+                ck = ck.strip()
+                if ck:
+                    test_cookies[ck] = cv.strip()
+
+    test_cl_val: int | None = None
+    if test_content_length_raw:
+        try:
+            parsed_cl = int(test_content_length_raw)
+            if parsed_cl >= 0:
+                test_cl_val = parsed_cl
+        except ValueError:
+            test_cl_val = None
 
     if "?" in raw_url:
         raw_path, raw_query = raw_url.split("?", 1)
@@ -3673,6 +3913,7 @@ def test_url_rule_match():
     clean_p2 = posixpath.normpath(p2.replace("\\", "/"))
     if not clean_p2.startswith("/"):
         clean_p2 = "/" + clean_p2
+    clean_p2_low = clean_p2.lower()
     path_candidates = list(dict.fromkeys([raw_path, p1, p2, clean_p2]))
 
     q1 = _lenient_decode_pass(raw_query, True)
@@ -3684,6 +3925,7 @@ def test_url_rule_match():
         for q in query_candidates:
             combined_candidates.append(f"{p}?{q}" if q else p)
 
+    now_ts = int(time.time())
     with ctx["db"].fairway_session() as session:
         rows = [
             _model_dict(r)
@@ -3693,6 +3935,9 @@ def test_url_rule_match():
         ]
     matches: list[dict[str, Any]] = []
     for r in rows:
+        exp_at = int(r.get("expires_at") or 0)
+        if exp_at > 0 and exp_at <= now_ts:
+            continue
         methods = [m.upper() for m in json.loads(r["methods_json"] or "[]")]
         if methods and method not in methods:
             continue
@@ -3702,57 +3947,124 @@ def test_url_rule_match():
         exc_hosts = json.loads(r["exclude_hosts_json"] or "[]")
         if exc_hosts and host_matches_patterns(host, exc_hosts):
             continue
-
-        target = r["target"]
-        if target == "path":
-            targets = path_candidates
-        elif target == "query":
-            targets = query_candidates
-        elif target == "path_and_query":
-            targets = combined_candidates
-        elif target == "user_agent":
-            targets = [ua]
-        elif target == "header":
-            rule_hdr = (r["header_name"] or "").strip().lower()
-            if not rule_hdr or rule_hdr != test_header_name or not test_header_value:
-                continue
-            targets = [test_header_value]
-        else:
+        inc_paths = [p.lower() for p in json.loads(r.get("include_paths_json") or "[]") if p]
+        if inc_paths and not any(clean_p2_low.startswith(p) for p in inc_paths):
+            continue
+        exc_paths = [p.lower() for p in json.loads(r.get("exclude_paths_json") or "[]") if p]
+        if exc_paths and any(clean_p2_low.startswith(p) for p in exc_paths):
+            continue
+        inc_cidrs = json.loads(r.get("include_cidrs_json") or "[]")
+        if inc_cidrs and not _ip_in_cidrs(test_ip_obj, inc_cidrs):
+            continue
+        exc_cidrs = json.loads(r.get("exclude_cidrs_json") or "[]")
+        if exc_cidrs and _ip_in_cidrs(test_ip_obj, exc_cidrs):
+            continue
+        inc_countries = [c.upper() for c in json.loads(r.get("include_countries_json") or "[]") if c]
+        if inc_countries and test_country not in inc_countries:
+            continue
+        exc_countries = [c.upper() for c in json.loads(r.get("exclude_countries_json") or "[]") if c]
+        if exc_countries and test_country in exc_countries:
+            continue
+        inc_asns = [a.upper() for a in json.loads(r.get("include_asns_json") or "[]") if a]
+        if inc_asns and test_asn not in inc_asns:
+            continue
+        exc_asns = [a.upper() for a in json.loads(r.get("exclude_asns_json") or "[]") if a]
+        if exc_asns and test_asn in exc_asns:
             continue
 
-        patterns = json.loads(r["patterns_json"] or "[]")
+        target = r["target"]
         mtype = r["match_type"]
-        matched_pat = None
-        matched_cand = None
-        for t in targets:
-            lt = t.lower()
-            for p in patterns:
-                hit = False
-                if mtype == "prefix":
-                    hit = lt.startswith(p.lower())
-                elif mtype == "contains_ci":
-                    hit = p.lower() in lt
-                elif mtype == "exact":
-                    hit = t == p
-                elif mtype == "regex":
-                    hit = bool(re.search(p, t))
-                if hit:
-                    matched_pat = p
-                    matched_cand = t
-                    break
-            if matched_pat is not None:
-                break
-        if matched_pat is not None:
+        negate = bool(r.get("negate"))
+        patterns = json.loads(r["patterns_json"] or "[]")
+        matched_pat: str | None = None
+        matched_cand: str | None = None
+        raw_hit = False
+
+        if target == "content_length":
+            if mtype == "missing":
+                raw_hit = test_cl_val is None
+                if raw_hit:
+                    matched_pat, matched_cand = "(missing)", "(none)"
+            elif test_cl_val is not None:
+                for p in patterns:
+                    if _eval_content_length_pat(test_cl_val, p):
+                        raw_hit = True
+                        matched_pat, matched_cand = p, str(test_cl_val)
+                        break
+        else:
+            targets: list[str] = []
+            if target == "path":
+                targets = path_candidates
+            elif target == "query":
+                targets = query_candidates if raw_query else []
+            elif target == "path_and_query":
+                targets = combined_candidates
+            elif target == "user_agent":
+                targets = [ua] if ua else []
+            elif target == "header":
+                rule_hdr = (r["header_name"] or "").strip().lower()
+                if not rule_hdr:
+                    continue
+                if rule_hdr == test_header_name and test_header_value:
+                    targets = [test_header_value]
+            elif target == "http_version":
+                targets = [test_http_version] if test_http_version else []
+            elif target == "cookie":
+                cname = (r["header_name"] or "").strip()
+                if cname:
+                    if cname in test_cookies and test_cookies[cname]:
+                        targets = [test_cookies[cname]]
+                elif test_cookie_raw:
+                    targets = [test_cookie_raw]
+            else:
+                continue
+
+            if mtype == "missing":
+                raw_hit = not targets
+                if raw_hit:
+                    matched_pat, matched_cand = "(missing)", "(empty)"
+            else:
+                for t in targets:
+                    lt = t.lower()
+                    for p in patterns:
+                        hit = False
+                        if mtype == "prefix":
+                            hit = lt.startswith(p.lower())
+                        elif mtype == "contains_ci":
+                            hit = p.lower() in lt
+                        elif mtype == "exact":
+                            hit = t == p
+                        elif mtype == "regex":
+                            hit = bool(re.search(p, t))
+                        if hit:
+                            raw_hit = True
+                            matched_pat = p
+                            matched_cand = t
+                            break
+                    if raw_hit:
+                        break
+
+        final_hit = (not raw_hit) if negate else raw_hit
+        if final_hit:
             rule_dict = dict(r)
-            rule_dict["matched_pattern"] = matched_pat
-            rule_dict["matched_candidate"] = matched_cand
+            rule_dict["matched_pattern"] = (
+                f"NOT ({', '.join(patterns) or mtype})" if negate else (matched_pat or mtype)
+            )
+            rule_dict["matched_candidate"] = matched_cand or "(negated match)"
             matches.append(rule_dict)
 
     def _rule_prec(r_dict: dict[str, Any]) -> tuple[int, str]:
         if r_dict.get("dry_run"):
-            return (4, r_dict["id"])
-        order = {"instant_ban": 0, "block_and_count": 1, "challenge": 2, "log_only": 3}
-        return (order.get(r_dict.get("action", ""), 5), r_dict["id"])
+            return (6, r_dict["id"])
+        order = {
+            "allow": 0,
+            "instant_ban": 1,
+            "block_and_count": 2,
+            "block": 3,
+            "challenge": 4,
+            "log_only": 5,
+        }
+        return (order.get(r_dict.get("action", ""), 7), r_dict["id"])
 
     matches.sort(key=_rule_prec)
 
@@ -3763,6 +4075,9 @@ def test_url_rule_match():
         normalized_path=clean_p2,
         decoded_path=p2,
         decoded_query=q2,
+        test_client_ip=test_client_ip_str,
+        test_country=test_country,
+        test_asn=test_asn,
         matched_rule=matches[0] if matches else None,
         matches=matches,
     )
@@ -4279,7 +4594,7 @@ def partial_edit_pow_policy_modal(policy_id: str):
         row_obj = session.get(PowPolicy, policy_id)
         row = _model_dict(row_obj) if row_obj is not None else None
     if row is None:
-        return Response("PoW policy not found", status=404)
+        return Response("Challenge policy not found", status=404)
     pol_mode = str(row.get("mode") or "auto").strip().lower()
     if pol_mode not in ("auto", "interactive"):
         pol_mode = "auto"
@@ -4315,7 +4630,7 @@ def create_pow_policy():
     if err or parsed is None:
         return _render_with_toast(
             "partials/pow_policies_content.html",
-            err or "Invalid PoW policy",
+            err or "Invalid challenge policy",
             "error",
             **_query_pow(tab_override="visual"),
         ), 400
@@ -4341,7 +4656,7 @@ def create_pow_policy():
     ctx["cache"].mark_pow_dirty()
     return _render_with_toast(
         "partials/pow_policies_content.html",
-        f"Created PoW policy '{parsed['name']}'",
+        f"Created challenge policy '{parsed['name']}'",
         "success",
         **_query_pow(tab_override="visual"),
     )
@@ -4354,7 +4669,7 @@ def edit_pow_policy(policy_id: str):
     if err or parsed is None:
         return _render_with_toast(
             "partials/pow_policies_content.html",
-            err or "Invalid PoW policy",
+            err or "Invalid challenge policy",
             "error",
             **_query_pow(tab_override="visual"),
         ), 400
@@ -4378,14 +4693,14 @@ def edit_pow_policy(policy_id: str):
         if res.rowcount == 0:
             return _render_with_toast(
                 "partials/pow_policies_content.html",
-                "PoW policy not found",
+                "Challenge policy not found",
                 "error",
                 **_query_pow(tab_override="visual"),
             ), 404
     ctx["cache"].mark_pow_dirty()
     return _render_with_toast(
         "partials/pow_policies_content.html",
-        f"Saved PoW policy '{parsed['name']}'",
+        f"Saved challenge policy '{parsed['name']}'",
         "success",
         **_query_pow(tab_override="visual"),
     )
@@ -4406,9 +4721,9 @@ def create_pow_policy_yaml():
         resp.headers.update(_toast_headers(f"Invalid YAML: {exc}", "error"))
         return resp, 400
     msg = (
-        f"Created PoW policy '{names[0]}'"
+        f"Created challenge policy '{names[0]}'"
         if len(names) == 1
-        else f"Imported {len(names)} PoW policies"
+        else f"Imported {len(names)} challenge policies"
     )
     return _render_with_toast(
         "partials/pow_policies_content.html",
@@ -4436,7 +4751,7 @@ def edit_pow_policy_yaml(policy_id: str):
         return resp, 400
     return _render_with_toast(
         "partials/pow_policies_content.html",
-        f"Saved PoW policy '{names[0]}'",
+        f"Saved challenge policy '{names[0]}'",
         "success",
         **_query_pow(tab_override="visual"),
     )
@@ -4473,7 +4788,7 @@ def update_pow_policy(policy_id: str):
     ctx["cache"].mark_pow_dirty()
     return _render_with_toast(
         "partials/pow_policies_content.html",
-        "PoW policy updated",
+        "Challenge policy updated",
         "success",
         **_query_pow(tab_override="visual"),
     )
@@ -4487,7 +4802,7 @@ def delete_pow_policy(policy_id: str):
     ctx["cache"].mark_pow_dirty()
     return _render_with_toast(
         "partials/pow_policies_content.html",
-        "PoW policy deleted",
+        "Challenge policy deleted",
         "success",
         **_query_pow(tab_override="visual"),
     )
@@ -4547,7 +4862,7 @@ def apply_pow_yaml_editor():
         ), 400
     return _render_with_toast(
         "partials/yaml_validate_result.html",
-        f"Applied {summary['pow_policies']['total']} PoW policies",
+        f"Applied {summary['pow_policies']['total']} challenge policies",
         "success",
         ok=True,
         diff=summary,
@@ -4586,7 +4901,7 @@ def update_pow_settings():
 
     if request.headers.get("HX-Request"):
         resp = Response("", status=200)
-        resp.headers.update(_toast_headers("PoW settings saved & queued for fleet sync", "success"))
+        resp.headers.update(_toast_headers("Challenge settings saved & queued for fleet sync", "success"))
         return resp
     return redirect(url_for("ui.compute_challenge"))
 

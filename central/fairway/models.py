@@ -118,19 +118,32 @@ class URLRule(FairwayBase):
     target: Mapped[str] = mapped_column(Text, nullable=False)
     header_name: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     match_type: Mapped[str] = mapped_column(Text, nullable=False)
+    negate: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     patterns_json: Mapped[str] = mapped_column(Text, nullable=False)
     methods_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_paths_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_paths_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_countries_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_countries_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_asns_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_asns_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_cidrs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_cidrs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     action: Mapped[str] = mapped_column(
         Text, nullable=False, default="instant_ban", server_default="instant_ban"
     )
+    block_status: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rate_limit_requests: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rate_limit_window_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     count_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
     count_window_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=300, server_default="300")
     ban_duration_sec: Mapped[int] = mapped_column(
         Integer, nullable=False, default=86400, server_default="86400"
     )
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     dry_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 

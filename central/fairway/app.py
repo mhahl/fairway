@@ -34,11 +34,10 @@ def create_app(
         initial_enroll_token=cfg.enroll_token,
     )
     redis_store = RedisStore(cfg.redis_url, prefix=cfg.redis_prefix)
-    cache = SyncCache(db, redis_store)
-    sync_config_dirs(db, cfg.seed_dir, mode=cfg.config_sync_mode, cache=cache)
-
     geoip = GeoIPIndex(db=db, redis_store=redis_store)
     geoip.load_cached()
+    cache = SyncCache(db, redis_store, geoip=geoip)
+    sync_config_dirs(db, cfg.seed_dir, mode=cfg.config_sync_mode, cache=cache)
 
     should_start_bg = (
         (not cfg.disable_background) if start_background is None else start_background

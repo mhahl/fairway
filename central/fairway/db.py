@@ -220,6 +220,43 @@ class DatabaseManager:
             self._ensure_column(
                 conn, "pow_policies", "mode", "TEXT NOT NULL DEFAULT 'auto'"
             )
+            self._ensure_column(conn, "url_rules", "negate", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(
+                conn, "url_rules", "include_paths_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "exclude_paths_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "include_countries_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "exclude_countries_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "include_asns_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "exclude_asns_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "include_cidrs_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "exclude_cidrs_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "url_rules", "block_status", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._ensure_column(
+                conn, "url_rules", "rate_limit_requests", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._ensure_column(
+                conn, "url_rules", "rate_limit_window_sec", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._ensure_column(
+                conn, "url_rules", "expires_at", "BIGINT NOT NULL DEFAULT 0"
+            )
 
             if self._shared_engine:
                 LogsBase.metadata.create_all(bind=conn)
