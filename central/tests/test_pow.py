@@ -347,7 +347,7 @@ url_rules:
     packs = list_preset_packs(presets_dir, db=db)
     assert any(p["id"] == "pow_shield" for p in packs)
     name, p_counts = install_preset_pack(db, presets_dir, "pow_shield", cache=cache)
-    assert "PoW" in name
+    assert "Compute Challenge" in name
     assert p_counts["url_rules"] >= 1
 
 
