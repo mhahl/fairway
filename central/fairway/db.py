@@ -289,7 +289,7 @@ class DatabaseManager:
                 "pow_cookie_ttl_sec": "86400",
                 "pow_challenge_ttl_sec": "300",
                 "pow_page_title": "Verifying your browser",
-                "pow_page_subtitle": "Automated anti-scraper check powered by Fairway.",
+                "pow_page_subtitle": "Please wait while we verify your browser.",
             }
             # Keep env/Secret-managed secret values out of PostgreSQL.
             rows_to_seed = [

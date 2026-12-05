@@ -15,7 +15,7 @@
         {% if is_edit %}
         <p class="font-mono text-[11px] text-base-content/50">{{ policy.id }}</p>
         {% else %}
-        <p class="text-xs text-base-content/55">Protect specific hosts or all sites with SHA-256 Proof-of-Work challenges.</p>
+        <p class="text-xs text-base-content/55">Protect specific hosts or all sites with lightweight browser Compute Challenges.</p>
         {% endif %}
       </div>
       <div class="flex items-center gap-2">
@@ -83,7 +83,7 @@
 
       <div class="flex flex-wrap gap-5 pt-1">
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="exempt_static_assets" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if (not is_edit) or policy.exempt_static_assets }}>
+          <input type="checkbox" name="exempt_static_assets" value="1" class="checkbox checkbox-xs" {{ 'checked' if (not is_edit) or policy.exempt_static_assets }}>
           <span>Exempt static assets (.css, .js, images, fonts)</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">

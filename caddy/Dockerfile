@@ -4,7 +4,7 @@ FROM docker.io/library/caddy:${CADDY_VERSION}-builder-alpine AS builder
 ARG EXTRA_PLUGINS=""
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY *.go ./
+COPY *.go powpage.html blockpage.html powpage.css ./
 
 RUN set -euf; \
     set -- --output /usr/bin/caddy --with github.com/fairway/caddy=/src; \

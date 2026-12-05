@@ -4,7 +4,7 @@ version: 1
 # instead of hard bans so legitimate users behind VPNs or cloud proxies can still pass.
 blocklists:
   - id: bl_cloud_scraper_asns_pow
-    name: Bulk Cloud / VPS Scraper ASNs (PoW Challenge)
+    name: Bulk Cloud / VPS Scraper ASNs (Compute Challenge)
     kind: geo_asn
     url: AS14061,AS16276,AS24940,AS63949,AS20473
     action: challenge
@@ -13,7 +13,7 @@ blocklists:
     min_score: 0
 
   - id: bl_geo_country_challenge_example
-    name: Example Country-Scoped PoW Challenge
+    name: Example Country-Scoped Compute Challenge
     kind: geo_country
     url: KP,IR
     action: challenge

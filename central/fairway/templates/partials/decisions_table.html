@@ -12,7 +12,7 @@
         {% endif %}
       </div>
       <span class="text-[11px] text-base-content/55 hidden md:inline">
-        Select rows for bulk Revoke, TTL update, or Ban/PoW switch · Shift+click supported
+        Select rows for bulk Revoke, TTL update, or Ban/Challenge switch · Shift+click supported
       </span>
     </div>
 
@@ -27,7 +27,7 @@
               <input
                 type="checkbox"
                 aria-label="Select all visible decisions"
-                class="checkbox checkbox-xs checkbox-primary"
+                class="checkbox checkbox-xs"
                 :checked="isAllSelected()"
                 x-effect="$el.indeterminate = isSomeSelected()"
                 @change="toggleSelectAll($el.checked)"
@@ -55,7 +55,7 @@
                 data-decision-id="{{ d.id }}"
                 data-decision-target="{{ d.target }}"
                 aria-label="Select decision for {{ d.target }}"
-                class="checkbox checkbox-xs checkbox-primary"
+                class="checkbox checkbox-xs"
                 :checked="isSelected('{{ d.id }}')"
                 @click="toggleRow($el.dataset.decisionId, $el.dataset.decisionTarget, $event)"
               >
@@ -134,7 +134,7 @@
       </div>
       <h3 class="text-sm font-semibold">{{ 'No decisions match your filters' if has_filters else 'No active manual or behavioral decisions' }}</h3>
       <p class="text-xs text-base-content/60 max-w-md mx-auto">
-        {{ 'Try clearing or adjusting your active search and filter criteria.' if has_filters else 'All fleet edge nodes are currently clear of manual or behavioral IP bans and PoW challenges.' }}
+        {{ 'Try clearing or adjusting your active search and filter criteria.' if has_filters else 'All fleet edge nodes are currently clear of manual or behavioral IP bans and Compute Challenges.' }}
       </p>
       {% if has_filters %}
       <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>

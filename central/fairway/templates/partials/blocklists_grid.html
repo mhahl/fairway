@@ -21,7 +21,7 @@
       <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">blocklists</code> only — URL rules, scenarios, and allowlists are untouched.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <input x-ref="blYamlFileInput" type="file" accept=".yaml,.yml" @change="loadYamlFile($event)" class="hidden">
+      <input x-ref="blYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load blocklists YAML file" @change="loadYamlFile($event)" class="hidden">
       <button type="button" @click="$refs.blYamlFileInput.click()" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
         {{ icon('upload', 'w-3.5 h-3.5') }} Load File
       </button>
@@ -47,7 +47,7 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3">
       <label class="label cursor-pointer gap-2 py-0">
-        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs checkbox-primary">
+        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
         <span class="text-xs text-base-content/75">Replace existing feeds (uncheck to merge/upsert only)</span>
       </label>
 
@@ -161,7 +161,7 @@
           type="checkbox"
           hx-post="{{ url_for('ui.toggle_cloudflare_auto') }}"
           hx-target="#blocklists-grid-wrap"
-          class="toggle toggle-xs toggle-primary"
+          class="toggle toggle-xs"
           {{ 'checked' if cf_auto }}
         >
         <span class="text-xs">Auto-sync daily</span>
@@ -190,7 +190,7 @@
             <h3 class="text-sm font-semibold truncate">{{ f.name }}</h3>
             <div class="flex flex-wrap items-center gap-1.5 mt-1">
               {% if f.action == 'challenge' %}
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25" title="Matching IPs receive a Proof-of-Work challenge">PoW challenge</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25" title="Matching IPs receive a Compute Challenge">Compute challenge</span>
               {% endif %}
               {% if f.kind == 'geo_country' %}
               <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25" title="GeoIP Country Blocklist: {{ f.url }}">GeoIP: {{ f.url }}</span>
@@ -213,7 +213,7 @@
             aria-label="Enable {{ f.name }}"
             hx-post="{{ url_for('ui.toggle_blocklist', feed_id=f.id) }}"
             hx-target="#blocklists-grid-wrap"
-            class="toggle toggle-sm toggle-primary shrink-0"
+            class="toggle toggle-sm shrink-0"
             {{ 'checked' if f.enabled }}
           >
         </div>

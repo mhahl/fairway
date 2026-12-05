@@ -8,14 +8,15 @@
     <p class="text-xs text-base-content/55">Pre-seeded, custom HTTP, and GeoIP/ASN blocklists collapsed into your edge sync snapshot.</p>
     <div class="flex flex-wrap items-center gap-2">
       <!-- Visual | YAML View Switcher -->
-      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-xs">
+      {% set yaml_view = (tab == 'yaml') %}
+      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5">
         <a
           href="{{ url_for('ui.blocklists', tab='visual') }}"
-          class="px-2.5 py-1 rounded-md font-medium transition-colors {{ 'bg-primary text-primary-content' if tab != 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
+          class="btn btn-xs join-item border-0 {% if not yaml_view %} btn-primary {% else %} btn-ghost text-base-content/65 {% endif %}"
         >Visual</a>
         <a
           href="{{ url_for('ui.blocklists', tab='yaml') }}"
-          class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors {{ 'bg-primary text-primary-content' if tab == 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
+          class="btn btn-xs join-item border-0 font-mono {% if yaml_view %} btn-primary {% else %} btn-ghost text-base-content/65 {% endif %}"
         >YAML</a>
       </div>
 

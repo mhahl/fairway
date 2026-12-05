@@ -1,6 +1,6 @@
 version: 1
 # Loopback and RFC1918 private networks are allowlisted so internal health checks
-# and private LAN administration never trigger bans or PoW challenges.
+# and private LAN administration never trigger bans or Compute Challenges.
 #
 # To trust an upstream reverse proxy (e.g. Traefik, HAProxy, nginx) so Fairway
 # extracts the real client IP from X-Forwarded-For, add entries with kind: trusted_proxy:

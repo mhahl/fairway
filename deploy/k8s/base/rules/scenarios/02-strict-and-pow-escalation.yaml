@@ -1,5 +1,5 @@
 version: 1
-# Advanced behavioral scenarios demonstrating PoW-before-ban escalation,
+# Advanced behavioral scenarios demonstrating Challenge-before-ban escalation,
 # slow-drip credential stuffing detection, and host-scoped stricter tiers.
 # All scenarios here start in dry_run: true so you can tune thresholds against real traffic.
 scenarios:
@@ -57,7 +57,7 @@ scenarios:
     dry_run: true
 
   - id: sc_crawl_pow_escalation
-    name: Dynamic Crawl PoW Escalation (60/60s -> Challenge)
+    name: Dynamic Crawl Challenge Escalation (60/60s -> Challenge)
     kind: crawl_non_statics
     threshold: 60
     window_sec: 60
@@ -76,7 +76,7 @@ scenarios:
     dry_run: true
 
   - id: sc_rate_flood_pow_damper
-    name: Burst Request Flood PoW Damper (180/30s -> Challenge)
+    name: Burst Request Flood Challenge Damper (180/30s -> Challenge)
     kind: rate_flood
     threshold: 180
     window_sec: 30

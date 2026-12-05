@@ -1,5 +1,5 @@
 version: 1
-# Global Proof-of-Work defaults and host-scoped Compute Challenge policy examples.
+# Global Compute Challenge defaults and host-scoped Compute Challenge policy examples.
 # Policy precedence: exact host > *.wildcard host > catch-all (*), tie-broken by difficulty.
 # Note: pow_secret is generated per-deployment in fairway.db and never stored in YAML.
 pow:
@@ -8,7 +8,7 @@ pow:
   cookie_ttl_sec: 86400
   challenge_ttl_sec: 300
   page_title: Verifying your browser
-  page_subtitle: Automated security check powered by Fairway.
+  page_subtitle: Please wait while we verify your browser.
 
 pow_policies:
   # Example exact-host policy for high-value Git forges or wikis (starts in Dry-Run).

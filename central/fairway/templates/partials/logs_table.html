@@ -28,7 +28,7 @@
             <input
               type="checkbox"
               aria-label="Select all visible logs"
-              class="checkbox checkbox-xs checkbox-primary"
+              class="checkbox checkbox-xs"
               :checked="isAllSelected()"
               x-effect="$el.indeterminate = isSomeSelected()"
               @change="toggleSelectAll($el.checked)"
@@ -66,7 +66,7 @@
               data-log-id="{{ row.id }}"
               data-log-ip="{{ row.ip }}"
               aria-label="Select log {{ row.id }} from {{ row.ip }}"
-              class="checkbox checkbox-xs checkbox-primary"
+              class="checkbox checkbox-xs"
               :checked="isSelected('{{ row.id }}')"
               @click="toggleRow($el.dataset.logId, $el.dataset.logIp, $event)"
             >
@@ -113,11 +113,11 @@
             {% if row.action == 'blocked' %}
               <span class="badge badge-xs badge-soft badge-error">blocked</span>
             {% elif row.action == 'challenge_issued' %}
-              <span class="badge badge-xs badge-soft badge-info">pow_issued</span>
+              <span class="badge badge-xs badge-soft badge-info">challenge_issued</span>
             {% elif row.action == 'challenge_passed' %}
-              <span class="badge badge-xs badge-soft badge-success">pow_passed</span>
+              <span class="badge badge-xs badge-soft badge-success">challenge_passed</span>
             {% elif row.action == 'challenge_failed' %}
-              <span class="badge badge-xs badge-soft badge-error">pow_failed</span>
+              <span class="badge badge-xs badge-soft badge-error">challenge_failed</span>
             {% elif row.action.startswith('dry_run') %}
               <span class="badge badge-xs badge-soft badge-warning">{{ row.action }}</span>
             {% else %}

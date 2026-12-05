@@ -971,7 +971,7 @@ def create_decision():
     if decision_action not in ("ban", "challenge"):
         decision_action = "ban"
     duration_sec = _parse_int(request.form.get("duration_sec"), 86400, min_val=0)
-    default_reason = "Manual operator PoW challenge" if decision_action == "challenge" else "Manual operator ban"
+    default_reason = "Manual operator Compute Challenge" if decision_action == "challenge" else "Manual operator ban"
     scenario_tag = "manual_challenge" if decision_action == "challenge" else "manual_ban"
     reason = request.form.get("reason", "").strip() or default_reason
 
@@ -1047,7 +1047,7 @@ def create_decision():
         )
     cache.mark_decisions_dirty()
 
-    verb = "PoW challenged" if decision_action == "challenge" else "Banned"
+    verb = "Compute challenged" if decision_action == "challenge" else "Banned"
     is_shadowed = (
         cache.is_allowlisted(target)
         if scope == "ip"
@@ -1181,7 +1181,7 @@ def bulk_decisions_action():
                 .values(action=op, expires_at=expires_at)
             )
             affected = int(res.rowcount or 0)
-            verb = "PoW challenge" if op == "challenge" else "ban"
+            verb = "Compute Challenge" if op == "challenge" else "ban"
             msg = f"Switched {affected} {'decision' if affected == 1 else 'decisions'} to {verb} ({fmt_dur(duration_sec)})"
 
     cache.mark_decisions_dirty()
@@ -1456,7 +1456,7 @@ def bulk_logs_action():
     else:
         expires_at = 0 if duration_sec <= 0 else now + duration_sec
         default_reason = (
-            "Bulk PoW challenged from access logs"
+            "Bulk Compute challenged from access logs"
             if action == "challenge"
             else "Bulk banned from access logs"
         )
@@ -1495,7 +1495,7 @@ def bulk_logs_action():
                     )
                 )
         cache.mark_decisions_dirty()
-        verb = "PoW challenged" if action == "challenge" else "Banned"
+        verb = "Compute challenged" if action == "challenge" else "Banned"
         msg = f"{verb} {count} {noun} ({fmt_dur(duration_sec)})"
 
     if skipped:
@@ -4884,7 +4884,7 @@ def update_pow_settings():
     page_title = (request.form.get("pow_page_title", "").strip() or "Verifying your browser")[:120]
     page_subtitle = (
         request.form.get("pow_page_subtitle", "").strip()
-        or "Automated anti-scraper check powered by Fairway."
+        or "Please wait while we verify your browser."
     )[:240]
 
     updates = {
@@ -4932,7 +4932,7 @@ def pow_challenge_preview():
         mode = "auto"
     title = request.args.get("title") or s.get("pow_page_title", "Verifying your browser")
     subtitle = request.args.get("subtitle") or s.get(
-        "pow_page_subtitle", "Automated anti-scraper check powered by Fairway."
+        "pow_page_subtitle", "Please wait while we verify your browser."
     )
     preview_challenge = "preview." + secrets.token_hex(16)
     preview_ref = "fw-" + secrets.token_hex(4)

@@ -52,7 +52,7 @@
               ('crawl_non_statics', 'crawl_non_statics (dynamic crawl)'),
               ('rate_flood', 'rate_flood (global req/window)'),
               ('5xx_abuse', '5xx_abuse (repeated 5xx)'),
-              ('pow_abuse', 'pow_abuse (repeated PoW verify failures)')
+              ('pow_abuse', 'pow_abuse (repeated Compute Challenge verify failures)')
             ] %}
             <option value="{{ k }}" {{ 'selected' if sc and sc.kind == k }}>{{ lbl }}</option>
             {% endfor %}
@@ -70,7 +70,7 @@
           </select>
         </div>
         <div>
-          <label for="sc-modal-chal-diff" class="font-medium text-base-content/75">PoW Difficulty (if challenge; 0 = default)</label>
+          <label for="sc-modal-chal-diff" class="font-medium text-base-content/75">Challenge Difficulty (if challenge; 0 = default)</label>
           {% set sc_cd = (sc.challenge_difficulty if sc else 0) or 0 %}
           <select id="sc-modal-chal-diff" name="challenge_difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             <option value="0" {{ 'selected' if sc_cd == 0 }}>0 (Global Default)</option>
@@ -121,11 +121,11 @@
 
       <div class="flex flex-wrap gap-5 pt-1">
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="distinct_paths" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if sc and sc.distinct_paths }}>
+          <input type="checkbox" name="distinct_paths" value="1" class="checkbox checkbox-xs" {{ 'checked' if sc and sc.distinct_paths }}>
           <span>Count distinct paths only</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="ignore_static_assets" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if (not sc) or sc.ignore_static_assets }}>
+          <input type="checkbox" name="ignore_static_assets" value="1" class="checkbox checkbox-xs" {{ 'checked' if (not sc) or sc.ignore_static_assets }}>
           <span>Ignore static assets</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">

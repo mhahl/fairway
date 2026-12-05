@@ -1,6 +1,6 @@
 version: 1
 # Offensive vulnerability scanners (instant ban) vs. AI crawlers, SEO bots,
-# headless browsers, and CLI HTTP clients (PoW challenge in Dry-Run by default).
+# headless browsers, and CLI HTTP clients (Compute Challenge in Dry-Run by default).
 url_rules:
   - id: rule_bad_scanners
     name: Known Offensive Scanner & Fuzzer User-Agents
@@ -47,7 +47,7 @@ url_rules:
     dry_run: false
 
   - id: rule_ai_training_bots_pow
-    name: AI Training & LLM Crawlers (PoW Challenge)
+    name: AI Training & LLM Crawlers (Compute Challenge)
     category: bots
     target: user_agent
     match_type: contains_ci
@@ -84,7 +84,7 @@ url_rules:
     dry_run: true
 
   - id: rule_seo_commercial_scrapers_pow
-    name: Aggressive SEO & Commercial Scrapers (PoW Challenge)
+    name: Aggressive SEO & Commercial Scrapers (Compute Challenge)
     category: bots
     target: user_agent
     match_type: contains_ci
@@ -111,7 +111,7 @@ url_rules:
     dry_run: true
 
   - id: rule_headless_browsers_pow
-    name: Headless Browser Automation Frameworks (PoW Challenge)
+    name: Headless Browser Automation Frameworks (Compute Challenge)
     category: bots
     target: user_agent
     match_type: contains_ci
@@ -135,7 +135,7 @@ url_rules:
 
   # Exclude machine-to-machine API / webhook hosts before switching out of dry_run.
   - id: rule_cli_http_clients_pow
-    name: Raw CLI & Scripted HTTP Clients (PoW Challenge)
+    name: Raw CLI & Scripted HTTP Clients (Compute Challenge)
     category: bots
     target: user_agent
     match_type: contains_ci

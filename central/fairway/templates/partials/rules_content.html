@@ -22,7 +22,7 @@
               <input
                 type="checkbox"
                 aria-label="Select all visible URL rules"
-                class="checkbox checkbox-xs checkbox-primary"
+                class="checkbox checkbox-xs"
                 :checked="isAllSelected()"
                 x-effect="$el.indeterminate = isSomeSelected()"
                 @change="toggleSelectAll($el.checked)"
@@ -50,7 +50,7 @@
                 type="checkbox"
                 data-rule-id="{{ r.id }}"
                 aria-label="Select URL rule {{ r.name }}"
-                class="checkbox checkbox-xs checkbox-primary"
+                class="checkbox checkbox-xs"
                 :checked="isSelected($el.dataset.ruleId)"
                 @click="toggleRule($el.dataset.ruleId, $event)"
               >
@@ -155,7 +155,7 @@
             <td class="whitespace-nowrap">
               <a
                 href="{{ url_for('ui.alerts', q=r.id) }}"
-                class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-error' if r.hits_24h > 0 else 'badge-ghost text-base-content/55' }}"
+                class="badge badge-xs font-mono tabular-nums {% if r.hits_24h > 0 %} badge-soft badge-error {% else %} badge-ghost text-base-content/55 {% endif %}"
                 title="{{ r.hits_24h }} edge hits · {{ r.alerts_24h }} alerts in 24h"
               >{{ r.hits_24h|fmt_num }}</a>
             </td>
@@ -179,7 +179,7 @@
                 hx-include="#rules-filter-form"
                 hx-vals='{"toggle":"enabled"}'
                 hx-target="#rules-content-wrap"
-                class="toggle toggle-xs toggle-primary"
+                class="toggle toggle-xs"
                 {{ 'checked' if r.enabled }}
               >
             </td>
@@ -237,7 +237,7 @@
           hx-include="#rules-filter-form"
           hx-vals='{"key":"progressive_bans"}'
           hx-target="#rules-content-wrap"
-          class="toggle toggle-sm toggle-primary"
+          class="toggle toggle-sm"
           {{ 'checked' if progressive_bans }}
         >
         <div>
@@ -306,7 +306,7 @@
               hx-include="#rules-filter-form"
               hx-vals='{"toggle":"enabled"}'
               hx-target="#rules-content-wrap"
-              class="toggle toggle-sm toggle-primary"
+              class="toggle toggle-sm"
               {{ 'checked' if sc.enabled }}
             >
           </div>
@@ -353,7 +353,7 @@
                   hx-include="#rules-filter-form"
                   hx-vals='{"toggle":"ignore_static_assets"}'
                   hx-target="#rules-content-wrap"
-                  class="checkbox checkbox-xs checkbox-primary"
+                  class="checkbox checkbox-xs"
                   {{ 'checked' if sc.ignore_static_assets }}
                 >
                 <span class="text-[11px] text-base-content/70">Ignore statics</span>
@@ -365,7 +365,7 @@
                   hx-include="#rules-filter-form"
                   hx-vals='{"toggle":"distinct_paths"}'
                   hx-target="#rules-content-wrap"
-                  class="checkbox checkbox-xs checkbox-primary"
+                  class="checkbox checkbox-xs"
                   {{ 'checked' if sc.distinct_paths }}
                 >
                 <span class="text-[11px] text-base-content/70">Distinct paths</span>

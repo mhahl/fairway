@@ -905,7 +905,7 @@ def export_pow_yaml(db) -> str:
             "page_title": s.get("pow_page_title", "Verifying your browser"),
             "page_subtitle": s.get(
                 "pow_page_subtitle",
-                "Automated anti-scraper check powered by Fairway.",
+                "Please wait while we verify your browser.",
             ),
         },
         "pow_policies": policies,
@@ -973,7 +973,7 @@ def export_yaml(db) -> str:
             "page_title": s.get("pow_page_title", "Verifying your browser"),
             "page_subtitle": s.get(
                 "pow_page_subtitle",
-                "Automated anti-scraper check powered by Fairway.",
+                "Please wait while we verify your browser.",
             ),
         },
         "pow_policies": pow_policies,

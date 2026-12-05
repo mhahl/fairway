@@ -59,7 +59,7 @@
   </div>
 
   {% if tab == 'policies' %}
-  <!-- 24h PoW Telemetry KPI Strip -->
+  <!-- 24h Compute Challenge Telemetry KPI Strip -->
   <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
       <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Challenges Issued (24h)</div>
@@ -166,7 +166,7 @@
         </div>
         <div>
           <label for="pow-page-sub" class="font-medium text-base-content/75">Challenge Page Subtitle</label>
-          <input id="pow-page-sub" type="text" name="pow_page_subtitle" value="{{ s.pow_page_subtitle or 'Automated anti-scraper check powered by Fairway.' }}" maxlength="240" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <input id="pow-page-sub" type="text" name="pow_page_subtitle" value="{{ s.pow_page_subtitle or 'Please wait while we verify your browser.' }}" maxlength="240" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
         </div>
       </div>
 
@@ -220,7 +220,7 @@
         <span class="text-[11px] font-mono text-base-content/50">Optional local override</span>
       </div>
       <p class="text-xs text-base-content/55">
-        Enable Proof-of-Work directly on a Caddy site block (applies when no central Compute Challenge policy matches the host):
+        Enable Compute Challenge directly on a Caddy site block (applies when no central Compute Challenge policy matches the host):
       </p>
       <pre class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto text-base-content/80">protected.example.com {
     fairway {
@@ -233,7 +233,7 @@
   </div>
 
   {% else %}
-  <!-- Declarative PoW YAML Editor -->
+  <!-- Declarative Compute Challenge YAML Editor -->
   <div id="pow-policies-wrap">
     {% include 'partials/pow_policies_content.html' %}
   </div>

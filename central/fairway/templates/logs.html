@@ -64,9 +64,9 @@
       {% for val, lbl in [
         ('all', 'All Actions'),
         ('blocked', 'Blocked'),
-        ('challenge_issued', 'PoW Challenged'),
-        ('challenge_passed', 'PoW Passed'),
-        ('challenge_failed', 'PoW Failed'),
+        ('challenge_issued', 'Challenge Issued'),
+        ('challenge_passed', 'Challenge Passed'),
+        ('challenge_failed', 'Challenge Failed'),
         ('dry_run', 'Dry-Run'),
         ('allow', 'Allowed')
       ] %}
@@ -185,7 +185,7 @@
       <li>
         <button type="button" @click="runRowDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
           {{ icon('shield', 'w-3.5 h-3.5') }}
-          <span>PoW Challenge · 24h</span>
+          <span>Compute Challenge · 24h</span>
         </button>
       </li>
       <li>
@@ -240,7 +240,7 @@
           class="btn btn-xs btn-info btn-soft gap-1"
         >
           {{ icon('shield', 'w-3 h-3') }}
-          <span>PoW</span>
+          <span>Challenge</span>
         </button>
         <button
           type="button"
@@ -552,7 +552,7 @@
         this.closeMenu();
         if (!ip || !window.htmx) return;
         const reason = action === 'challenge'
-          ? 'PoW challenged from access logs'
+          ? 'Compute challenged from access logs'
           : 'Banned from access logs';
         window.htmx.ajax('POST', __fairwayLogsInit.decisionQuickUrl, {
           swap: 'none',

@@ -53,7 +53,7 @@
     </select>
 
     <label class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8">
-      <input type="checkbox" name="active_only" value="1" x-model="activeOnly" class="toggle toggle-xs toggle-primary">
+      <input type="checkbox" name="active_only" value="1" x-model="activeOnly" class="toggle toggle-xs">
       <span class="text-xs text-base-content/80 whitespace-nowrap">Active bans only</span>
     </label>
 
@@ -120,7 +120,7 @@
       <li>
         <button type="button" @click="runDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
           {{ icon('shield', 'w-3.5 h-3.5') }}
-          <span>PoW Challenge · 24h</span>
+          <span>Compute Challenge · 24h</span>
         </button>
       </li>
       <li x-show="menu.revokeUrl">
@@ -244,7 +244,7 @@
               target: ip,
               action: action,
               duration_sec: String(durationSec),
-              reason: (action === 'challenge' ? 'PoW challenged' : 'Escalated') + ' from alert #' + alertId,
+              reason: (action === 'challenge' ? 'Compute challenged' : 'Escalated') + ' from alert #' + alertId,
             },
           })
         ).then(() => this.triggerFilter());

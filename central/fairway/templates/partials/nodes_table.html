@@ -145,8 +145,8 @@
               </div>
               <div class="flex flex-wrap gap-1 mt-0.5">
                 {% if n.total_challenged > 0 %}
-                <span class="badge badge-xs badge-soft badge-info font-mono" title="PoW challenges issued by this edge node">
-                  {{ n.total_challenged|fmt_num }} PoW
+                <span class="badge badge-xs badge-soft badge-info font-mono" title="Compute Challenges issued by this edge node">
+                  {{ n.total_challenged|fmt_num }} challenged
                 </span>
                 {% endif %}
                 {% if n.total_dropped > 0 %}

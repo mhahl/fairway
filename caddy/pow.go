@@ -40,7 +40,7 @@ const (
 	powReplayPruneAt         = 1024
 	powReplayPruneInterval   = 5
 	defaultPowPageTitle      = "Verifying your browser"
-	defaultPowPageSubtitle   = "Automated anti-scraper check powered by Fairway."
+	defaultPowPageSubtitle   = "Please wait while we verify your browser."
 )
 
 var defaultPowExemptPaths = []string{

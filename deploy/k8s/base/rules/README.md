@@ -1,6 +1,6 @@
 # Fairway Seed & Example Rules Library
 
-This directory is a ready-to-use, recursive `FAIRWAY_SEED_DIR` rule library covering modern web attack patterns, behavioral detection scenarios, Compute Challenge (PoW) policies, threat feeds, and allowlists.
+This directory is a ready-to-use, recursive `FAIRWAY_SEED_DIR` rule library covering modern web attack patterns, behavioral detection scenarios, Compute Challenge policies, threat feeds, and allowlists.
 
 Fairway ships with **no hardcoded default rules**. On first boot (when the database configuration tables are empty), `fairway-central` recursively walks `FAIRWAY_SEED_DIR` in deterministic sorted order, validates **every** `.yaml`/`.yml` file (including Go RE2 regex compatibility) before writing anything, and commits the entire seed atomically. Subsequent edits made in the Web Console are preserved across restarts.
 
@@ -12,17 +12,17 @@ deploy/k8s/base/rules/
 │   └── 01-private-and-loopback.yaml      # Loopback & RFC1918 allowlists (+ trusted_proxy template)
 ├── blocklists/
 │   ├── 01-threat-feeds.yaml              # Spamhaus DROP, FireHOL L1, IPsum, Blocklist.de (+ opt-in feeds)
-│   └── 02-geo-and-asn-examples.yaml      # Opt-in GeoIP & bulk cloud/VPS ASN PoW challenges (disabled)
+│   └── 02-geo-and-asn-examples.yaml      # Opt-in GeoIP & bulk cloud/VPS ASN Compute Challenges (disabled)
 ├── pow/
-│   └── 01-pow-defaults-and-policies.yaml # Global PoW defaults, host/wildcard examples & Under Attack toggle
+│   └── 01-pow-defaults-and-policies.yaml # Global Compute Challenge defaults, host/wildcard examples & Under Attack toggle
 ├── scenarios/
-│   ├── 01-core-behavioral.yaml           # Core 404, auth brute-force, crawl, rate flood, 5xx & PoW abuse
-│   └── 02-strict-and-pow-escalation.yaml # Stricter host-scoped tiers & PoW-before-ban escalation (dry-run)
+│   ├── 01-core-behavioral.yaml           # Core 404, auth brute-force, crawl, rate flood, 5xx & Challenge abuse
+│   └── 02-strict-and-pow-escalation.yaml # Stricter host-scoped tiers & Challenge-before-ban escalation (dry-run)
 └── url_rules/
     ├── 01-secrets-and-recon.yaml         # .env/.git/CI secrets, DB backups, debug profilers, cloud IMDS SSRF
     ├── 02-injection-and-rce.yaml         # Traversal/LFI, SQLi, XSS, OS cmd injection, SSTI/JNDI, NoSQLi, XXE/CRLF
     ├── 03-cve-and-framework-traps.yaml   # Next.js CVE-2025-29927, Vite CVE-2025-30208, PHP/Java/VPN/K8s sprays
-    ├── 04-scanners-bots-and-ai.yaml      # Offensive scanners (ban) + AI/SEO/headless/CLI PoW challenges (dry-run)
+    ├── 04-scanners-bots-and-ai.yaml      # Offensive scanners (ban) + AI/SEO/headless/CLI Compute Challenges (dry-run)
     └── 05-protocol-and-header-abuse.yaml # TRACE/CONNECT, X-Original-URL, X-Forwarded-Host, Range DoS, Referer
 ```
 
@@ -32,12 +32,12 @@ deploy/k8s/base/rules/
 |---|---|---|
 | `allowlists/01-private-and-loopback.yaml` | **Enabled** | Prevents internal health checks and LAN admin traffic from triggering bans. |
 | `blocklists/01-threat-feeds.yaml` | **6 live / 4 disabled** | Low-FP core feeds active; broader feeds opt-in after 24h impact preview. |
-| `blocklists/02-geo-and-asn-examples.yaml` | **Disabled (`enabled: false`)** | Opt-in ASN/country PoW challenges for operators who want them. |
+| `blocklists/02-geo-and-asn-examples.yaml` | **Disabled (`enabled: false`)** | Opt-in ASN/country Compute Challenges for operators who want them. |
 | `pow/01-pow-defaults-and-policies.yaml` | **Dry-Run / Disabled** | Host examples use placeholder domains; emergency catch-all is ready to toggle on. |
 | `scenarios/01-core-behavioral.yaml` | **Live (`dry_run: false`)** | Balanced fleet-wide behavioral thresholds across all 6 detector kinds. |
-| `scenarios/02-strict-and-pow-escalation.yaml` | **Dry-Run (`dry_run: true`)** | Tighter thresholds & PoW escalation to observe against your real traffic first. |
+| `scenarios/02-strict-and-pow-escalation.yaml` | **Dry-Run (`dry_run: true`)** | Tighter thresholds & Challenge escalation to observe against your real traffic first. |
 | `url_rules/01` – `03`, `05` | **Live on high-confidence traps, Dry-Run on app-sensitive rules** | Exploit traps (`.env`, IMDS, CVE-2025-29927, VPN sprays, Log4Shell) ban immediately; Swagger/GraphiQL, `POST /wp-login.php`, static-site method guard, and method-override start in `dry_run: true`. |
-| `url_rules/04-scanners-bots-and-ai.yaml` | **Live on offensive scanners, Dry-Run on AI/SEO/headless/CLI PoW** | `sqlmap`/`nuclei`/`nikto` ban immediately; AI/SEO/headless/CLI challenges start in `dry_run: true` so API/webhook hosts can be excluded first. |
+| `url_rules/04-scanners-bots-and-ai.yaml` | **Live on offensive scanners, Dry-Run on AI/SEO/headless/CLI Challenges** | `sqlmap`/`nuclei`/`nikto` ban immediately; AI/SEO/headless/CLI challenges start in `dry_run: true` so API/webhook hosts can be excluded first. |
 
 ## Usage
 

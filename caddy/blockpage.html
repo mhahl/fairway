@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__FW_STATUS__ __FW_STATUS_TEXT__</title>
+<style>__FW_CSS__</style>
+</head>
+<body class="min-h-screen bg-base-300 text-base-content antialiased">
+  <main class="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10">
+    <section
+      aria-labelledby="fw-block-heading"
+      class="card border border-base-content/10 bg-base-100 shadow-sm"
+    >
+      <div class="card-body gap-5 p-6 sm:p-8">
+        <div class="flex items-center justify-between gap-3">
+          <h1 id="fw-block-heading" class="text-xl font-semibold tracking-tight text-base-content">Request Blocked</h1>
+          <span class="font-mono text-xs text-error">HTTP __FW_STATUS__</span>
+        </div>
+
+        <p class="text-sm leading-relaxed text-base-content/70">Access to this page was denied by the site&rsquo;s security policy.</p>
+
+        <p class="rounded-box border border-base-content/10 bg-base-200 p-4 text-xs leading-relaxed text-base-content/65">
+          If you believe this is a mistake, contact the site administrator and include the reference ID below.
+        </p>
+
+        <footer class="flex items-center justify-between gap-3 border-t border-base-content/10 pt-4 text-xs text-base-content/50">
+          <span class="truncate">__FW_HOST__</span>
+          <span class="shrink-0 font-mono">Ref: __FW_REF__</span>
+        </footer>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

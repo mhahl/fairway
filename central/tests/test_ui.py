@@ -1544,7 +1544,7 @@ def test_access_logs_blueprint_ui_quick_decision_and_bulk_actions(client, fairwa
     )
     assert r_bulk_pow.status_code == 200
     toast_pow = json.loads(r_bulk_pow.headers["HX-Trigger"])["showToast"]
-    assert "PoW challenged 2 IPs" in toast_pow["message"]
+    assert "Compute challenged 2 IPs" in toast_pow["message"]
 
     with db.fairway_session() as session:
         d10 = session.scalar(select(Decision).where(Decision.target == "203.0.113.10"))

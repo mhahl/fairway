@@ -119,15 +119,15 @@
     <form hx-post="{{ url_for('ui.update_notifications') }}" hx-swap="none" class="space-y-4 text-xs">
       <div class="flex flex-wrap gap-5 pb-3 border-b border-base-content/10">
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_ban" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_ban == 'true' }} {{ 'disabled' if 'notify_on_ban' in managed_keys }}>
+          <input type="checkbox" name="notify_on_ban" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_ban == 'true' }} {{ 'disabled' if 'notify_on_ban' in managed_keys }}>
           <span>Notify on New Ban</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_node_offline" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_node_offline == 'true' }} {{ 'disabled' if 'notify_on_node_offline' in managed_keys }}>
+          <input type="checkbox" name="notify_on_node_offline" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_node_offline == 'true' }} {{ 'disabled' if 'notify_on_node_offline' in managed_keys }}>
           <span>Notify on Node Offline</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_feed_error" value="1" class="toggle toggle-xs toggle-primary" {{ 'checked' if s.notify_on_feed_error == 'true' }} {{ 'disabled' if 'notify_on_feed_error' in managed_keys }}>
+          <input type="checkbox" name="notify_on_feed_error" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_feed_error == 'true' }} {{ 'disabled' if 'notify_on_feed_error' in managed_keys }}>
           <span>Notify on Feed Error</span>
         </label>
       </div>
@@ -151,7 +151,7 @@
             <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" aria-label="SMTP recipient addresses" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10 font-mono">
           </div>
           <label class="label cursor-pointer justify-start gap-2 py-0">
-            <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs checkbox-primary" {{ 'checked' if s.smtp_use_tls == 'true' }} {{ 'disabled' if 'smtp_use_tls' in managed_keys }}>
+            <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs" {{ 'checked' if s.smtp_use_tls == 'true' }} {{ 'disabled' if 'smtp_use_tls' in managed_keys }}>
             <span>Use STARTTLS / TLS</span>
           </label>
         </div>

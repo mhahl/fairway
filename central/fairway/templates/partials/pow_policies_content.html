@@ -20,7 +20,7 @@
       <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">pow</code> (non-secret) and <code class="font-mono">pow_policies</code>. <code class="font-mono">pow_secret</code> is never exported.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" @change="loadYamlFile($event)" class="hidden">
+      <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load Compute Challenge YAML file" @change="loadYamlFile($event)" class="hidden">
       <button type="button" @click="$refs.powYamlFileInput.click()" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
         {{ icon('upload', 'w-3.5 h-3.5') }} Load File
       </button>
@@ -46,7 +46,7 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3">
       <label class="label cursor-pointer gap-2 py-0">
-        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs checkbox-primary">
+        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
         <span class="text-xs text-base-content/75">Replace existing Compute Challenge policies (uncheck to merge/upsert only)</span>
       </label>
       <div class="flex items-center gap-2">
@@ -115,7 +115,7 @@
               hx-vals='{"toggle": "mode"}'
               hx-target="#pow-policies-wrap"
               title="Click to switch between Auto and Interactive mode"
-              class="badge badge-xs cursor-pointer font-mono {{ 'badge-soft badge-secondary' if p.mode == 'interactive' else 'badge-ghost' }}"
+              class="badge badge-xs cursor-pointer font-mono {% if p.mode == 'interactive' %} badge-soft badge-secondary {% else %} badge-ghost {% endif %}"
             >{{ p.mode }}</button>
           </td>
           <td>
@@ -168,7 +168,7 @@
               hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
               hx-vals='{"toggle": "enabled"}'
               hx-target="#pow-policies-wrap"
-              class="toggle toggle-xs toggle-primary"
+              class="toggle toggle-xs"
               {{ 'checked' if p.enabled }}
             >
           </td>
@@ -204,7 +204,7 @@
       {{ icon('shield', 'w-6 h-6') }}
     </div>
     <h3 class="text-sm font-semibold">No Compute Challenge policies configured yet</h3>
-    <p class="text-xs text-base-content/55 max-w-md mx-auto">Create a named Compute Challenge policy to protect specific domains (e.g. <code class="font-mono">git.example.com</code> at D5) or all hosts with SHA-256 Proof-of-Work challenges.</p>
+    <p class="text-xs text-base-content/55 max-w-md mx-auto">Create a named Compute Challenge policy to protect specific domains (e.g. <code class="font-mono">git.example.com</code> at D5) or all hosts with lightweight browser Compute Challenges.</p>
     <button
       type="button"
       hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"

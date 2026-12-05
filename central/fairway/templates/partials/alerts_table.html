@@ -65,7 +65,7 @@
               <span class="badge badge-xs badge-soft badge-warning">Dry-Run</span>
             {% elif is_active_dec %}
               {% if a.decision_action == 'challenge' %}
-              <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">PoW · {{ a.decision_expires_at|fmt_ttl }}</span>
+              <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">Challenge · {{ a.decision_expires_at|fmt_ttl }}</span>
               {% else %}
               <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums">Banned · {{ a.decision_expires_at|fmt_ttl }}</span>
               {% endif %}

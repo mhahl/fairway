@@ -615,9 +615,9 @@ class SyncCache:
             "page_subtitle": str(
                 settings.get(
                     "pow_page_subtitle",
-                    "Automated anti-scraper check powered by Fairway.",
+                    "Please wait while we verify your browser.",
                 )
-                or "Automated anti-scraper check powered by Fairway."
+                or "Please wait while we verify your browser."
             )[:240],
             "policies": policies,
         }

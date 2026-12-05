@@ -1,11 +1,11 @@
 version: 1
 meta:
-  name: PoW Scraper & Bot Challenges
-  description: Issues SHA-256 Proof-of-Work challenges to headless browser frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
+  name: Compute Challenge — Scraper & Bot Protection
+  description: Issues browser Compute Challenges to headless browser frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
   category: bots
 url_rules:
   - id: preset_pow_headless_scrapers
-    name: PoW Challenge — Headless & Scraper Frameworks
+    name: Compute Challenge — Headless & Scraper Frameworks
     category: bots
     target: user_agent
     match_type: contains_ci
@@ -33,7 +33,7 @@ url_rules:
     dry_run: true
 scenarios:
   - id: http_pow_abuse
-    name: Repeated PoW Verification Failures
+    name: Repeated Compute Challenge Verification Failures
     kind: pow_abuse
     threshold: 10
     window_sec: 60

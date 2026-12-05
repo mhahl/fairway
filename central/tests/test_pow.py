@@ -460,4 +460,4 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
         headers=headers,
     )
     assert resp_bl.status_code == 200
-    assert b"PoW challenge" in resp_bl.data
+    assert b"Compute challenge" in resp_bl.data

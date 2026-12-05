@@ -78,7 +78,7 @@ scenarios:
     dry_run: false
 
   - id: http_pow_abuse
-    name: Repeated PoW Verification Failures
+    name: Repeated Compute Challenge Verification Failures
     kind: pow_abuse
     threshold: 10
     window_sec: 60

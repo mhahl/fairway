@@ -58,7 +58,7 @@
 
     {% if tab == 'active' %}
     <select name="action" x-model="actionFilter" aria-label="Filter by enforcement action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      {% for act, lbl in [('all', 'All Actions'), ('ban', 'Bans'), ('challenge', 'PoW Challenges')] %}
+      {% for act, lbl in [('all', 'All Actions'), ('ban', 'Bans'), ('challenge', 'Compute Challenges')] %}
       <option value="{{ act }}" {{ 'selected' if action_filter == act }}>{{ lbl }}</option>
       {% endfor %}
     </select>
@@ -139,7 +139,7 @@
       <li x-show="menu.action !== 'challenge'">
         <button type="button" @click="runRowBulkOp('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
           {{ icon('shield', 'w-3.5 h-3.5') }}
-          <span>Switch to PoW · 24h</span>
+          <span>Switch to Challenge · 24h</span>
         </button>
       </li>
       <li x-show="menu.action === 'challenge'">
@@ -222,7 +222,7 @@
           class="btn btn-xs btn-info btn-soft gap-1"
         >
           {{ icon('shield', 'w-3 h-3') }}
-          <span>PoW</span>
+          <span>Challenge</span>
         </button>
       </div>
 
@@ -266,7 +266,7 @@
           <input type="hidden" name="action" :value="decAction">
           <div class="grid grid-cols-2 gap-2 mt-1">
             <button type="button" @click="decAction = 'ban'" class="btn btn-xs border border-base-content/10" :class="decAction === 'ban' ? 'btn-error' : 'btn-ghost'">Hard Ban (403)</button>
-            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border" :class="decAction === 'challenge' ? 'btn-info btn-soft border-info/30' : 'btn-ghost border-base-content/10'">PoW Challenge</button>
+            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border" :class="decAction === 'challenge' ? 'btn-info btn-soft border-info/30' : 'btn-ghost border-base-content/10'">Compute Challenge</button>
           </div>
         </div>
         <div>
