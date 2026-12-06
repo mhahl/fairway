@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import logging
 import socket
 import threading
 import time
@@ -14,6 +15,8 @@ from typing import Union
 from sqlalchemy import or_, select
 
 from .models import Allowlist, Blocklist, BlocklistEntry, Decision, PowPolicy, Scenario, URLRule
+
+logger = logging.getLogger(__name__)
 
 IPNet = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 CF_AUTO_NOTE = "Cloudflare Edge (auto-synced)"
@@ -724,7 +727,21 @@ class SyncCache:
 
             with self._redis.distributed_lock(
                 self._build_lock_name, ttl_sec=30, wait_sec=10.0
-            ):
+            ) as acquired:
+                if not acquired:
+                    gens = self._read_all_gens()
+                    shared = self._load_shared_snapshot(gens["snapshot"])
+                    if shared is not None:
+                        with self._state_lock:
+                            self._snapshot = shared
+                            self._local_snapshot_gen = gens["snapshot"]
+                        return shared
+                    logger.warning(
+                        "Timed out acquiring sync snapshot build lock (%s); retrying",
+                        self._build_lock_name,
+                    )
+                    continue
+
                 # Re-check inside distributed lock in case another replica just built it
                 gens = self._read_all_gens()
                 target_gen = gens["snapshot"]
@@ -921,9 +938,15 @@ class SyncCache:
                 if self._read_gen("snapshot") == target_gen:
                     return new_snapshot
 
+        shared = self._load_shared_snapshot(self._read_gen("snapshot"))
+        if shared is not None:
+            with self._state_lock:
+                self._snapshot = shared
+            return shared
         with self._state_lock:
-            assert self._snapshot is not None
-            return self._snapshot
+            if self._snapshot is not None:
+                return self._snapshot
+        raise RuntimeError("Timed out acquiring sync snapshot build lock")
 
     def get_snapshot(self) -> SyncSnapshot:
         remote_gen = self._read_gen("snapshot")

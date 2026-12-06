@@ -4,14 +4,26 @@ from email.message import EmailMessage
 import html
 import logging
 import queue
+import re
 import secrets
 import smtplib
+import ssl
 import threading
 import time
 
 import requests
 
 logger = logging.getLogger(__name__)
+
+_TELEGRAM_TOKEN_RE = re.compile(r"^[0-9]{4,16}:[A-Za-z0-9_-]{20,128}$")
+_TELEGRAM_URL_SECRET_RE = re.compile(r"(bot)[0-9]+:[A-Za-z0-9_-]+")
+
+
+def _redact_telegram_secrets(msg: str, token: str = "") -> str:
+    sanitized = _TELEGRAM_URL_SECRET_RE.sub(r"\1[REDACTED]", msg or "")
+    if token:
+        sanitized = sanitized.replace(token, "[REDACTED]")
+    return sanitized
 
 BAN_COOLDOWN_SEC = 900  # 15 minutes per (ip, scenario)
 BURST_WINDOW_SEC = 60
@@ -224,7 +236,8 @@ class Notifier:
                 return True, "Telegram test message sent"
             return False, f"Unknown channel: {channel}"
         except Exception as exc:
-            return False, str(exc)
+            token = settings.get("telegram_bot_token", "").strip()
+            return False, _redact_telegram_secrets(str(exc), token)
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -250,7 +263,11 @@ class Notifier:
             try:
                 self._send_telegram(settings, item["html_body"])
             except Exception as exc:
-                logger.warning("Telegram notification delivery failed: %s", exc)
+                token = settings.get("telegram_bot_token", "").strip()
+                logger.warning(
+                    "Telegram notification delivery failed: %s",
+                    _redact_telegram_secrets(str(exc), token),
+                )
 
     @staticmethod
     def _send_smtp(settings: dict[str, str], subject: str, body: str) -> None:
@@ -277,15 +294,16 @@ class Notifier:
         msg["To"] = ", ".join(to_addrs)
         msg.set_content(body)
 
+        ssl_ctx = ssl.create_default_context() if use_tls else None
         if port == 465 and use_tls:
-            with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
+            with smtplib.SMTP_SSL(host, port, timeout=15, context=ssl_ctx) as smtp:
                 if username:
                     smtp.login(username, password)
                 smtp.send_message(msg)
         else:
             with smtplib.SMTP(host, port, timeout=15) as smtp:
                 if use_tls:
-                    smtp.starttls()
+                    smtp.starttls(context=ssl_ctx)
                 if username:
                     smtp.login(username, password)
                 smtp.send_message(msg)
@@ -296,6 +314,8 @@ class Notifier:
         chat_id = settings.get("telegram_chat_id", "").strip()
         if not token or not chat_id:
             raise ValueError("Telegram bot token and chat ID are required")
+        if not _TELEGRAM_TOKEN_RE.match(token):
+            raise ValueError("Invalid Telegram bot token format")
         resp = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
             json={"chat_id": chat_id, "text": html_body, "parse_mode": "HTML"},

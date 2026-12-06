@@ -65,57 +65,69 @@ def run_maintenance(
     def _work() -> dict[str, Any]:
         ts = int(time.time()) if now is None else int(now)
 
-        # 1. Flush Redis node heartbeats -> PostgreSQL
-        flushed = hb.flush_to_db(db)
+        # 1. Flush Redis node heartbeats -> PostgreSQL (isolated so a flush error never halts expiry/alerts)
+        flushed = 0
+        try:
+            flushed = hb.flush_to_db(db)
+        except Exception:
+            logger.exception("maintenance: failed to flush node heartbeats")
 
         # 2. Delete expired decisions & auto-disable expired temporary URL rules
-        with db.fairway_tx() as session:
-            res = session.execute(
-                delete(Decision).where(Decision.expires_at > 0, Decision.expires_at <= ts)
-            )
-            expired_count = int(res.rowcount or 0)
-            rule_res = session.execute(
-                update(URLRule)
-                .where(
-                    URLRule.enabled == 1,
-                    URLRule.expires_at > 0,
-                    URLRule.expires_at <= ts,
+        expired_count = 0
+        expired_rules_count = 0
+        try:
+            with db.fairway_tx() as session:
+                res = session.execute(
+                    delete(Decision).where(Decision.expires_at > 0, Decision.expires_at <= ts)
                 )
-                .values(enabled=0)
-            )
-            expired_rules_count = int(rule_res.rowcount or 0)
-        if expired_count > 0:
-            cache.mark_decisions_dirty()
-        if expired_rules_count > 0:
-            cache.mark_rules_dirty()
+                expired_count = int(res.rowcount or 0)
+                rule_res = session.execute(
+                    update(URLRule)
+                    .where(
+                        URLRule.enabled == 1,
+                        URLRule.expires_at > 0,
+                        URLRule.expires_at <= ts,
+                    )
+                    .values(enabled=0)
+                )
+                expired_rules_count = int(rule_res.rowcount or 0)
+            if expired_count > 0:
+                cache.mark_decisions_dirty()
+            if expired_rules_count > 0:
+                cache.mark_rules_dirty()
+        except Exception:
+            logger.exception("maintenance: failed to expire decisions/rules")
 
         # 3. Detect offline active nodes (> 120s since last_seen, including Redis overlay)
         offline_count = 0
-        offline_cutoff = ts - NODE_OFFLINE_SEC
-        overlay = hb.get_overlay()
-        with db.fairway_session() as session:
-            rows = session.execute(
-                select(Node.id, Node.name, Node.last_seen).where(
-                    Node.status == "active",
-                    Node.last_seen > 0,
-                    Node.last_seen < offline_cutoff,
-                    Node.offline_notified == 0,
-                )
-            ).mappings().all()
+        try:
+            offline_cutoff = ts - NODE_OFFLINE_SEC
+            overlay = hb.get_overlay()
+            with db.fairway_session() as session:
+                rows = session.execute(
+                    select(Node.id, Node.name, Node.last_seen).where(
+                        Node.status == "active",
+                        Node.last_seen > 0,
+                        Node.last_seen < offline_cutoff,
+                        Node.offline_notified == 0,
+                    )
+                ).mappings().all()
 
-        for r in rows:
-            effective_last_seen = int(r["last_seen"])
-            ov = overlay.get(r["id"])
-            if ov is not None:
-                effective_last_seen = max(effective_last_seen, int(ov["last_seen"]))
-            if effective_last_seen >= offline_cutoff:
-                continue
-            notif.notify_node_offline(r["name"], effective_last_seen)
-            with db.fairway_tx() as session:
-                session.execute(
-                    update(Node).where(Node.id == r["id"]).values(offline_notified=1)
-                )
-            offline_count += 1
+            for r in rows:
+                effective_last_seen = int(r["last_seen"])
+                ov = overlay.get(r["id"])
+                if ov is not None:
+                    effective_last_seen = max(effective_last_seen, int(ov["last_seen"]))
+                if effective_last_seen >= offline_cutoff:
+                    continue
+                notif.notify_node_offline(r["name"], effective_last_seen)
+                with db.fairway_tx() as session:
+                    session.execute(
+                        update(Node).where(Node.id == r["id"]).values(offline_notified=1)
+                    )
+                offline_count += 1
+        except Exception:
+            logger.exception("maintenance: failed to detect/notify offline nodes")
 
         return {
             "skipped": False,

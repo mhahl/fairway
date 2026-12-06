@@ -14,6 +14,7 @@ from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import case, insert, select, update
+from sqlalchemy.exc import DataError
 
 from .db import scalar_max
 from .models import AccessLog, Node
@@ -25,6 +26,7 @@ REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
 MAX_EVENTS_BYTES = 2 * 1024 * 1024  # 2 MB compressed
 MAX_EVENTS_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MB uncompressed cap (gzip bomb guard)
 MAX_EVENTS_PER_BATCH = 1000
+MAX_HEARTBEAT_DELTA = 10_000_000
 ENROLL_WINDOW_SEC = 300
 ENROLL_MAX_FAILURES = 10
 
@@ -381,27 +383,46 @@ class HeartbeatTracker:
         if not batch:
             return 0
 
+        flushed = 0
+        unflushed = dict(batch)
         try:
             with db.fairway_tx() as session:
                 for node_id, vals in batch.items():
                     etag_val = vals["synced_etag"]
-                    session.execute(
-                        update(Node)
-                        .where(Node.id == node_id)
-                        .values(
-                            last_seen=scalar_max(Node.last_seen, vals["last_seen"]),
-                            total_blocked=Node.total_blocked + vals["blocked"],
-                            total_challenged=Node.total_challenged + vals.get("challenged", 0),
-                            total_requests=Node.total_requests + vals["requests"],
-                            total_dropped=Node.total_dropped + vals["dropped"],
-                            synced_etag=case(
-                                (etag_val != "", etag_val), else_=Node.synced_etag
-                            ),
-                            offline_notified=0,
+                    blocked = max(0, min(int(vals["blocked"]), MAX_HEARTBEAT_DELTA))
+                    challenged = max(0, min(int(vals.get("challenged", 0)), MAX_HEARTBEAT_DELTA))
+                    requests_n = max(0, min(int(vals["requests"]), MAX_HEARTBEAT_DELTA))
+                    dropped = max(0, min(int(vals["dropped"]), MAX_HEARTBEAT_DELTA))
+                    try:
+                        with session.begin_nested():
+                            session.execute(
+                                update(Node)
+                                .where(Node.id == node_id)
+                                .values(
+                                    last_seen=scalar_max(Node.last_seen, vals["last_seen"]),
+                                    total_blocked=Node.total_blocked + blocked,
+                                    total_challenged=Node.total_challenged + challenged,
+                                    total_requests=Node.total_requests + requests_n,
+                                    total_dropped=Node.total_dropped + dropped,
+                                    synced_etag=case(
+                                        (etag_val != "", etag_val), else_=Node.synced_etag
+                                    ),
+                                    offline_notified=0,
+                                )
+                            )
+                        flushed += 1
+                        unflushed.pop(node_id, None)
+                    except DataError:
+                        # Isolate poison-pill overflow/data errors to this single node so they
+                        # never poison the fleet batch or get re-queued indefinitely.
+                        logger.error(
+                            "Discarding invalid heartbeat delta for node %s due to database DataError",
+                            node_id,
+                            exc_info=True,
                         )
-                    )
+                        unflushed.pop(node_id, None)
         except Exception:
-            for node_id, vals in batch.items():
+            for node_id, vals in unflushed.items():
                 try:
                     self._requeue_script(
                         keys=[self._node_key(node_id), self._k_dirty],
@@ -418,7 +439,7 @@ class HeartbeatTracker:
                 except Exception:
                     logger.exception("Failed to re-queue heartbeat delta for node %s", node_id)
             raise
-        return len(batch)
+        return flushed
 
 
 def _ctx() -> dict[str, Any]:
@@ -429,13 +450,15 @@ def _hash_key(api_key: str) -> str:
     return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
 
 
-def _parse_int_header(name: str) -> int:
+def _parse_int_header(name: str, *, max_val: int = MAX_HEARTBEAT_DELTA) -> int:
     raw = request.headers.get(name, "").strip()
     if not raw:
         return 0
     try:
         val = int(raw)
-        return val if val > 0 else 0
+        if val <= 0:
+            return 0
+        return min(val, max_val)
     except ValueError:
         return 0
 
@@ -498,11 +521,37 @@ def enroll_node():
     now = int(time.time())
 
     revoked_existing = False
+    already_active = False
+    auth_header = request.headers.get("Authorization", "")
+    supplied_bearer = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
+    supplied_bearer_hash = _hash_key(supplied_bearer) if supplied_bearer else ""
+
     with db.fairway_tx() as session:
         existing = session.scalar(select(Node).where(Node.name == node_name))
         if existing is not None:
             if existing.status == "revoked":
                 revoked_existing = True
+            elif existing.status == "active":
+                # Prevent active node takeover via leaked enroll_token: require either an
+                # explicit admin key rotation (api_key_hash prefixed with "rot_") or proof of
+                # the node's current active Bearer API key.
+                admin_rotated = str(existing.api_key_hash or "").startswith("rot_")
+                has_valid_current_key = bool(
+                    supplied_bearer_hash
+                    and existing.api_key_hash
+                    and hmac.compare_digest(supplied_bearer_hash, existing.api_key_hash)
+                )
+                if not admin_rotated and not has_valid_current_key:
+                    already_active = True
+                else:
+                    node_id = existing.id
+                    existing.api_key_hash = api_key_hash
+                    existing.status = "active"
+                    existing.caddy_version = caddy_version
+                    existing.plugin_version = plugin_version
+                    existing.last_seen = now
+                    existing.offline_notified = 0
+                    status = "active"
             else:
                 node_id = existing.id
                 if existing.status == "pending" and auto_approve:
@@ -534,6 +583,8 @@ def enroll_node():
 
     if revoked_existing:
         return jsonify({"status": "revoked"}), 403
+    if already_active:
+        return jsonify({"error": "node_already_active"}), 409
 
     return jsonify({"node_id": node_id, "api_key": api_key, "status": status}), 200
 

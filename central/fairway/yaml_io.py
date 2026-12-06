@@ -19,6 +19,7 @@ from .cache import CF_AUTO_NOTE
 from .feeds import (
     VALID_FEED_FORMATS,
     VALID_FEED_KINDS,
+    _url_origin,
     parse_auth_header,
     parse_geo_tokens,
 )
@@ -390,18 +391,39 @@ def _apply_validated_data(
     active: set[str],
     now: int,
     counts: dict[str, int],
+    *,
+    existing_bl_auth: dict[str, tuple[str, str]] | None = None,
 ) -> None:
     """Apply a single validated YAML config mapping inside an open SQLAlchemy transaction."""
+    if "blocklists" in active and existing_bl_auth is None:
+        existing_bl_auth = {
+            r["id"]: (r["url"] or "", r["auth_header"] or "")
+            for r in session.execute(
+                select(Blocklist.id, Blocklist.url, Blocklist.auth_header)
+            ).mappings().all()
+        }
+
     for bl in (data.get("blocklists", []) if "blocklists" in active else []):
+        bl_id = str(bl["id"])
         kind = str(bl.get("kind", "http")).strip().lower()
         fmt = str(bl.get("format", "lines")).strip().lower() if kind == "http" else "lines"
-        auth_hdr = str(bl.get("auth_header", "")).strip() if kind == "http" else ""
         bl_action = str(bl.get("action", "ban")).strip().lower()
         url_val = str(bl["url"]).strip()
         if kind in ("geo_country", "geo_asn"):
             url_val = ",".join(parse_geo_tokens(kind, url_val))
+        if kind == "http":
+            if "auth_header" in bl:
+                auth_hdr = str(bl.get("auth_header") or "").strip()
+            else:
+                prev_url, prev_auth = (existing_bl_auth or {}).get(bl_id, ("", ""))
+                if prev_auth and _url_origin(url_val) == _url_origin(prev_url):
+                    auth_hdr = prev_auth
+                else:
+                    auth_hdr = ""
+        else:
+            auth_hdr = ""
         stmt = db.upsert(Blocklist).values(
-            id=str(bl["id"]),
+            id=bl_id,
             name=str(bl["name"]).strip(),
             kind=kind,
             url=url_val,
@@ -732,9 +754,21 @@ def import_yaml(
     )
 
     with db.fairway_tx() as session:
+        existing_bl_auth: dict[str, tuple[str, str]] | None = None
+        if "blocklists" in active:
+            existing_bl_auth = {
+                r["id"]: (r["url"] or "", r["auth_header"] or "")
+                for r in session.execute(
+                    select(Blocklist.id, Blocklist.url, Blocklist.auth_header)
+                ).mappings().all()
+            }
         if replace:
             if "blocklists" in active:
-                session.execute(delete(Blocklist))
+                keep_bl_ids = [str(bl["id"]) for bl in data.get("blocklists", [])]
+                if keep_bl_ids:
+                    session.execute(delete(Blocklist).where(Blocklist.id.notin_(keep_bl_ids)))
+                else:
+                    session.execute(delete(Blocklist))
             if "url_rules" in active:
                 session.execute(delete(URLRule))
             if "scenarios" in active:
@@ -744,7 +778,9 @@ def import_yaml(
             if "pow_policies" in active:
                 session.execute(delete(PowPolicy))
 
-        _apply_validated_data(db, session, data, active, now, counts)
+        _apply_validated_data(
+            db, session, data, active, now, counts, existing_bl_auth=existing_bl_auth
+        )
 
     if cache is not None:
         if active == {"url_rules", "scenarios"} or active == {"url_rules"} or active == {"scenarios"}:
@@ -758,7 +794,7 @@ def import_yaml(
     return counts
 
 
-def blocklist_row_to_yaml_dict(r) -> dict[str, Any]:
+def blocklist_row_to_yaml_dict(r, *, include_secrets: bool = False) -> dict[str, Any]:
     kind = (_val(r, "kind") or "http").strip().lower()
     d: dict[str, Any] = {
         "id": _val(r, "id"),
@@ -769,7 +805,7 @@ def blocklist_row_to_yaml_dict(r) -> dict[str, Any]:
     }
     if kind == "http":
         d["format"] = (_val(r, "format") or "lines").strip().lower()
-        if _val(r, "auth_header"):
+        if include_secrets and _val(r, "auth_header"):
             d["auth_header"] = _val(r, "auth_header")
     d["enabled"] = bool(_val(r, "enabled"))
     d["refresh_minutes"] = int(_val(r, "refresh_minutes"))
@@ -778,15 +814,19 @@ def blocklist_row_to_yaml_dict(r) -> dict[str, Any]:
     return d
 
 
-def dump_blocklist_yaml(r) -> str:
-    return yaml.safe_dump(blocklist_row_to_yaml_dict(r), sort_keys=False, allow_unicode=False)
+def dump_blocklist_yaml(r, *, include_secrets: bool = False) -> str:
+    return yaml.safe_dump(
+        blocklist_row_to_yaml_dict(r, include_secrets=include_secrets),
+        sort_keys=False,
+        allow_unicode=False,
+    )
 
 
-def export_blocklists_yaml(db) -> str:
-    """Export blocklists only (for the Blocklists YAML editor)."""
+def export_blocklists_yaml(db, *, include_secrets: bool = False) -> str:
+    """Export blocklists only (for the Blocklists YAML editor). Never emits auth_header unless opted in."""
     with db.fairway_session() as session:
         rows = session.scalars(select(Blocklist).order_by(Blocklist.id)).all()
-    blocklists = [blocklist_row_to_yaml_dict(r) for r in rows]
+    blocklists = [blocklist_row_to_yaml_dict(r, include_secrets=include_secrets) for r in rows]
     doc = {
         "version": 1,
         "blocklists": blocklists,
@@ -936,7 +976,7 @@ def export_rules_yaml(db) -> str:
     return yaml.safe_dump(doc, sort_keys=False, allow_unicode=False)
 
 
-def export_yaml(db) -> str:
+def export_yaml(db, *, include_secrets: bool = False) -> str:
     """Export blocklists, url_rules, scenarios, pow_policies, non-secret pow config, and allowlists."""
     s = db.get_all_settings()
     with db.fairway_session() as session:
@@ -948,7 +988,7 @@ def export_yaml(db) -> str:
             select(Allowlist.cidr, Allowlist.kind, Allowlist.note).order_by(Allowlist.id)
         ).mappings().all()
 
-    blocklists = [blocklist_row_to_yaml_dict(r) for r in bl_rows]
+    blocklists = [blocklist_row_to_yaml_dict(r, include_secrets=include_secrets) for r in bl_rows]
     url_rules = [rule_row_to_yaml_dict(r) for r in rule_rows]
     scenarios = [scenario_row_to_yaml_dict(r) for r in sc_rows]
     pow_policies = [pow_policy_row_to_yaml_dict(r) for r in pol_rows]

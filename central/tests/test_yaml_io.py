@@ -177,11 +177,34 @@ blocklists:
 """,
         cache=cache,
     )
+    # Default YAML export must NOT leak plaintext auth_header secrets
     bl_yaml = export_blocklists_yaml(db)
     assert "format: json" in bl_yaml
-    assert "auth_header: 'Key: test-key'" in bl_yaml or 'auth_header: "Key: test-key"' in bl_yaml or "auth_header: Key: test-key" in bl_yaml
+    assert "test-key" not in bl_yaml
     assert "kind: geo_country" in bl_yaml
     assert "url: RU,KP" in bl_yaml
+
+    # Opt-in include_secrets=True exports auth_header when explicitly requested
+    bl_yaml_secrets = export_blocklists_yaml(db, include_secrets=True)
+    assert "test-key" in bl_yaml_secrets
+
+    # Re-importing the sanitized YAML (with replace=True) preserves auth_header when origin matches
+    from fairway.models import Blocklist
+    from fairway.yaml_io import import_yaml
+
+    import_yaml(db, bl_yaml, cache=cache, replace=True, sections={"blocklists"})
+    with db.fairway_session() as session:
+        bl_row = session.get(Blocklist, "bl_json_auth")
+        assert bl_row is not None
+        assert bl_row.auth_header == "Key: test-key"
+
+    # Changing feed URL origin without supplying auth_header drops stored credential
+    bl_yaml_moved = bl_yaml.replace("https://feeds.example.test/list.json", "https://attacker.example.org/list.json")
+    import_yaml(db, bl_yaml_moved, cache=cache, replace=True, sections={"blocklists"})
+    with db.fairway_session() as session:
+        bl_row2 = session.get(Blocklist, "bl_json_auth")
+        assert bl_row2 is not None
+        assert bl_row2.auth_header == ""
 
     # Curated catalog discovery + install
     cat_path = default_catalog_path(fairway_ctx["config"].seed_file)

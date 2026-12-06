@@ -40,6 +40,9 @@ var staticAssetExts = map[string]struct{}{
 }
 
 func isStaticAssetPath(p string) bool {
+	if strings.ContainsRune(p, 0) {
+		return false
+	}
 	ext := path.Ext(p)
 	if ext == "" {
 		return false
@@ -49,13 +52,15 @@ func isStaticAssetPath(p string) bool {
 }
 
 const (
-	eventQueueCapacity = 8192
-	eventBatchMax      = 250
+	eventQueueCapacity         = 8192
+	priorityEventQueueCapacity = 4096
+	eventBatchMax              = 250
 
-	maxEventHostLen  = 255
-	maxEventPathLen  = 2048
-	maxEventQueryLen = 2048
-	maxEventUALen    = 512
+	maxEventMethodLen = 32
+	maxEventHostLen   = 255
+	maxEventPathLen   = 2048
+	maxEventQueryLen  = 2048
+	maxEventUALen     = 512
 )
 
 func truncateString(s string, maxBytes int) string {
@@ -145,10 +150,19 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 }
 
 func (a *App) enqueueEvent(ev AccessEvent) {
+	ev.Method = truncateString(ev.Method, maxEventMethodLen)
 	ev.Host = truncateString(ev.Host, maxEventHostLen)
 	ev.Path = truncateString(ev.Path, maxEventPathLen)
 	ev.Query = truncateString(ev.Query, maxEventQueryLen)
 	ev.UA = truncateString(ev.UA, maxEventUALen)
+	if ev.Action != "allow" && a.priorityEventsCh != nil {
+		select {
+		case a.priorityEventsCh <- ev:
+			return
+		default:
+			// Fall back to regular queue before dropping
+		}
+	}
 	select {
 	case a.eventsCh <- ev:
 	default:
@@ -165,58 +179,96 @@ func (a *App) runFlusher(ctx context.Context) {
 	defer ticker.Stop()
 
 	batch := make([]AccessEvent, 0, eventBatchMax)
-	flush := func(flushCtx context.Context) {
+	flush := func(flushCtx context.Context) error {
 		if len(batch) == 0 {
-			return
+			return nil
 		}
-		if err := a.postEvents(flushCtx, batch); err != nil {
-			if a.logger != nil {
-				a.logger.Debug(fmt.Sprintf("fairway events flush failed (dropped=%d): %v", a.droppedEvents.Load(), err))
-			}
+		err := a.postEvents(flushCtx, batch)
+		if err != nil && a.logger != nil {
+			a.logger.Debug(fmt.Sprintf("fairway events flush failed (dropped=%d): %v", a.droppedEvents.Load(), err))
 		}
 		clear(batch)
 		batch = batch[:0]
+		return err
+	}
+
+	drainOne := func() (AccessEvent, bool) {
+		if a.priorityEventsCh != nil {
+			select {
+			case ev := <-a.priorityEventsCh:
+				return ev, true
+			default:
+			}
+		}
+		select {
+		case ev := <-a.eventsCh:
+			return ev, true
+		default:
+			return AccessEvent{}, false
+		}
 	}
 
 	for {
+		// Always give priority security events first crack before reading routine allow logs.
+		if a.priorityEventsCh != nil {
+			select {
+			case ev := <-a.priorityEventsCh:
+				batch = append(batch, ev)
+				if len(batch) >= eventBatchMax {
+					_ = flush(ctx)
+				}
+				continue
+			default:
+			}
+		}
+
 		select {
 		case <-ctx.Done():
-			// Drain all remaining queued events in batches on shutdown with a short timeout.
+			// Drain queued events (security-priority first) on shutdown with a short timeout.
 			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			drained := 0
-			for drained < eventQueueCapacity {
-				select {
-				case ev := <-a.eventsCh:
-					drained++
-					batch = append(batch, ev)
-					if len(batch) >= eventBatchMax {
-						flush(drainCtx)
+			maxDrain := eventQueueCapacity + priorityEventQueueCapacity
+			for drained := 0; drained < maxDrain; drained++ {
+				if drainCtx.Err() != nil {
+					break
+				}
+				ev, ok := drainOne()
+				if !ok {
+					break
+				}
+				batch = append(batch, ev)
+				if len(batch) >= eventBatchMax {
+					if err := flush(drainCtx); err != nil {
+						return
 					}
-				default:
-					flush(drainCtx)
-					return
 				}
 			}
-			flush(drainCtx)
+			_ = flush(drainCtx)
 			return
+		case ev := <-a.priorityEventsCh:
+			batch = append(batch, ev)
+			if len(batch) >= eventBatchMax {
+				_ = flush(ctx)
+			}
 		case ev := <-a.eventsCh:
 			batch = append(batch, ev)
 			if len(batch) >= eventBatchMax {
-				flush(ctx)
+				_ = flush(ctx)
 			}
 		case <-ticker.C:
-			flush(ctx)
+			_ = flush(ctx)
 		}
 	}
 }
 
 func (a *App) postEvents(ctx context.Context, batch []AccessEvent) (err error) {
 	if a.nodeBlocked.Load() {
+		a.droppedEvents.Add(int64(len(batch)))
 		return nil
 	}
 	creds := a.getCredentials()
 	if creds == nil || creds.APIKey == "" {
+		a.droppedEvents.Add(int64(len(batch)))
 		return nil
 	}
 	defer func() {
@@ -234,35 +286,49 @@ func (a *App) postEvents(ctx context.Context, batch []AccessEvent) (err error) {
 	if err = gz.Close(); err != nil {
 		return err
 	}
+	payloadBytes := buf.Bytes()
 
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	const maxAttempts = 2
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodPost, a.cfg.CentralURL+"/api/v1/events", bytes.NewReader(payloadBytes))
+		if reqErr != nil {
+			cancel()
+			return reqErr
+		}
+		req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+		req.Header.Set("Content-Encoding", "gzip")
+		req.Header.Set("Content-Type", "application/json")
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, a.cfg.CentralURL+"/api/v1/events", &buf)
-	if err != nil {
+		resp, doErr := a.httpClient.Do(req)
+		if doErr != nil {
+			cancel()
+			err = doErr
+			if attempt < maxAttempts && ctx.Err() == nil && sleepContext(ctx, 250*time.Millisecond) {
+				continue
+			}
+			return err
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		cancel()
+
+		if resp.StatusCode == http.StatusUnauthorized {
+			a.clearCredentialsIfMatching(creds.APIKey)
+			return fmt.Errorf("events unauthorized (401)")
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			a.nodeBlocked.Store(true)
+			return fmt.Errorf("events forbidden (403)")
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil
+		}
+		err = fmt.Errorf("events unexpected status %d", resp.StatusCode)
+		if resp.StatusCode >= 500 && attempt < maxAttempts && ctx.Err() == nil && sleepContext(ctx, 250*time.Millisecond) {
+			continue
+		}
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
-	req.Header.Set("Content-Encoding", "gzip")
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-
-	if resp.StatusCode == http.StatusUnauthorized {
-		a.clearCredentialsIfMatching(creds.APIKey)
-		return fmt.Errorf("events unauthorized (401)")
-	}
-	if resp.StatusCode == http.StatusForbidden {
-		a.nodeBlocked.Store(true)
-		return fmt.Errorf("events forbidden (403)")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("events unexpected status %d", resp.StatusCode)
-	}
-	return nil
+	return err
 }

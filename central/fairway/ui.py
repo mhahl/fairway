@@ -44,6 +44,7 @@ from .feeds import (
     CF_AUTO_NOTE,
     VALID_FEED_FORMATS,
     VALID_FEED_KINDS,
+    _url_origin,
     compute_feed_hits_24h,
     lookup_ip_in_blocklists,
     parse_auth_header,
@@ -657,6 +658,11 @@ def _resolve_scenario_links(
                 url_for("ui.rules", tab="scenarios"),
                 "View Subnet Escalation settings",
             )
+        elif sid in ("decision_ban", "local_ban"):
+            resolved[sid] = (
+                url_for("ui.decisions", action="ban"),
+                "View active ban decisions",
+            )
         elif sid == "decision_challenge":
             resolved[sid] = (
                 url_for("ui.decisions", action="challenge"),
@@ -1252,6 +1258,7 @@ def _query_logs(*, include_hosts: bool = True):
                         AccessLog.query.ilike(like),
                         AccessLog.ref_id.ilike(like),
                         AccessLog.host.ilike(like),
+                        AccessLog.rule_id.ilike(like),
                     )
                 )
     if host:
@@ -1279,6 +1286,8 @@ def _query_logs(*, include_hosts: bool = True):
         stmt = stmt.where(AccessLog.action == "challenge_passed")
     elif action == "challenge_failed":
         stmt = stmt.where(AccessLog.action == "challenge_failed")
+    elif action == "rule_allow":
+        stmt = stmt.where(AccessLog.action == "rule_allow")
     elif action == "allow":
         stmt = stmt.where(AccessLog.action == "allow")
 
@@ -1303,6 +1312,25 @@ def _query_logs(*, include_hosts: bool = True):
         )
 
     rule_ids = [r["rule_id"] for r in logs if r.get("rule_id")]
+    need_ip_lookup = sorted(
+        {
+            str(r.get("ip") or "").strip()
+            for r in logs
+            if str(r.get("ip") or "").strip()
+            and r.get("action")
+            in ("blocked", "dry_run_block", "challenge_issued", "dry_run_challenge")
+            and (r.get("rule_id") or "").strip()
+            in ("", "decision_ban", "local_ban", "decision_challenge")
+        }
+    )
+    rules_by_id: dict[str, str] = {}
+    scenarios_by_id: dict[str, str] = {}
+    policies_by_id: dict[str, str] = {}
+    blocklists_by_id: dict[str, tuple[str, str]] = {}
+    exact_decisions_by_ip: dict[str, list[dict[str, Any]]] = {}
+    cidr_decisions: list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, dict[str, Any]]] = []
+    alerts_by_ip: dict[str, list[dict[str, Any]]] = {}
+
     if include_hosts or rule_ids or logs:
         with db.fairway_session() as s_session:
             nodes = (
@@ -1316,17 +1344,288 @@ def _query_logs(*, include_hosts: bool = True):
                 for r in s_session.execute(select(Node.id, Node.name)).mappings().all()
             }
             existing_nodes_by_name = {name: nid for nid, name in existing_nodes_by_id.items()}
+
+            if rule_ids:
+                uniq_rids = sorted(set(rule_ids))
+                rules_by_id = {
+                    r["id"]: r["name"]
+                    for r in s_session.execute(
+                        select(URLRule.id, URLRule.name).where(URLRule.id.in_(uniq_rids))
+                    ).mappings().all()
+                }
+                scenarios_by_id = {
+                    r["id"]: r["name"]
+                    for r in s_session.execute(
+                        select(Scenario.id, Scenario.name).where(Scenario.id.in_(uniq_rids))
+                    ).mappings().all()
+                }
+                policies_by_id = {
+                    r["id"]: r["name"]
+                    for r in s_session.execute(
+                        select(PowPolicy.id, PowPolicy.name).where(PowPolicy.id.in_(uniq_rids))
+                    ).mappings().all()
+                }
+
+            if need_ip_lookup:
+                now_ts = int(time.time())
+                blocklists_by_id = {
+                    r["id"]: (r["name"], r["action"])
+                    for r in s_session.execute(
+                        select(Blocklist.id, Blocklist.name, Blocklist.action).where(
+                            Blocklist.enabled == 1
+                        )
+                    ).mappings().all()
+                }
+                dec_rows = (
+                    s_session.execute(
+                        select(
+                            Decision.target,
+                            Decision.scope,
+                            Decision.action,
+                            Decision.source,
+                            Decision.scenario,
+                            Decision.reason,
+                            Decision.created_at,
+                        ).where(
+                            Decision.action.in_(("ban", "challenge")),
+                            or_(Decision.expires_at == 0, Decision.expires_at > now_ts),
+                            or_(
+                                Decision.target.in_(need_ip_lookup),
+                                Decision.scope == "cidr",
+                            ),
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                extra_sids: set[str] = set()
+                for d in dec_rows:
+                    d_dict = dict(d)
+                    if d_dict.get("scenario"):
+                        extra_sids.add(str(d_dict["scenario"]))
+                    if d_dict.get("scope") == "cidr" or "/" in str(d_dict.get("target") or ""):
+                        try:
+                            net = ipaddress.ip_network(d_dict["target"], strict=False)
+                            cidr_decisions.append((net, d_dict))
+                        except ValueError:
+                            pass
+                    else:
+                        exact_decisions_by_ip.setdefault(d_dict["target"], []).append(d_dict)
+
+                alert_rows = (
+                    s_session.execute(
+                        select(
+                            Alert.ip,
+                            Alert.scenario,
+                            Alert.created_at,
+                        )
+                        .where(Alert.ip.in_(need_ip_lookup))
+                        .order_by(Alert.created_at.desc())
+                        .limit(400)
+                    )
+                    .mappings()
+                    .all()
+                )
+                for a in alert_rows:
+                    a_dict = dict(a)
+                    if a_dict.get("scenario"):
+                        extra_sids.add(str(a_dict["scenario"]))
+                    alerts_by_ip.setdefault(a_dict["ip"], []).append(a_dict)
+
+                missing_sids = sorted(
+                    sid
+                    for sid in extra_sids
+                    if sid not in rules_by_id and sid not in scenarios_by_id
+                )
+                if missing_sids:
+                    for r in s_session.execute(
+                        select(URLRule.id, URLRule.name).where(URLRule.id.in_(missing_sids))
+                    ).mappings().all():
+                        rules_by_id[r["id"]] = r["name"]
+                    for r in s_session.execute(
+                        select(Scenario.id, Scenario.name).where(Scenario.id.in_(missing_sids))
+                    ).mappings().all():
+                        scenarios_by_id[r["id"]] = r["name"]
     else:
         nodes = []
         rule_link_map = {}
         existing_nodes_by_id = {}
         existing_nodes_by_name = {}
 
+    bl_index = _ctx()["cache"].get_blocklist_cidr_index() if need_ip_lookup else None
+
+    def _named_source(sid: str, fallback: str = "") -> str:
+        if sid in rules_by_id:
+            return rules_by_id[sid]
+        if sid in scenarios_by_id:
+            return scenarios_by_id[sid]
+        if sid == "subnet_escalation":
+            return "Subnet Escalation"
+        if sid == "manual_ban":
+            return fallback or "Manual ban"
+        if sid == "manual_challenge":
+            return fallback or "Manual challenge"
+        return fallback or sid
+
+    def _match_ip_reason(
+        ip_str: str, row_ts: int, want_action: str, rid: str
+    ) -> tuple[str, str, str | None, str]:
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            ip_obj = None
+
+        # 1. Active exact-IP or CIDR decision
+        cand_decs: list[dict[str, Any]] = list(exact_decisions_by_ip.get(ip_str, ()))
+        if ip_obj is not None and cidr_decisions:
+            for net, d in cidr_decisions:
+                if ip_obj.version == net.version and ip_obj in net:
+                    cand_decs.append(d)
+        matching_decs = [d for d in cand_decs if d.get("action") == want_action]
+        if not matching_decs and want_action == "ban":
+            matching_decs = [d for d in cand_decs if d.get("action") == "ban"]
+        if matching_decs:
+            d = matching_decs[0]
+            sc_id = str(d.get("scenario") or "").strip()
+            src = str(d.get("source") or "").strip()
+            reason_txt = str(d.get("reason") or "").strip()
+            label = _named_source(sc_id, reason_txt)
+            kind = "Decision"
+            if src == "scenario" or sc_id in scenarios_by_id:
+                kind = "Scenario"
+            elif src == "url_rule" or sc_id in rules_by_id:
+                kind = "URL Rule"
+            elif src == "subnet" or sc_id == "subnet_escalation":
+                kind = "Subnet Ban"
+            elif src == "manual":
+                kind = "Manual"
+            detail = f"{kind}: {label}"
+            if reason_txt and reason_txt != label:
+                detail = f"{detail} — {reason_txt}"
+            return kind, label, url_for("ui.decisions", q=ip_str), detail
+
+        # 2. Enabled Blocklist feed match (in-memory O(log N) bisect index)
+        if bl_index is not None and ip_obj is not None:
+            bl_hits = bl_index.lookup(ip_obj)
+            matched_feeds: list[tuple[str, str]] = []
+            seen_bl: set[str] = set()
+            for bl_id, bl_target, _scope in bl_hits:
+                if bl_id in seen_bl:
+                    continue
+                info = blocklists_by_id.get(bl_id)
+                if info is not None and info[1] == want_action:
+                    seen_bl.add(bl_id)
+                    matched_feeds.append((info[0], bl_target))
+            if matched_feeds:
+                first_name, first_target = matched_feeds[0]
+                label = (
+                    f"{first_name} (+{len(matched_feeds) - 1})"
+                    if len(matched_feeds) > 1
+                    else first_name
+                )
+                detail = f"Blocklist: {first_name} ({first_target})"
+                return "Blocklist", label, url_for("ui.blocklists"), detail
+
+        # 3. Historical Alert fallback (for expired/revoked decisions or local_ban)
+        ip_alerts = alerts_by_ip.get(ip_str) or []
+        if ip_alerts:
+            chosen = next(
+                (a for a in ip_alerts if int(a.get("created_at") or 0) <= row_ts + 30),
+                ip_alerts[0],
+            )
+            sc_id = str(chosen.get("scenario") or "").strip()
+            label = _named_source(sc_id, sc_id)
+            kind = (
+                "Scenario"
+                if sc_id in scenarios_by_id
+                else ("URL Rule" if sc_id in rules_by_id else "Alert")
+            )
+            return kind, label, url_for("ui.alerts", q=ip_str), f"{kind}: {label}"
+
+        # 4. Clean fallback when no active decision/feed/alert exists anymore
+        if rid == "local_ban":
+            return (
+                "Local Ban",
+                "Edge instant-ban cache",
+                url_for("ui.decisions", q=ip_str),
+                "Blocked by edge local instant-ban cache",
+            )
+        if want_action == "challenge":
+            return (
+                "Decision / Feed",
+                "IP/CIDR challenge",
+                url_for("ui.decisions", action="challenge"),
+                "Challenged by IP/CIDR decision or blocklist",
+            )
+        return (
+            "Decision / Feed",
+            "IP/CIDR ban",
+            url_for("ui.decisions", q=ip_str),
+            "Blocked by IP/CIDR decision or blocklist",
+        )
+
     for row in logs:
         rid = (row.get("rule_id") or "").strip()
+        act = str(row.get("action") or "allow")
+        ip_str = str(row.get("ip") or "").strip()
         r_url, r_title = rule_link_map.get(rid, (None, ""))
         row["rule_url"] = r_url
         row["rule_title"] = r_title
+
+        reason_kind = ""
+        reason_label = ""
+        reason_url: str | None = r_url
+        reason_detail = r_title
+
+        if rid in rules_by_id:
+            reason_kind = "Allow Rule" if act == "rule_allow" else "URL Rule"
+            reason_label = rules_by_id[rid]
+            reason_url = url_for("ui.rules", tab="url_rules", q=rid)
+            reason_detail = f"{reason_kind}: {reason_label} ({rid})"
+        elif rid in policies_by_id:
+            reason_kind = "Challenge Policy"
+            reason_label = policies_by_id[rid]
+            reason_url = url_for("ui.compute_challenge")
+            reason_detail = f"Challenge Policy: {reason_label} ({rid})"
+        elif rid in scenarios_by_id:
+            reason_kind = "Scenario"
+            reason_label = scenarios_by_id[rid]
+            reason_url = url_for("ui.rules", tab="scenarios", q=rid)
+            reason_detail = f"Scenario: {reason_label} ({rid})"
+        elif rid == "caddyfile_challenge":
+            reason_kind = "Caddyfile"
+            reason_label = "Site challenge directive"
+            reason_url = url_for("ui.compute_challenge")
+            reason_detail = "Compute Challenge enabled via Caddyfile directive"
+        elif rid == "pow_verify":
+            reason_kind = "Challenge"
+            reason_label = (
+                "Verification passed"
+                if act == "challenge_passed"
+                else "Verification failed"
+            )
+            reason_url = url_for("ui.compute_challenge")
+            reason_detail = f"Compute Challenge {reason_label.lower()}"
+        elif act in ("blocked", "dry_run_block", "challenge_issued", "dry_run_challenge") and rid in (
+            "",
+            "decision_ban",
+            "local_ban",
+            "decision_challenge",
+        ):
+            want_act = "challenge" if "challenge" in act else "ban"
+            reason_kind, reason_label, reason_url, reason_detail = _match_ip_reason(
+                ip_str, int(row.get("ts") or 0), want_act, rid
+            )
+        elif rid:
+            reason_kind = "Rule"
+            reason_label = rid
+            reason_detail = r_title or rid
+
+        row["reason_kind"] = reason_kind
+        row["reason_label"] = reason_label
+        row["reason_url"] = reason_url
+        row["reason_detail"] = reason_detail
+
         nid = (row.get("node_id") or "").strip()
         nname = (row.get("node_name") or "").strip()
         if nid and nid in existing_nodes_by_id:
@@ -2148,7 +2447,12 @@ def edit_blocklist(feed_id: str):
         if clear_auth:
             data["auth_header"] = ""
         elif not data["auth_header"]:
-            data["auth_header"] = existing["auth_header"] or ""
+            # Only carry over stored auth_header when the feed origin (scheme, host, port) is unchanged
+            # so a modified URL cannot exfiltrate credentials stored for a different host.
+            if _url_origin(data["url"]) == _url_origin(existing["url"] or ""):
+                data["auth_header"] = existing["auth_header"] or ""
+            else:
+                data["auth_header"] = ""
 
     source_changed = (
         data["url"] != existing["url"]
@@ -2406,11 +2710,15 @@ def preview_blocklist_impact_route():
     feed_id = request.form.get("feed_id", "").strip()
     if kind == "http" and not auth_header and not clear_auth and feed_id:
         with ctx["db"].fairway_session() as session:
-            existing_auth = session.scalar(
-                select(Blocklist.auth_header).where(Blocklist.id == feed_id)
-            )
-        if existing_auth:
-            auth_header = existing_auth
+            existing_row = session.execute(
+                select(Blocklist.url, Blocklist.auth_header).where(Blocklist.id == feed_id)
+            ).mappings().first()
+        if (
+            existing_row
+            and existing_row["auth_header"]
+            and _url_origin(url) == _url_origin(existing_row["url"] or "")
+        ):
+            auth_header = existing_row["auth_header"]
     min_score = _parse_int(request.form.get("min_score"), 0, min_val=0)
 
     result = preview_feed_impact(

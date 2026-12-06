@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/netip"
@@ -39,6 +40,9 @@ const (
 	maxPowReplayEntries      = 10000
 	powReplayPruneAt         = 1024
 	powReplayPruneInterval   = 5
+	powReplayShards          = 32
+	powVerifyRateLimitMax    = 30
+	powVerifyRateLimitWindow = 60
 	defaultPowPageTitle      = "Verifying your browser"
 	defaultPowPageSubtitle   = "Please wait while we verify your browser."
 )
@@ -280,11 +284,15 @@ func verifyPowCookieWithMode(r *http.Request, secret []byte, host, ua string, cl
 	if r == nil || len(secret) == 0 {
 		return false
 	}
-	c, err := r.Cookie(powCookieName)
-	if err != nil || c == nil || c.Value == "" {
-		return false
+	for _, c := range r.CookiesNamed(powCookieName) {
+		if c == nil || c.Value == "" {
+			continue
+		}
+		if verifyPowCookieValueWithMode(c.Value, secret, host, ua, clientIP, requiredDifficulty, requireInteractive, nowUnix) {
+			return true
+		}
 	}
-	return verifyPowCookieValueWithMode(c.Value, secret, host, ua, clientIP, requiredDifficulty, requireInteractive, nowUnix)
+	return false
 }
 
 func verifyPowCookieValue(val string, secret []byte, host, ua string, clientIP netip.Addr, requiredDifficulty int, nowUnix int64) bool {
@@ -463,6 +471,10 @@ type powInteractionMeta struct {
 }
 
 func validatePowInteractionMeta(meta *powInteractionMeta) error {
+	return validatePowInteractionMetaWithServerTime(meta, 0, 0)
+}
+
+func validatePowInteractionMetaWithServerTime(meta *powInteractionMeta, iatUnix, nowUnix int64) error {
 	if meta == nil {
 		return errors.New("interactive verification required")
 	}
@@ -479,6 +491,17 @@ func validatePowInteractionMeta(meta *powInteractionMeta) error {
 	}
 	if meta.ElapsedMs < minInteractiveElapsedMs || meta.ElapsedMs > maxInteractiveElapsedMs {
 		return errors.New("invalid interaction timing")
+	}
+	if iatUnix > 0 && nowUnix > 0 {
+		serverElapsedSec := nowUnix - iatUnix
+		if serverElapsedSec < 0 {
+			serverElapsedSec = 0
+		}
+		// Allow whole-second iat quantization (+2s) and cross-node clock skew (+powClockSkewSec).
+		maxPlausibleMs := (serverElapsedSec + powClockSkewSec + 2) * 1000
+		if meta.ElapsedMs > maxPlausibleMs {
+			return errors.New("inconsistent interaction timing")
+		}
 	}
 	return nil
 }
@@ -500,7 +523,7 @@ func verifyPowSolutionWithMeta(challenge, nonce string, secret []byte, host, ua 
 		return parsedPowChallenge{}, errors.New("insufficient proof of work")
 	}
 	if parsed.interactive {
-		if err := validatePowInteractionMeta(meta); err != nil {
+		if err := validatePowInteractionMetaWithServerTime(meta, parsed.iat, nowUnix); err != nil {
 			return parsedPowChallenge{}, err
 		}
 	}
@@ -551,39 +574,34 @@ func isHTTPSRequest(r *http.Request, state *MatcherState) bool {
 	return false
 }
 
-// powReplayCache is a bounded single-use nonce cache preventing replay of solved challenges.
+type powReplayShard struct {
+	mu        sync.Mutex
+	entries   map[string]int64
+	lastPrune int64
+	hasPruned bool
+}
+
+// powReplayCache is a sharded, bounded single-use nonce cache preventing replay of solved challenges.
+// When a shard is full of unexpired nonces it fails closed rather than evicting live nonces.
 type powReplayCache struct {
 	maxEntries int
 	pruneAt    int
 	count      atomic.Int32
-	mu         sync.Mutex
-	entries    map[string]int64
-	lastPrune  int64
-	hasPruned  bool
+	shards     [powReplayShards]powReplayShard
 }
 
 func newPowReplayCache() *powReplayCache {
-	return &powReplayCache{
+	c := &powReplayCache{
 		maxEntries: maxPowReplayEntries,
 		pruneAt:    powReplayPruneAt,
-		entries:    make(map[string]int64),
 	}
+	for i := range c.shards {
+		c.shards[i].entries = make(map[string]int64)
+	}
+	return c
 }
 
-// Consume records nonceHex as spent until expUnix. Returns false if already spent.
-func (c *powReplayCache) Consume(nonceHex string, expUnix, nowUnix int64) bool {
-	if c == nil || nonceHex == "" {
-		return true
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.entries == nil {
-		c.entries = make(map[string]int64)
-	}
-	if prevExp, exists := c.entries[nonceHex]; exists && nowUnix <= prevExp {
-		return false
-	}
+func (c *powReplayCache) shardParams(nonceHex string) (int, int, int) {
 	capLimit := c.maxEntries
 	if capLimit <= 0 {
 		capLimit = maxPowReplayEntries
@@ -592,32 +610,56 @@ func (c *powReplayCache) Consume(nonceHex string, expUnix, nowUnix int64) bool {
 	if pruneAt <= 0 {
 		pruneAt = powReplayPruneAt
 	}
-	if len(c.entries) >= capLimit || (len(c.entries) >= pruneAt && (!c.hasPruned || nowUnix-c.lastPrune >= powReplayPruneInterval)) {
-		for k, exp := range c.entries {
+	if capLimit < powReplayShards {
+		return 0, capLimit, pruneAt
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(nonceHex))
+	idx := int(h.Sum32() % powReplayShards)
+	perShardCap := (capLimit + powReplayShards - 1) / powReplayShards
+	perShardPrune := max(1, (pruneAt+powReplayShards-1)/powReplayShards)
+	return idx, perShardCap, perShardPrune
+}
+
+// Consume records nonceHex as spent until expUnix. Returns false if already spent or cache is saturated.
+func (c *powReplayCache) Consume(nonceHex string, expUnix, nowUnix int64) bool {
+	if c == nil || nonceHex == "" {
+		return true
+	}
+	idx, shardCap, shardPruneAt := c.shardParams(nonceHex)
+	s := &c.shards[idx]
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.entries == nil {
+		s.entries = make(map[string]int64)
+	}
+	if prevExp, exists := s.entries[nonceHex]; exists && nowUnix <= prevExp {
+		return false
+	}
+	if len(s.entries) >= shardCap || (len(s.entries) >= shardPruneAt && (!s.hasPruned || nowUnix-s.lastPrune >= powReplayPruneInterval)) {
+		removed := 0
+		for k, exp := range s.entries {
 			if nowUnix > exp {
-				delete(c.entries, k)
+				delete(s.entries, k)
+				removed++
 			}
 		}
-		c.lastPrune = nowUnix
-		c.hasPruned = true
-	}
-	if len(c.entries) >= capLimit {
-		var oldestKey string
-		var oldestExp int64
-		first := true
-		for k, exp := range c.entries {
-			if first || exp < oldestExp {
-				oldestKey = k
-				oldestExp = exp
-				first = false
-			}
-		}
-		if !first {
-			delete(c.entries, oldestKey)
+		s.lastPrune = nowUnix
+		s.hasPruned = true
+		if removed > 0 {
+			c.count.Add(-int32(removed))
 		}
 	}
-	c.entries[nonceHex] = expUnix
-	c.count.Store(int32(len(c.entries)))
+	if len(s.entries) >= shardCap {
+		// Fail closed: never evict an unexpired nonce to prevent challenge replay.
+		return false
+	}
+	if _, existed := s.entries[nonceHex]; !existed {
+		c.count.Add(1)
+	}
+	s.entries[nonceHex] = expUnix
 	return true
 }
 
@@ -648,6 +690,13 @@ func (a *App) handlePowVerify(w http.ResponseWriter, r *http.Request, state *Mat
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "method_not_allowed"})
+		return
+	}
+	if a.rateLimiter != nil && clientIP.IsValid() && a.rateLimiter.Exceeds("__pow_verify__", clientIP, powVerifyRateLimitMax, powVerifyRateLimitWindow, nowUnix) {
+		w.Header().Set("Retry-After", strconv.Itoa(powVerifyRateLimitWindow))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "too_many_requests"})
 		return
 	}
 

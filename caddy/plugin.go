@@ -48,6 +48,7 @@ type App struct {
 	requestsDelta      atomic.Int64
 	droppedEvents      atomic.Int64
 	eventsCh           chan AccessEvent
+	priorityEventsCh   chan AccessEvent
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -82,6 +83,7 @@ func (a *App) Provision(ctx caddy.Context) error {
 	a.ephemeralPowSecret = make([]byte, 32)
 	_, _ = rand.Read(a.ephemeralPowSecret)
 	a.eventsCh = make(chan AccessEvent, eventQueueCapacity)
+	a.priorityEventsCh = make(chan AccessEvent, priorityEventQueueCapacity)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 
 	// Load last persisted policy snapshot immediately so restarts stay protected even if central is down.
@@ -200,7 +202,6 @@ func (m *Middleware) Provision(ctx caddy.Context) error {
 	}
 	m.app = app
 	m.compiledExemptPaths = m.buildExemptPaths()
-	m.app.ensureStarted()
 	return nil
 }
 
@@ -284,6 +285,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	}
 
 	a := m.app
+	if a.cfg.CentralURL != "" {
+		a.ensureStarted()
+	}
 	a.requestsDelta.Add(1)
 
 	state := a.state.Load()
@@ -307,9 +311,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	evUA := truncateString(ua, maxEventUALen)
 
 	if !allowlisted && (state != nil || a.localBans != nil) {
-		isBanned := (state != nil && clientIP.IsValid() && state.IsBanned(clientIP)) ||
-			(clientIP.IsValid() && a.localBans != nil && a.localBans.IsBanned(clientIP, nowUnix))
-		if isBanned {
+		stateBanned := state != nil && clientIP.IsValid() && state.IsBanned(clientIP)
+		localBanned := !stateBanned && clientIP.IsValid() && a.localBans != nil && a.localBans.IsBanned(clientIP, nowUnix)
+		if stateBanned || localBanned {
+			banRuleID := "decision_ban"
+			if localBanned {
+				banRuleID = "local_ban"
+			}
 			if !effectiveDryRun {
 				refID := newRefID()
 				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
@@ -324,12 +332,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 					Status:    a.cfg.BlockStatus,
 					LatencyMs: 0,
 					UA:        evUA,
-					RuleID:    "",
+					RuleID:    banRuleID,
 					Action:    "blocked",
 					RefID:     refID,
 				})
 				return nil
 			}
+			matchedRuleID = banRuleID
 			action = "dry_run_block"
 		}
 	}
@@ -428,32 +437,36 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 					}
 				} else {
 					dryRunChallenge = true
+					if matchedRuleID == "" {
+						matchedRuleID = "decision_challenge"
+					}
 				}
 			}
 
 			if !ruleBypassed {
 				polMatched, polExempt, polDryRun, polDiff, polInteractive, polID := state.MatchPowPolicy(r, host)
-				if polMatched {
-					if !polExempt {
-						if !polDryRun && !effectiveDryRun {
-							needChallenge = true
-							if polDiff > reqDifficulty {
-								reqDifficulty = polDiff
-							}
-							if polInteractive {
-								reqInteractive = true
-							}
-							if challengeRuleID == "" {
-								challengeRuleID = polID
-							}
-						} else {
-							dryRunChallenge = true
-							if matchedRuleID == "" {
-								matchedRuleID = polID
-							}
+				if polMatched && !polExempt {
+					if !polDryRun && !effectiveDryRun {
+						needChallenge = true
+						if polDiff > reqDifficulty {
+							reqDifficulty = polDiff
+						}
+						if polInteractive {
+							reqInteractive = true
+						}
+						if challengeRuleID == "" {
+							challengeRuleID = polID
+						}
+					} else {
+						dryRunChallenge = true
+						if matchedRuleID == "" {
+							matchedRuleID = polID
 						}
 					}
-				} else if m.Challenge {
+				}
+				// Evaluate Caddyfile `fairway challenge` whenever central did not actively enforce a policy
+				// (including when a central policy matched in dry_run mode).
+				if m.Challenge && (!polMatched || polDryRun) {
 					if !isPowExemptByLists(r, true, m.getExemptPaths(), nil) {
 						cDiff := clampPowDifficulty(m.ChallengeDifficulty, powCfg.DefaultDifficulty)
 						if !effectiveDryRun {
@@ -516,6 +529,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 			}
 		} else if dryRunChallenge && action == "allow" {
 			action = "dry_run_challenge"
+		}
+
+		// Enforce content_length max-body rules on chunked / streamed H2/H3 bodies (ContentLength < 0).
+		if !effectiveDryRun && !ruleBypassed && state != nil && r.ContentLength < 0 && r.Body != nil {
+			if maxBytes := state.MaxBodyBytesLimit(r, clientIP, nowUnix); maxBytes > 0 {
+				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+			}
 		}
 	}
 

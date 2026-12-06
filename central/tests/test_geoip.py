@@ -128,7 +128,7 @@ def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx
         def __exit__(self, exc_type, exc, tb):
             return False
 
-        def starttls(self):
+        def starttls(self, context=None):
             pass
 
         def login(self, user, pw):
@@ -166,3 +166,86 @@ def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx
     with caplog.at_level(logging.WARNING, logger="fairway.notifier"):
         notifier._deliver({"subject": "s", "body": "b", "html_body": "h"})
     assert any("SMTP notification delivery failed" in rec.message for rec in caplog.records)
+
+
+def test_notifier_smtp_tls_context_and_telegram_token_redaction(fairway_ctx, monkeypatch, caplog):
+    import logging
+    import ssl
+    import requests
+    from fairway.notifier import Notifier
+
+    db = fairway_ctx["db"]
+    redis_store = fairway_ctx["redis"]
+    fake_token = "123456789:AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPP123"
+
+    db.set_settings_bulk(
+        {
+            "smtp_host": "mail.example.test",
+            "smtp_port": "587",
+            "smtp_use_tls": "true",
+            "smtp_to_addrs": "ops@example.test",
+            "telegram_bot_token": fake_token,
+            "telegram_chat_id": "999999",
+        }
+    )
+
+    seen_contexts: list[ssl.SSLContext | None] = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None, context=None):
+            if context is not None:
+                seen_contexts.append(context)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self, context=None):
+            seen_contexts.append(context)
+
+        def send_message(self, msg):
+            pass
+
+    monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
+
+    notif = Notifier(db, redis_store, start_worker=False, sync=True)
+    ok_smtp, _ = notif.send_test("smtp")
+    assert ok_smtp is True
+    assert len(seen_contexts) == 1
+    assert isinstance(seen_contexts[0], ssl.SSLContext)
+    assert seen_contexts[0].verify_mode == ssl.CERT_REQUIRED
+    assert seen_contexts[0].check_hostname is True
+
+    # Port 465 SMTP_SSL also enforces SSLContext
+    db.set_setting("smtp_port", "465")
+    ok_ssl, _ = notif.send_test("smtp")
+    assert ok_ssl is True
+    assert len(seen_contexts) == 2
+    assert isinstance(seen_contexts[1], ssl.SSLContext)
+    assert seen_contexts[1].verify_mode == ssl.CERT_REQUIRED
+
+    # Telegram error must redact bot token from both send_test return value and logs
+    def _boom(url, **_kwargs):
+        raise requests.exceptions.ConnectionError(f"Failed connecting to {url}")
+
+    monkeypatch.setattr("requests.post", _boom)
+    ok_tg, err_msg = notif.send_test("telegram")
+    assert ok_tg is False
+    assert fake_token not in err_msg
+    assert "bot[REDACTED]" in err_msg
+
+    with caplog.at_level(logging.WARNING, logger="fairway.notifier"):
+        notif._deliver({"subject": "s", "body": "b", "html_body": "h"})
+    joined_logs = "\n".join(r.message for r in caplog.records)
+    assert fake_token not in joined_logs
+    assert "bot[REDACTED]" in joined_logs
+
+    # Malformed token rejected before request
+    db.set_setting("telegram_bot_token", "bad/token?x=1")
+    ok_bad, bad_msg = notif.send_test("telegram")
+    assert ok_bad is False
+    assert "Invalid Telegram bot token format" in bad_msg
+

@@ -59,7 +59,27 @@ def test_enroll_and_key_rotation(client, fairway_ctx):
     assert data1["api_key"].startswith("sk_node_")
     assert data1["status"] == "active"
 
-    # Re-enroll rotates key while preserving node_id
+    # Unauthenticated re-enroll of an already-active node is rejected (409) so a leaked
+    # enroll_token cannot hijack active edge nodes.
+    r_hijack = client.post(
+        "/api/v1/nodes/enroll",
+        json={
+            "enroll_token": "enr_test_secret_token",
+            "node_name": "edge-1",
+            "caddy_version": "v2.9.2",
+            "plugin_version": "0.1.1",
+        },
+    )
+    assert r_hijack.status_code == 409
+    assert r_hijack.get_json()["error"] == "node_already_active"
+
+    # Existing key still works after rejected takeover attempt
+    r_still = client.get(
+        "/api/v1/sync", headers={"Authorization": f"Bearer {data1['api_key']}"}
+    )
+    assert r_still.status_code == 200
+
+    # Authenticated re-enroll (proving current Bearer key) rotates key while preserving node_id
     r2 = client.post(
         "/api/v1/nodes/enroll",
         json={
@@ -68,6 +88,7 @@ def test_enroll_and_key_rotation(client, fairway_ctx):
             "caddy_version": "v2.9.2",
             "plugin_version": "0.1.1",
         },
+        headers={"Authorization": f"Bearer {data1['api_key']}"},
     )
     assert r2.status_code == 200
     data2 = r2.get_json()
@@ -85,6 +106,20 @@ def test_enroll_and_key_rotation(client, fairway_ctx):
         "/api/v1/sync", headers={"Authorization": f"Bearer {data2['api_key']}"}
     )
     assert r_new.status_code == 200
+
+    # Admin-initiated key rotation ("rot_" sentinel hash) allows unauthenticated re-enroll
+    db = fairway_ctx["db"]
+    with db.fairway_tx() as session:
+        session.execute(
+            update(Node).where(Node.id == data1["node_id"]).values(api_key_hash="rot_admin_reset")
+        )
+    r3 = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-1"},
+    )
+    assert r3.status_code == 200
+    assert r3.get_json()["node_id"] == data1["node_id"]
+    assert r3.get_json()["api_key"] != data2["api_key"]
 
 
 def test_enroll_rate_limit_and_validation(client):
@@ -574,9 +609,13 @@ def test_revoked_node_cannot_self_reactivate_via_enroll(client, fairway_ctx):
         assert row.status == "revoked"
         assert row.api_key_hash == old_hash
 
-    # Once an admin explicitly re-activates it, key rotation works again
+    # Once an admin explicitly re-activates and marks the key rotated, re-enrollment works again
     with db.fairway_tx() as session:
-        session.execute(update(Node).where(Node.id == node_id).values(status="active"))
+        session.execute(
+            update(Node)
+            .where(Node.id == node_id)
+            .values(status="active", api_key_hash="rot_reactivated")
+        )
     r3 = client.post(
         "/api/v1/nodes/enroll",
         json={"enroll_token": "enr_test_secret_token", "node_name": "edge-rev-test"},
@@ -763,4 +802,97 @@ def test_sync_cache_linear_cidr_subtraction_performance_and_no_store_header(clie
     r304 = client.get("/api/v1/sync", headers={**hdrs, "If-None-Match": etag})
     assert r304.status_code == 304
     assert r304.headers.get("Cache-Control") == "no-store"
+
+
+def test_heartbeat_delta_cap_and_maintenance_fault_isolation(client, fairway_ctx):
+    from fairway.api import MAX_HEARTBEAT_DELTA
+    from fairway.jobs import run_maintenance
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    redis_store = fairway_ctx["redis"]
+    now = int(time.time())
+
+    # 1. Poison-pill huge delta header is clamped at MAX_HEARTBEAT_DELTA instead of overflowing BIGINT
+    enroll = client.post(
+        "/api/v1/nodes/enroll",
+        json={"enroll_token": "enr_test_secret_token", "node_name": "edge-poison"},
+    )
+    assert enroll.status_code == 200
+    node_id = enroll.get_json()["node_id"]
+    api_key = enroll.get_json()["api_key"]
+
+    r = client.get(
+        "/api/v1/sync",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "X-Fairway-Requests-Delta": "9223372036854775800",
+            "X-Fairway-Blocked-Delta": "9223372036854775800",
+        },
+    )
+    assert r.status_code == 200
+    fairway_ctx["heartbeats"].flush_to_db(db)
+
+    with db.fairway_session() as session:
+        node = session.get(Node, node_id)
+        assert node is not None
+        assert node.total_requests == MAX_HEARTBEAT_DELTA
+        assert node.total_blocked == MAX_HEARTBEAT_DELTA
+
+    # 2. Even if heartbeat flushing raises, maintenance still expires decisions
+    with db.fairway_tx() as session:
+        session.add(
+            Decision(
+                target="198.51.100.250",
+                scope="ip",
+                action="ban",
+                source="manual",
+                reason="expiring",
+                created_at=now - 100,
+                expires_at=now - 10,
+            )
+        )
+
+    class BrokenHB:
+        def flush_to_db(self, _db):
+            raise RuntimeError("redis down")
+
+        def get_overlay(self):
+            return {}
+
+    summary = run_maintenance(
+        db, cache, redis_store, heartbeats=BrokenHB(), now=now, use_lock=False
+    )
+    assert summary["expired_decisions"] == 1
+
+
+def test_sync_cache_respects_lock_not_acquired(fairway_ctx, monkeypatch):
+    from contextlib import contextmanager
+    import pytest
+
+    cache = fairway_ctx["cache"]
+    redis_store = fairway_ctx["redis"]
+
+    # Warm initial snapshot first
+    snap1 = cache.get_snapshot()
+    assert snap1 is not None
+
+    # Force a generation bump and simulate lock timeout (acquired=False)
+    cache.mark_decisions_dirty()
+
+    @contextmanager
+    def _never_acquire(*_args, **_kwargs):
+        yield False
+
+    monkeypatch.setattr(redis_store, "distributed_lock", _never_acquire)
+
+    # Should fall back to existing local snapshot instead of racing without lock
+    snap2 = cache.get_snapshot()
+    assert snap2.etag == snap1.etag
+
+    # With no local snapshot and lock unacquired, must fail cleanly instead of racing
+    cache._snapshot = None
+    with pytest.raises(RuntimeError, match="Timed out acquiring sync snapshot build lock"):
+        cache.get_snapshot()
+
 

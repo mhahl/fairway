@@ -598,6 +598,55 @@ func (m *MatcherState) IsChallenged(ip netip.Addr) bool {
 	return false
 }
 
+const maxInspectCandidateLen = 65536
+
+func capInspectLen(s string) string {
+	if len(s) <= maxInspectCandidateLen {
+		return s
+	}
+	return s[:maxInspectCandidateLen]
+}
+
+// hasSuspiciousPathEncoding returns true if the raw or decoded request path contains
+// percent-encoding, backslashes, null bytes, dot-dot traversal, or duplicate slashes.
+// Such paths must never be granted exemptions (PoW exemptions or ExcludePaths).
+func hasSuspiciousPathEncoding(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	for _, p := range [...]string{r.URL.RawPath, r.URL.Path} {
+		if p == "" {
+			continue
+		}
+		if strings.ContainsAny(p, "%\\\x00") || strings.Contains(p, "..") || strings.Contains(p, "//") {
+			return true
+		}
+	}
+	return false
+}
+
+// pathMatchesPrefixBounded matches prefixes on path-segment boundaries so "/healthz"
+// matches "/healthz" and "/healthz/live" but never "/healthz-admin", and file-like
+// prefixes with extensions (e.g. "/robots.txt") require exact match.
+func pathMatchesPrefixBounded(lowerPath, pfx string) bool {
+	if pfx == "" {
+		return false
+	}
+	if pfx == "/" {
+		return strings.HasPrefix(lowerPath, "/")
+	}
+	if strings.HasSuffix(pfx, "/") {
+		return strings.HasPrefix(lowerPath, pfx)
+	}
+	if lowerPath == pfx {
+		return true
+	}
+	if strings.Contains(path.Base(pfx), ".") {
+		return false
+	}
+	return strings.HasPrefix(lowerPath, pfx+"/")
+}
+
 // canonicalCleanPath normalizes a request path with 2-pass percent-decoding and path cleaning
 // so path-traversal tricks like /robots.txt/../admin cannot falsely match exempt prefixes.
 func canonicalCleanPath(r *http.Request) string {
@@ -608,6 +657,7 @@ func canonicalCleanPath(r *http.Request) string {
 	if rawPath == "" {
 		return "/"
 	}
+	rawPath = capInspectLen(rawPath)
 	if rawPath == r.URL.Path && isSimpleCleanPath(rawPath) {
 		return rawPath
 	}
@@ -617,23 +667,29 @@ func canonicalCleanPath(r *http.Request) string {
 }
 
 func isPowExemptByLists(r *http.Request, exemptStatic bool, exemptPaths []string, exemptUAs []string) bool {
-	cleanPath := canonicalCleanPath(r)
-	if exemptStatic && isStaticAssetPath(cleanPath) {
-		return true
-	}
-	if len(exemptPaths) > 0 {
-		lowerPath := strings.ToLower(cleanPath)
-		for _, ep := range exemptPaths {
-			if ep != "" && strings.HasPrefix(lowerPath, ep) {
-				return true
+	if !hasSuspiciousPathEncoding(r) {
+		cleanPath := canonicalCleanPath(r)
+		if exemptStatic && (r.Method == http.MethodGet || r.Method == http.MethodHead) && isStaticAssetPath(cleanPath) {
+			return true
+		}
+		if len(exemptPaths) > 0 {
+			lowerPath := strings.ToLower(cleanPath)
+			for _, ep := range exemptPaths {
+				if pathMatchesPrefixBounded(lowerPath, ep) {
+					return true
+				}
 			}
 		}
 	}
-	if len(exemptUAs) > 0 {
-		lowerUA := strings.ToLower(r.UserAgent())
-		for _, eua := range exemptUAs {
-			if eua != "" && strings.Contains(lowerUA, eua) {
-				return true
+	if len(exemptUAs) > 0 && r != nil {
+		// Require exactly one User-Agent header so a second malicious header cannot piggyback on an exempt first UA.
+		uaVals := r.Header.Values("User-Agent")
+		if len(uaVals) == 1 {
+			lowerUA := strings.ToLower(uaVals[0])
+			for _, eua := range exemptUAs {
+				if eua != "" && strings.Contains(lowerUA, eua) {
+					return true
+				}
 			}
 		}
 	}
@@ -691,7 +747,7 @@ func matchesAnyTrie(ip netip.Addr, codes []string, tries map[string]*bart.Lite) 
 
 func pathMatchesAnyPrefix(lowerPath string, prefixes []string) bool {
 	for _, pfx := range prefixes {
-		if pfx != "" && strings.HasPrefix(lowerPath, pfx) {
+		if pathMatchesPrefixBounded(lowerPath, pfx) {
 			return true
 		}
 	}
@@ -701,6 +757,106 @@ func pathMatchesAnyPrefix(lowerPath string, prefixes []string) bool {
 // MatchURLRule evaluates all compiled URL/header rules against normalized request fields.
 func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 	return m.MatchURLRuleWithContext(r, netip.Addr{}, time.Now().Unix(), nil)
+}
+
+// MaxBodyBytesLimit returns the strictest positive max-body-bytes cap from active blocking
+// content_length rules when the request has an unknown Content-Length (e.g. chunked / H2 / H3).
+func (m *MatcherState) MaxBodyBytesLimit(r *http.Request, clientIP netip.Addr, nowUnix int64) int64 {
+	if m == nil || r == nil || r.ContentLength >= 0 || len(m.urlRules) == 0 {
+		return 0
+	}
+	host := normalizeHost(r.Host)
+	var cleanIP netip.Addr
+	if clientIP.IsValid() {
+		cleanIP = clientIP.Unmap().WithZone("")
+	}
+	suspiciousPath := hasSuspiciousPathEncoding(r)
+	var lowerPaths []string
+	var cleanPathLower string
+	var cleanPathReady bool
+
+	var strictest int64
+	for _, rule := range m.urlRules {
+		if rule.Target != "content_length" || rule.DryRun || rule.Negate || rule.MatchType == "missing" {
+			continue
+		}
+		if rule.Action != "block" && rule.Action != "block_and_count" && rule.Action != "instant_ban" {
+			continue
+		}
+		if rule.ExpiresAt > 0 && nowUnix > 0 && nowUnix >= rule.ExpiresAt {
+			continue
+		}
+		if len(rule.Methods) > 0 {
+			if _, ok := rule.Methods[strings.ToUpper(r.Method)]; !ok {
+				continue
+			}
+		}
+		if !rule.IncludeHosts.isEmpty() && !rule.IncludeHosts.matches(host) {
+			continue
+		}
+		if !rule.ExcludeHosts.isEmpty() && rule.ExcludeHosts.matches(host) {
+			continue
+		}
+		if len(rule.LowerIncludePaths) > 0 {
+			if lowerPaths == nil {
+				lowerPaths = lowerSlice(normalizedPathCandidates(r))
+			}
+			incMatched := false
+			for _, lp := range lowerPaths {
+				if pathMatchesAnyPrefix(lp, rule.LowerIncludePaths) {
+					incMatched = true
+					break
+				}
+			}
+			if !incMatched {
+				continue
+			}
+		}
+		if len(rule.LowerExcludePaths) > 0 && !suspiciousPath {
+			if !cleanPathReady {
+				cleanPathLower = strings.ToLower(canonicalCleanPath(r))
+				cleanPathReady = true
+			}
+			if pathMatchesAnyPrefix(cleanPathLower, rule.LowerExcludePaths) {
+				continue
+			}
+		}
+		if rule.IncludeCIDRs != nil && (!cleanIP.IsValid() || !rule.IncludeCIDRs.Contains(cleanIP)) {
+			continue
+		}
+		if rule.ExcludeCIDRs != nil && cleanIP.IsValid() && rule.ExcludeCIDRs.Contains(cleanIP) {
+			continue
+		}
+		if len(rule.IncludeCountries) > 0 && !matchesAnyTrie(cleanIP, rule.IncludeCountries, m.geoTries) {
+			continue
+		}
+		if len(rule.ExcludeCountries) > 0 && matchesAnyTrie(cleanIP, rule.ExcludeCountries, m.geoTries) {
+			continue
+		}
+		if len(rule.IncludeASNs) > 0 && !matchesAnyTrie(cleanIP, rule.IncludeASNs, m.asnTries) {
+			continue
+		}
+		if len(rule.ExcludeASNs) > 0 && matchesAnyTrie(cleanIP, rule.ExcludeASNs, m.asnTries) {
+			continue
+		}
+		for _, chk := range rule.ContentLengthChecks {
+			var limit int64
+			switch chk.op {
+			case ">":
+				if chk.value >= 0 {
+					limit = chk.value
+				}
+			case ">=":
+				if chk.value > 0 {
+					limit = chk.value - 1
+				}
+			}
+			if limit > 0 && (strictest == 0 || limit < strictest) {
+				strictest = limit
+			}
+		}
+	}
+	return strictest
 }
 
 // MatchURLRuleWithContext evaluates compiled URL/header rules with client IP, timestamp, and edge rate limiter.
@@ -724,19 +880,43 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 		lowerCombined      []string
 		cleanPathLower     string
 		cleanPathReady     bool
-		uaTargets          [1]string
-		lowerUATargets     [1]string
+		suspiciousPath     bool
+		suspiciousReady    bool
+		uaTargets          []string
+		lowerUATargets     []string
 		uaReady            bool
 	)
 
-	if m.hasPathRule || m.hasCombinedRule {
-		pathCandidates = normalizedPathCandidates(r)
+	getPaths := func() []string {
+		if pathCandidates == nil {
+			pathCandidates = normalizedPathCandidates(r)
+		}
+		return pathCandidates
 	}
-	if m.hasQueryRule || m.hasCombinedRule {
-		queryCandidates = normalizedQueryCandidates(r)
+	getLowerPaths := func() []string {
+		if lowerPaths == nil {
+			lowerPaths = lowerSlice(getPaths())
+		}
+		return lowerPaths
 	}
-	if m.hasCombinedRule {
-		combinedCandidates = buildCombinedCandidates(pathCandidates, queryCandidates)
+	getQueries := func() []string {
+		if queryCandidates == nil {
+			queryCandidates = normalizedQueryCandidates(r)
+		}
+		return queryCandidates
+	}
+	getCombined := func() []string {
+		if combinedCandidates == nil {
+			combinedCandidates = buildAlignedCombinedCandidates(r)
+		}
+		return combinedCandidates
+	}
+	isSuspiciousPath := func() bool {
+		if !suspiciousReady {
+			suspiciousPath = hasSuspiciousPathEncoding(r)
+			suspiciousReady = true
+		}
+		return suspiciousPath
 	}
 
 	for _, rule := range m.urlRules {
@@ -754,15 +934,24 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 		if !rule.ExcludeHosts.isEmpty() && rule.ExcludeHosts.matches(host) {
 			continue
 		}
-		if len(rule.LowerIncludePaths) > 0 || len(rule.LowerExcludePaths) > 0 {
+		if len(rule.LowerIncludePaths) > 0 {
+			incMatched := false
+			for _, lp := range getLowerPaths() {
+				if pathMatchesAnyPrefix(lp, rule.LowerIncludePaths) {
+					incMatched = true
+					break
+				}
+			}
+			if !incMatched {
+				continue
+			}
+		}
+		if len(rule.LowerExcludePaths) > 0 && !isSuspiciousPath() {
 			if !cleanPathReady {
 				cleanPathLower = strings.ToLower(canonicalCleanPath(r))
 				cleanPathReady = true
 			}
-			if len(rule.LowerIncludePaths) > 0 && !pathMatchesAnyPrefix(cleanPathLower, rule.LowerIncludePaths) {
-				continue
-			}
-			if len(rule.LowerExcludePaths) > 0 && pathMatchesAnyPrefix(cleanPathLower, rule.LowerExcludePaths) {
+			if pathMatchesAnyPrefix(cleanPathLower, rule.LowerExcludePaths) {
 				continue
 			}
 		}
@@ -790,54 +979,69 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 
 		switch rule.Target {
 		case "path":
+			pc := getPaths()
 			if rule.MatchType == "missing" {
-				matched = len(pathCandidates) == 0 || (len(pathCandidates) == 1 && pathCandidates[0] == "")
+				matched = len(pc) == 0 || (len(pc) == 1 && pc[0] == "")
 			} else {
 				var lt []string
 				if needLower {
-					if lowerPaths == nil {
-						lowerPaths = lowerSlice(pathCandidates)
-					}
-					lt = lowerPaths
+					lt = getLowerPaths()
 				}
-				matched = matchTargets(rule, pathCandidates, lt)
+				matched = matchTargets(rule, pc, lt)
 			}
 		case "query":
 			if rule.MatchType == "missing" {
 				matched = r.URL == nil || r.URL.RawQuery == ""
 			} else {
+				qc := getQueries()
 				var lt []string
 				if needLower {
 					if lowerQueries == nil {
-						lowerQueries = lowerSlice(queryCandidates)
+						lowerQueries = lowerSlice(qc)
 					}
 					lt = lowerQueries
 				}
-				matched = matchTargets(rule, queryCandidates, lt)
+				matched = matchTargets(rule, qc, lt)
 			}
 		case "path_and_query":
+			cc := getCombined()
 			if rule.MatchType == "missing" {
-				matched = len(combinedCandidates) == 0
+				matched = len(cc) == 0
 			} else {
 				var lt []string
 				if needLower {
 					if lowerCombined == nil {
-						lowerCombined = lowerSlice(combinedCandidates)
+						lowerCombined = lowerSlice(cc)
 					}
 					lt = lowerCombined
 				}
-				matched = matchTargets(rule, combinedCandidates, lt)
+				matched = matchTargets(rule, cc, lt)
 			}
 		case "user_agent":
 			if !uaReady {
-				uaTargets[0] = r.UserAgent()
-				lowerUATargets[0] = strings.ToLower(uaTargets[0])
+				rawVals := r.Header.Values("User-Agent")
+				if len(rawVals) == 0 {
+					uaTargets = []string{""}
+				} else {
+					uaTargets = make([]string, len(rawVals))
+					for i, v := range rawVals {
+						uaTargets[i] = capInspectLen(v)
+					}
+				}
+				lowerUATargets = lowerSlice(uaTargets)
 				uaReady = true
 			}
 			if rule.MatchType == "missing" {
-				matched = strings.TrimSpace(uaTargets[0]) == ""
+				allBlank := true
+				for _, v := range uaTargets {
+					if strings.TrimSpace(v) != "" {
+						allBlank = false
+						break
+					}
+				}
+				matched = allBlank
 			} else {
-				matched = matchTargets(rule, uaTargets[:], lowerUATargets[:])
+				matched = matchTargets(rule, uaTargets, lowerUATargets)
 			}
 		case "header":
 			if rule.HeaderName == "" {
@@ -893,22 +1097,40 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 			}
 		case "cookie":
 			if rule.HeaderName != "" {
-				c, err := r.Cookie(rule.HeaderName)
+				cookies := r.CookiesNamed(rule.HeaderName)
 				if rule.MatchType == "missing" {
-					matched = err != nil || c == nil || c.Value == ""
-				} else if err == nil && c != nil {
-					t := []string{c.Value}
-					var lt []string
-					if needLower {
-						lt = []string{strings.ToLower(c.Value)}
+					allEmpty := true
+					for _, c := range cookies {
+						if c != nil && c.Value != "" {
+							allEmpty = false
+							break
+						}
 					}
-					matched = matchTargets(rule, t, lt)
+					matched = allEmpty
+				} else if len(cookies) > 0 {
+					vals := make([]string, 0, len(cookies))
+					for _, c := range cookies {
+						if c != nil {
+							vals = append(vals, capInspectLen(c.Value))
+						}
+					}
+					if len(vals) > 0 {
+						var lt []string
+						if needLower {
+							lt = lowerSlice(vals)
+						}
+						matched = matchTargets(rule, vals, lt)
+					}
 				}
 			} else {
-				vals := r.Header.Values("Cookie")
+				rawVals := r.Header.Values("Cookie")
 				if rule.MatchType == "missing" {
-					matched = len(vals) == 0
-				} else if len(vals) > 0 {
+					matched = len(rawVals) == 0
+				} else if len(rawVals) > 0 {
+					vals := make([]string, len(rawVals))
+					for i, v := range rawVals {
+						vals[i] = capInspectLen(v)
+					}
 					var lt []string
 					if needLower {
 						lt = lowerSlice(vals)
@@ -1001,17 +1223,19 @@ func normalizedPathCandidates(r *http.Request) []string {
 	if rawPath == "" {
 		return []string{"/"}
 	}
+	rawPath = capInspectLen(rawPath)
+	urlPath := capInspectLen(r.URL.Path)
 	// Fast path: clean ASCII/UTF-8 path with no percent-encoding, backslashes, or dot segments.
-	if rawPath == r.URL.Path && isSimpleCleanPath(rawPath) {
+	if rawPath == urlPath && isSimpleCleanPath(rawPath) {
 		return []string{rawPath}
 	}
 
 	decoded1 := decodePercentPass(rawPath, false)
 	decoded2 := decodePercentPass(decoded1, false)
 	cleanDecoded2 := cleanURLPath(decoded2)
-	cleanOrig := cleanURLPath(r.URL.Path)
+	cleanOrig := cleanURLPath(urlPath)
 
-	paths := uniqueNonEmpty(rawPath, r.URL.Path, decoded1, decoded2, cleanOrig, cleanDecoded2)
+	paths := uniqueNonEmpty(rawPath, urlPath, decoded1, decoded2, cleanOrig, cleanDecoded2)
 	if len(paths) == 0 {
 		return []string{"/"}
 	}
@@ -1019,7 +1243,7 @@ func normalizedPathCandidates(r *http.Request) []string {
 }
 
 func normalizedQueryCandidates(r *http.Request) []string {
-	rawQuery := r.URL.RawQuery
+	rawQuery := capInspectLen(r.URL.RawQuery)
 	if rawQuery == "" {
 		return []string{""}
 	}
@@ -1031,28 +1255,48 @@ func normalizedQueryCandidates(r *http.Request) []string {
 	return uniqueNonEmpty(rawQuery, q1, q2)
 }
 
-func buildCombinedCandidates(paths, queries []string) []string {
-	if len(queries) == 1 && queries[0] == "" {
-		return paths
+// buildAlignedCombinedCandidates builds at most 4 aligned path?query representations
+// (raw, URL.Path, 1x-decoded, 2x-decoded+cleaned) instead of an O(P*Q) Cartesian product.
+func buildAlignedCombinedCandidates(r *http.Request) []string {
+	rawPath := r.URL.RawPath
+	if rawPath == "" {
+		rawPath = r.URL.Path
 	}
-	if len(paths) == 1 && len(queries) == 1 {
-		return []string{paths[0] + "?" + queries[0]}
+	if rawPath == "" {
+		rawPath = "/"
 	}
-	combined := make([]string, 0, len(paths)*len(queries))
-	seen := make(map[string]struct{}, len(paths)*len(queries))
-	for _, p := range paths {
-		for _, q := range queries {
-			c := p
-			if q != "" {
-				c = p + "?" + q
-			}
-			if _, ok := seen[c]; !ok {
-				seen[c] = struct{}{}
-				combined = append(combined, c)
-			}
+	rawPath = capInspectLen(rawPath)
+	urlPath := capInspectLen(r.URL.Path)
+	if urlPath == "" {
+		urlPath = "/"
+	}
+	rawQuery := capInspectLen(r.URL.RawQuery)
+	if rawQuery == "" {
+		return normalizedPathCandidates(r)
+	}
+
+	joinPQ := func(p, q string) string {
+		if q == "" {
+			return p
 		}
+		return p + "?" + q
 	}
-	return combined
+
+	if rawPath == urlPath && isSimpleCleanPath(rawPath) && !strings.ContainsAny(rawQuery, "%+") {
+		return []string{joinPQ(rawPath, rawQuery)}
+	}
+
+	p1 := decodePercentPass(rawPath, false)
+	p2 := cleanURLPath(decodePercentPass(p1, false))
+	q1 := decodePercentPass(rawQuery, true)
+	q2 := decodePercentPass(q1, true)
+
+	return uniqueNonEmpty(
+		joinPQ(rawPath, rawQuery),
+		joinPQ(urlPath, rawQuery),
+		joinPQ(p1, q1),
+		joinPQ(p2, q2),
+	)
 }
 
 func cleanURLPath(p string) string {

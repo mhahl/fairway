@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select
 
 from fairway.jobs import run_maintenance
-from fairway.models import Decision, URLRule
+from fairway.models import AccessLog, Blocklist, BlocklistEntry, Decision, PowPolicy, URLRule
 from fairway.yaml_io import export_yaml, import_yaml
 
 
@@ -511,3 +511,148 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
     body_au = r_test_au.get_data(as_text=True)
     assert "Geo-block admin updated" not in body_au
     assert "AU" in body_au
+
+
+def test_access_logs_display_human_readable_reasons_for_rules_decisions_and_blocklists(
+    client, fairway_ctx
+):
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    now = int(time.time())
+
+    with db.fairway_tx() as session:
+        session.add(
+            PowPolicy(
+                id="pol_logs_reason_test",
+                name="API Shield Policy",
+                difficulty=4,
+                mode="auto",
+                include_hosts_json=json.dumps(["api.example.com"]),
+                enabled=1,
+            )
+        )
+        session.add(
+            Decision(
+                target="198.51.100.201",
+                scope="ip",
+                action="ban",
+                source="scenario",
+                scenario="http_404_probing",
+                reason="404 Probing",
+                offense_count=1,
+                created_at=now - 60,
+                expires_at=now + 3600,
+            )
+        )
+        session.add(
+            Blocklist(
+                id="bl_logs_reason_test",
+                name="Test Bad Feed",
+                kind="http",
+                url="https://example.invalid/bad.txt",
+                format="cidr",
+                action="ban",
+                enabled=1,
+                refresh_minutes=60,
+            )
+        )
+        session.add(
+            BlocklistEntry(
+                blocklist_id="bl_logs_reason_test",
+                target="203.0.113.0/24",
+                scope="cidr",
+            )
+        )
+    cache.mark_blocklists_dirty()
+    cache.mark_decisions_dirty()
+    cache.mark_pow_dirty()
+
+    with db.logs_tx() as l_session:
+        l_session.add_all(
+            [
+                AccessLog(
+                    ts=now,
+                    node_id="n1",
+                    node_name="edge-1",
+                    ip="198.51.100.200",
+                    country="AU",
+                    host="app.example.com",
+                    method="GET",
+                    path="/.env",
+                    query="",
+                    status=403,
+                    latency_ms=0,
+                    ua="curl/8.0",
+                    rule_id="rule_env_probe",
+                    action="blocked",
+                    ref_id="fw-rule0001",
+                ),
+                AccessLog(
+                    ts=now - 1,
+                    node_id="n1",
+                    node_name="edge-1",
+                    ip="198.51.100.201",
+                    country="US",
+                    host="app.example.com",
+                    method="GET",
+                    path="/secret",
+                    query="",
+                    status=403,
+                    latency_ms=0,
+                    ua="Mozilla/5.0",
+                    rule_id="",
+                    action="blocked",
+                    ref_id="fw-dec00002",
+                ),
+                AccessLog(
+                    ts=now - 2,
+                    node_id="n1",
+                    node_name="edge-1",
+                    ip="203.0.113.44",
+                    country="CN",
+                    host="app.example.com",
+                    method="GET",
+                    path="/",
+                    query="",
+                    status=403,
+                    latency_ms=0,
+                    ua="Mozilla/5.0",
+                    rule_id="decision_ban",
+                    action="blocked",
+                    ref_id="fw-bl000003",
+                ),
+                AccessLog(
+                    ts=now - 3,
+                    node_id="n1",
+                    node_name="edge-1",
+                    ip="198.51.100.202",
+                    country="AU",
+                    host="api.example.com",
+                    method="GET",
+                    path="/v1/items",
+                    query="",
+                    status=200,
+                    latency_ms=0,
+                    ua="Mozilla/5.0",
+                    rule_id="pol_logs_reason_test",
+                    action="challenge_issued",
+                    ref_id="fw-pol00004",
+                ),
+            ]
+        )
+
+    resp = client.get("/partials/logs/table")
+    assert resp.status_code == 200
+    html_text = resp.get_data(as_text=True)
+    # 1. URL Rule name resolved
+    assert "URL Rule" in html_text
+    assert "rule_env_probe" in html_text
+    # 2. Historical empty rule_id resolved to active Scenario Decision
+    assert "Scenario" in html_text
+    assert "404" in html_text
+    # 3. decision_ban IP matched against enabled Blocklist feed
+    assert "Blocklist" in html_text
+    assert "Test Bad Feed" in html_text
+    # 4. Challenge Policy name resolved
+    assert "Challenge Policy" in html_text
+    assert "API Shield Policy" in html_text

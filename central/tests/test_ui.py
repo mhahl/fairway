@@ -1248,6 +1248,81 @@ def test_blocklist_auth_header_masking_and_concurrent_sync_all(client, fairway_c
         )
     assert saved == secret_hdr
 
+    # Previewing a DIFFERENT origin with feed_id must NOT forward stored auth_header
+    seen_preview_auths: list[str] = []
+
+    def _fake_preview(
+        _db, _cache, *, kind, url, fmt, min_score=0, auth_header="", geoip=None
+    ):
+        seen_preview_auths.append(auth_header)
+        return {
+            "ok": True,
+            "entry_count": 1,
+            "would_block_ips": 0,
+            "would_block_requests": 0,
+            "recent_ips_checked": 0,
+            "allowlisted_exempt_ips": 0,
+            "sample_entries": [],
+            "matched_samples": [],
+        }
+
+    monkeypatch.setattr("fairway.ui.preview_feed_impact", _fake_preview)
+    r_prev_same = client.post(
+        "/partials/blocklists/preview",
+        data={
+            "kind": "http",
+            "url": "https://feeds.example.test/other-path.txt",
+            "format": "lines",
+            "feed_id": feed_id,
+            "auth_header": "",
+        },
+        headers=hdrs,
+    )
+    assert r_prev_same.status_code == 200
+    assert seen_preview_auths[-1] == secret_hdr
+
+    r_prev_cross = client.post(
+        "/partials/blocklists/preview",
+        data={
+            "kind": "http",
+            "url": "https://attacker.example.org/steal.txt",
+            "format": "lines",
+            "feed_id": feed_id,
+            "auth_header": "",
+        },
+        headers=hdrs,
+    )
+    assert r_prev_cross.status_code == 200
+    assert seen_preview_auths[-1] == ""
+
+    # Editing URL to a DIFFERENT origin with blank auth_header must NOT carry over stored secret
+    r_edit_cross = client.post(
+        f"/blocklists/{feed_id}/edit",
+        data={
+            "name": "Auth Protected Feed Renamed",
+            "kind": "http",
+            "url": "https://attacker.example.org/auth.txt",
+            "format": "lines",
+            "auth_header": "",
+            "refresh_minutes": "120",
+            "min_score": "0",
+        },
+        headers=hdrs,
+    )
+    assert r_edit_cross.status_code == 200
+    with db.fairway_session() as session:
+        cross_saved = session.scalar(
+            select(Blocklist.auth_header).where(Blocklist.id == feed_id)
+        )
+    assert cross_saved == ""
+
+    # Restore secret and URL before verifying clear_auth_header=1
+    with db.fairway_tx() as session:
+        bl_obj = session.get(Blocklist, feed_id)
+        assert bl_obj is not None
+        bl_obj.url = "https://feeds.example.test/auth.txt"
+        bl_obj.auth_header = secret_hdr
+
     # Editing with clear_auth_header=1 clears saved secret
     r_edit_clear = client.post(
         f"/blocklists/{feed_id}/edit",

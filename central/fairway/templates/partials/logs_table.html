@@ -39,7 +39,7 @@
           <th>Client IP</th>
           <th>Request</th>
           <th>Status</th>
-          <th>Action</th>
+          <th>Action / Reason</th>
           <th>Ref ID</th>
           <th class="text-right w-10">
             <span class="sr-only">Actions</span>
@@ -110,18 +110,32 @@
             <span class="font-mono tabular-nums text-[11px] text-base-content/55 ml-1">{{ row.latency_ms }}ms</span>
           </td>
           <td class="whitespace-nowrap">
-            {% if row.action == 'blocked' %}
-              <span class="badge badge-xs badge-soft badge-error">blocked</span>
-            {% elif row.action == 'challenge_issued' %}
-              <span class="badge badge-xs badge-soft badge-info">challenge_issued</span>
-            {% elif row.action == 'challenge_passed' %}
-              <span class="badge badge-xs badge-soft badge-success">challenge_passed</span>
-            {% elif row.action == 'challenge_failed' %}
-              <span class="badge badge-xs badge-soft badge-error">challenge_failed</span>
-            {% elif row.action.startswith('dry_run') %}
-              <span class="badge badge-xs badge-soft badge-warning">{{ row.action }}</span>
-            {% else %}
-              <span class="badge badge-xs badge-ghost text-base-content/70">allow</span>
+            <div>
+              {% if row.action == 'blocked' %}
+                <span class="badge badge-xs badge-soft badge-error">blocked</span>
+              {% elif row.action == 'challenge_issued' %}
+                <span class="badge badge-xs badge-soft badge-info">challenge_issued</span>
+              {% elif row.action == 'challenge_passed' %}
+                <span class="badge badge-xs badge-soft badge-success">challenge_passed</span>
+              {% elif row.action == 'challenge_failed' %}
+                <span class="badge badge-xs badge-soft badge-error">challenge_failed</span>
+              {% elif row.action == 'rule_allow' %}
+                <span class="badge badge-xs badge-soft badge-success">rule_allow</span>
+              {% elif row.action.startswith('dry_run') %}
+                <span class="badge badge-xs badge-soft badge-warning">{{ row.action }}</span>
+              {% else %}
+                <span class="badge badge-xs badge-ghost text-base-content/70">allow</span>
+              {% endif %}
+            </div>
+            {% if row.reason_label %}
+            <div class="mt-0.5 max-w-[210px] truncate text-[11px] leading-tight text-base-content/65" title="{{ row.reason_detail or row.reason_label }}">
+              {% if row.reason_kind %}<span class="text-base-content/45">{{ row.reason_kind }}:</span> {% endif %}
+              {% if row.reason_url %}
+              <a href="{{ row.reason_url }}" @click.stop class="link link-hover text-base-content/85">{{ row.reason_label }}</a>
+              {% else %}
+              <span>{{ row.reason_label }}</span>
+              {% endif %}
+            </div>
             {% endif %}
           </td>
           <td class="whitespace-nowrap" @click.stop>
@@ -194,15 +208,25 @@
 
               <div class="lg:col-span-12 flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-[11px] text-base-content/70">
                 <div class="flex items-center gap-1.5">
-                  <span class="uppercase tracking-wider text-base-content/50">Rule ID:</span>
-                  {% if row.rule_id and row.rule_url %}
-                  <a
-                    href="{{ row.rule_url }}"
-                    class="badge badge-xs badge-soft badge-secondary font-mono hover:underline"
-                    title="{{ row.rule_title or 'View rule or scenario' }}"
-                  >{{ row.rule_id }}</a>
+                  <span class="uppercase tracking-wider text-base-content/50">Matched Reason:</span>
+                  {% if row.reason_label %}
+                    {% if row.reason_kind %}
+                    <span class="badge badge-xs badge-ghost">{{ row.reason_kind }}</span>
+                    {% endif %}
+                    {% if row.reason_url %}
+                    <a
+                      href="{{ row.reason_url }}"
+                      class="link link-hover font-medium text-base-content"
+                      title="{{ row.reason_detail or row.reason_label }}"
+                    >{{ row.reason_label }}</a>
+                    {% else %}
+                    <span class="font-medium text-base-content">{{ row.reason_label }}</span>
+                    {% endif %}
+                    {% if row.rule_id and row.rule_id != row.reason_label %}
+                    <span class="badge badge-xs badge-ghost font-mono text-base-content/65">{{ row.rule_id }}</span>
+                    {% endif %}
                   {% elif row.rule_id %}
-                  <span class="badge badge-xs badge-soft badge-secondary font-mono">{{ row.rule_id }}</span>
+                  <span class="badge badge-xs badge-ghost font-mono">{{ row.rule_id }}</span>
                   {% else %}
                   <span class="font-mono text-base-content/45">none</span>
                   {% endif %}
