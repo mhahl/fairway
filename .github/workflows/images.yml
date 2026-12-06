@@ -20,7 +20,7 @@ jobs:
     runs-on: self-hosted
     services:
       postgres:
-        image: postgres:19-alpine
+        image: docker.io/library/postgres:19-alpine
         env:
           POSTGRES_DB: fairway_test
           POSTGRES_USER: fairway
@@ -33,7 +33,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
       redis:
-        image: redis:8-alpine
+        image: docker.io/library/redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -65,7 +65,11 @@ jobs:
       - run: |
           cd caddy
           go vet ./...
-          go test -race -v ./...
+          if command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
+            CGO_ENABLED=1 go test -race -v ./...
+          else
+            go test -v ./...
+          fi
 
   build-central:
     needs: [test-python]
