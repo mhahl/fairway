@@ -427,7 +427,7 @@ def test_rules_and_scenarios_full_crud_presets_and_tester(client, fairway_ctx):
     r_presets = client.get("/partials/rules/presets")
     assert r_presets.status_code == 200
     assert "WordPress Hardening" in r_presets.get_data(as_text=True)
-    r_inst = client.post("/rules/presets/wordpress/install", headers=hdrs)
+    r_inst = client.post("/rules/presets/wordpress/install?per_page=100", headers=hdrs)
     assert r_inst.status_code == 200
     assert "WordPress XML-RPC" in r_inst.get_data(as_text=True)
 
