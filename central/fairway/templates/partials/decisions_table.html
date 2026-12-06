@@ -1,11 +1,12 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
   {% if tab == 'active' %}
     {% if decisions %}
     <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
       <div class="flex items-center gap-2">
         <span class="font-mono tabular-nums text-base-content/75">
-          Showing {{ decisions|length }} {{ 'decision' if decisions|length == 1 else 'decisions' }} · Page {{ page_num }}
+          Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'decision' if pg.total == 1 else 'decisions' }}
         </span>
         {% if has_filters %}
         <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
@@ -103,7 +104,7 @@
               <div class="inline-flex items-center gap-1">
                 <button
                   type="button"
-                  hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q) }}"
+                  hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
                   hx-target="#decisions-table-wrap"
                   class="btn btn-xs btn-ghost border border-base-content/15 hover:border-success/40 hover:text-success"
                 >Revoke</button>
@@ -156,7 +157,7 @@
     {% endif %}
     {% if bl_entries %}
     <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <span class="font-mono tabular-nums text-base-content/75">Showing {{ bl_entries|length }} entries · Page {{ page_num }}</span>
+      <span class="font-mono tabular-nums text-base-content/75">Showing {{ pg.start }}–{{ pg.end }} entries · Page {{ pg.page }}</span>
       {% if has_filters %}
       <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
       {% endif %}
@@ -211,17 +212,19 @@
     {% endif %}
   {% endif %}
 
-  {% if page_num > 1 or has_next %}
-  <div class="flex items-center justify-between px-4 py-3 border-t border-base-content/10 bg-base-200/40 text-xs">
-    <span class="font-mono tabular-nums text-base-content/60">Page {{ page_num }}</span>
-    <div class="join">
-      {% if page_num > 1 %}
-      <button type="button" hx-get="{{ url_for('ui.partial_decisions_table', tab=tab, action=action_filter, source=source_filter, feed=feed_filter, q=q, p=page_num-1) }}" hx-target="#decisions-table-wrap" class="join-item btn btn-xs btn-ghost border border-base-content/15">Prev</button>
-      {% endif %}
-      {% if has_next %}
-      <button type="button" hx-get="{{ url_for('ui.partial_decisions_table', tab=tab, action=action_filter, source=source_filter, feed=feed_filter, q=q, p=page_num+1) }}" hx-target="#decisions-table-wrap" class="join-item btn btn-xs btn-ghost border border-base-content/15">Next</button>
-      {% endif %}
-    </div>
-  </div>
+  {% if (tab == 'active' and decisions) or (tab == 'blocklists' and (bl_entries or pg.page > 1)) %}
+  {{ render_pagination(
+    pg,
+    'ui.partial_decisions_table',
+    '#decisions-table-wrap',
+    params={
+      'tab': tab,
+      'action': action_filter if tab == 'active' else '',
+      'source': source_filter if tab == 'active' else '',
+      'feed': feed_filter if tab == 'blocklists' else '',
+      'q': q,
+    },
+    form_id='decisions-filter-form'
+  ) }}
   {% endif %}
 </div>

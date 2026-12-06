@@ -1,10 +1,11 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 {% if tab == 'url_rules' %}
   <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
     {% if url_rules %}
     <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
       <span class="font-mono tabular-nums text-base-content/75">
-        Showing {{ url_rules|length }} {{ 'URL rule' if url_rules|length == 1 else 'URL rules' }}
+        Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'URL rule' if pg.total == 1 else 'URL rules' }}
       </span>
       <span class="text-[11px] text-base-content/55 hidden md:inline">
         Select rules for bulk Enable, Dry-Run, or Action changes · Shift+click supported
@@ -215,6 +216,18 @@
         </tbody>
       </table>
     </div>
+    {{ render_pagination(
+      pg,
+      'ui.partial_rules_content',
+      '#rules-content-wrap',
+      params={
+        'tab': 'url_rules',
+        'q': q,
+        'category': category_filter,
+        'status': status_filter,
+      },
+      form_id='rules-filter-form'
+    ) }}
     {% else %}
     <div class="py-16 text-center space-y-3">
       <h3 class="text-sm font-semibold">No URL rules match your filter</h3>
@@ -442,6 +455,18 @@
       </div>
       {% endfor %}
     </div>
+    {{ render_pagination(
+      pg,
+      'ui.partial_rules_content',
+      '#rules-content-wrap',
+      params={
+        'tab': 'scenarios',
+        'q': q,
+        'status': status_filter,
+      },
+      form_id='rules-filter-form',
+      card=True
+    ) }}
     {% else %}
     <div class="bg-base-100 border border-base-content/10 rounded-xl py-16 text-center space-y-3">
       <h3 class="text-sm font-semibold">No behavioral scenarios match your filter</h3>

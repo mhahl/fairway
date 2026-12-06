@@ -13,8 +13,10 @@ from fairway.models import (
     Alert,
     Allowlist,
     Blocklist,
+    BlocklistEntry,
     Decision,
     Node,
+    PowPolicy,
     Scenario,
     URLRule,
 )
@@ -1880,6 +1882,271 @@ def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway
     assert "shadowed by Allowlist" in shadow_toast["message"]
     dec_shadow_html = client.get("/decisions").get_data(as_text=True)
     assert "Allowlisted" in dec_shadow_html
+
+
+def test_pagination_across_all_tables_and_scenarios(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    now = int(time.time())
+    csrf = _extract_csrf(client.get("/settings").get_data(as_text=True))
+    hdrs = {"X-CSRF-Token": csrf, "HX-Request": "true"}
+
+    with db.fairway_session() as session:
+        base_rules = int(session.scalar(select(func.count()).select_from(URLRule)) or 0)
+        base_scenarios = int(session.scalar(select(func.count()).select_from(Scenario)) or 0)
+        base_nodes = int(session.scalar(select(func.count()).select_from(Node)) or 0)
+        base_pow = int(session.scalar(select(func.count()).select_from(PowPolicy)) or 0)
+        base_allowlists = int(session.scalar(select(func.count()).select_from(Allowlist)) or 0)
+
+    add_rules = 30
+    add_scenarios = 30
+    add_nodes = 27
+    add_pow = 27
+    add_allowlists = 27
+
+    with db.fairway_tx() as session:
+        # 55 alerts (created_at descending -> 10.10.0.54 newest)
+        for i in range(55):
+            session.add(
+                Alert(
+                    ip=f"10.10.0.{i}",
+                    scenario="http_scan",
+                    node_name="edge-1",
+                    host="app.example.com",
+                    created_at=now - (55 - i),
+                )
+            )
+        # 28 active decisions
+        for i in range(28):
+            session.add(
+                Decision(
+                    target=f"198.51.100.{i + 1}",
+                    scope="ip",
+                    action="ban",
+                    reason=f"pg dec {i}",
+                    scenario="manual_ban",
+                    source="manual",
+                    created_at=now + i,
+                    expires_at=now + 3600,
+                )
+            )
+        # 1 enabled blocklist with 27 entries
+        session.add(
+            Blocklist(
+                id="bl_pg_test",
+                name="Pagination Feed",
+                kind="http",
+                url="https://example.com/feed.txt",
+                format="lines",
+                action="ban",
+                enabled=1,
+                entry_count=27,
+            )
+        )
+        for i in range(27):
+            session.add(
+                BlocklistEntry(
+                    blocklist_id="bl_pg_test",
+                    target=f"203.0.113.{i + 10:02d}",
+                    scope="ip",
+                )
+            )
+        for i in range(add_rules):
+            session.add(
+                URLRule(
+                    id=f"pg_rule_{i:02d}",
+                    name=f"PG Rule {i:02d}",
+                    category="custom",
+                    target="path",
+                    match_type="exact",
+                    patterns_json=json.dumps([f"/pg-trap-{i:02d}"]),
+                )
+            )
+        for i in range(add_scenarios):
+            session.add(
+                Scenario(
+                    id=f"pg_sc_{i:02d}",
+                    name=f"PG Scenario {i:02d}",
+                    category="behavioral",
+                    kind="http_4xx_burst",
+                    threshold=20,
+                    window_sec=60,
+                )
+            )
+        for i in range(add_nodes):
+            session.add(
+                Node(
+                    id=f"pg_node_{i:02d}",
+                    name=f"pg-edge-{i:02d}",
+                    api_key_hash=f"hash_{i:02d}",
+                    status="active",
+                    created_at=now + i,
+                )
+            )
+        for i in range(add_pow):
+            session.add(
+                PowPolicy(
+                    id=f"pg_pow_{i:02d}",
+                    name=f"PG Policy {i:02d}",
+                    difficulty=4,
+                    include_hosts_json=json.dumps([f"host{i:02d}.example.com"]),
+                )
+            )
+        for i in range(add_allowlists):
+            session.add(
+                Allowlist(
+                    cidr=f"100.64.0.{i + 1}/32",
+                    kind="allow",
+                    note=f"pg allow {i:02d}",
+                    created_at=now + i,
+                )
+            )
+
+    # 1. Alerts: default per_page=50, custom per_page=25, page clamping & HX-Replace-Url
+    r_alerts_p1 = client.get("/alerts")
+    assert r_alerts_p1.status_code == 200
+    alerts_p1 = r_alerts_p1.get_data(as_text=True)
+    assert "1–50" in alerts_p1 and "55 alerts" in alerts_p1
+    assert "10.10.0.54" in alerts_p1
+    assert "10.10.0.0" not in alerts_p1
+
+    r_alerts_p2 = client.get("/partials/alerts/table?p=2&per_page=25")
+    assert r_alerts_p2.status_code == 200
+    assert r_alerts_p2.headers.get("HX-Replace-Url") == "/alerts?p=2&per_page=25"
+    assert "26–50" in r_alerts_p2.get_data(as_text=True)
+
+    r_alerts_clamp = client.get("/partials/alerts/table?p=99&per_page=25")
+    assert r_alerts_clamp.headers.get("HX-Replace-Url") == "/alerts?p=3&per_page=25"
+    assert "51–55" in r_alerts_clamp.get_data(as_text=True)
+
+    # Unsupported per_page falls back safely to default 50
+    r_alerts_bad_pp = client.get("/partials/alerts/table?p=1&per_page=999")
+    assert 'data-pg-per-page="50"' in r_alerts_bad_pp.get_data(as_text=True)
+
+    # 2. Decisions (Active exact count + clamp after deleting all page-2 rows)
+    r_dec_p2 = client.get("/partials/decisions/table?tab=active&p=2&per_page=25")
+    assert r_dec_p2.status_code == 200
+    assert r_dec_p2.headers.get("HX-Replace-Url") == "/decisions?p=2&per_page=25"
+    assert "26–28" in r_dec_p2.get_data(as_text=True)
+
+    with db.fairway_session() as session:
+        oldest_three = list(
+            session.scalars(
+                select(Decision.id)
+                .order_by(Decision.created_at.desc(), Decision.id.desc())
+                .offset(25)
+            ).all()
+        )
+    assert len(oldest_three) == 3
+    for did in oldest_three:
+        r_del = client.delete(
+            f"/decisions/{did}?tab=active&p=2&per_page=25",
+            headers=hdrs,
+        )
+        assert r_del.status_code == 200
+    # After deleting the 3rd row on page 2, server clamps to page 1 and updates URL
+    assert r_del.headers.get("HX-Replace-Url") == "/decisions?per_page=25"
+    assert "1–25" in r_del.get_data(as_text=True)
+
+    # 3. Decisions (Blocklist Entries fast lookahead, scoped to the test feed)
+    r_bl_p1 = client.get("/partials/decisions/table?tab=blocklists&feed=bl_pg_test&p=1&per_page=25")
+    assert r_bl_p1.status_code == 200
+    bl_p1_html = r_bl_p1.get_data(as_text=True)
+    assert "Showing 1–25 entries · Page 1" in bl_p1_html
+    assert r_bl_p1.headers.get("HX-Replace-Url") == "/decisions?tab=blocklists&feed=bl_pg_test&per_page=25"
+
+    r_bl_p2 = client.get("/partials/decisions/table?tab=blocklists&feed=bl_pg_test&p=2&per_page=25")
+    assert "Showing 26–27 entries · Page 2" in r_bl_p2.get_data(as_text=True)
+    assert r_bl_p2.headers.get("HX-Replace-Url") == "/decisions?tab=blocklists&feed=bl_pg_test&p=2&per_page=25"
+
+    # 4. URL Rules & Behavioral Scenarios (default per_page=25)
+    total_rules = base_rules + add_rules
+    r_rules_p2 = client.get("/partials/rules/content?tab=url_rules&p=2")
+    assert r_rules_p2.status_code == 200
+    assert r_rules_p2.headers.get("HX-Replace-Url") == "/rules?p=2"
+    rules_p2_html = r_rules_p2.get_data(as_text=True)
+    assert f"26–{min(50, total_rules)}" in rules_p2_html
+    assert f"{total_rules} URL rules" in rules_p2_html
+
+    total_scenarios = base_scenarios + add_scenarios
+    r_sc_p2 = client.get("/partials/rules/content?tab=scenarios&p=2")
+    assert r_sc_p2.status_code == 200
+    assert r_sc_p2.headers.get("HX-Replace-Url") == "/rules?tab=scenarios&p=2"
+    sc_p2_html = r_sc_p2.get_data(as_text=True)
+    assert 'data-pg-page="2"' in sc_p2_html
+    assert f"26–{min(50, total_scenarios)}" in sc_p2_html
+
+    # 5. Security Engines (default per_page=25)
+    total_nodes = base_nodes + add_nodes
+    r_nodes_p2 = client.get("/partials/nodes/table?p=2")
+    assert r_nodes_p2.status_code == 200
+    assert r_nodes_p2.headers.get("HX-Replace-Url") == "/nodes?p=2"
+    assert f"26–{min(50, total_nodes)}" in r_nodes_p2.get_data(as_text=True)
+
+    # 6. Compute Challenge Policies (default per_page=25)
+    total_pow = base_pow + add_pow
+    r_pow_p2 = client.get("/partials/pow/content?p=2")
+    assert r_pow_p2.status_code == 200
+    assert r_pow_p2.headers.get("HX-Replace-Url") == "/pow?p=2"
+    pow_p2_html = r_pow_p2.get_data(as_text=True)
+    assert f"26–{min(50, total_pow)}" in pow_p2_html
+
+    # 7. Settings Allowlists (default per_page=25, partial + delete clamping)
+    total_allowlists = base_allowlists + add_allowlists
+    r_al_p2 = client.get("/partials/settings/allowlists?p=2")
+    assert r_al_p2.status_code == 200
+    assert r_al_p2.headers.get("HX-Replace-Url") == "/settings?p=2"
+    al_p2_html = r_al_p2.get_data(as_text=True)
+    assert f"26–{min(50, total_allowlists)}" in al_p2_html
+
+    with db.fairway_session() as session:
+        al_p2_ids = list(
+            session.scalars(
+                select(Allowlist.id)
+                .order_by(Allowlist.kind, Allowlist.id)
+                .offset(25)
+            ).all()
+        )
+    assert len(al_p2_ids) == total_allowlists - 25
+    for aid in al_p2_ids:
+        r_al_del = client.delete(f"/settings/allowlists/{aid}?p=2&per_page=25", headers=hdrs)
+        assert r_al_del.status_code == 200
+    assert r_al_del.headers.get("HX-Replace-Url") == "/settings"
+    assert "1–25" in r_al_del.get_data(as_text=True)
+
+
+def test_logs_lookahead_pagination_and_live_tail_pause(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    now = int(time.time())
+    with db.logs_tx() as session:
+        for i in range(55):
+            session.add(
+                AccessLog(
+                    ts=now - (55 - i),
+                    node_id="n_pg",
+                    node_name="edge-pg",
+                    ip=f"192.0.2.{i + 1}",
+                    host="logs.example.com",
+                    method="GET",
+                    path=f"/item/{i}",
+                    status=200,
+                    latency_ms=5,
+                    action="allow",
+                )
+            )
+
+    logs_page_html = client.get("/logs").get_data(as_text=True)
+    assert "Showing 50+ latest logs" in logs_page_html
+    assert "this.pageNum > 1" in logs_page_html
+    assert "data-pg-reset" in logs_page_html
+
+    r_p2 = client.get("/partials/logs/table?p=2&per_page=50")
+    assert r_p2.status_code == 200
+    assert r_p2.headers.get("HX-Replace-Url") == "/logs?p=2"
+    p2_html = r_p2.get_data(as_text=True)
+    assert "Showing 51–55 logs · Page 2" in p2_html
+    assert 'data-pg-page="2"' in p2_html
+    assert "Page 2" in p2_html
+
 
 
 

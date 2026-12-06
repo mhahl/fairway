@@ -11,10 +11,13 @@
     </div>
 
     <form
+      id="allowlists-add-form"
       hx-post="{{ url_for('ui.add_allowlist') }}"
       hx-target="#allowlists-table-wrap"
       class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
     >
+      <input type="hidden" name="p" value="{{ pg.page }}">
+      <input type="hidden" name="per_page" value="{{ pg.per_page }}">
       <div>
         <label for="allow-cidr" class="text-base-content/60">IP / CIDR</label>
         <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">

@@ -149,6 +149,123 @@ def _render_with_toast(template: str, message: str, level: str = "success", **kw
     return resp
 
 
+PAGINATION_PER_PAGE_OPTIONS = (25, 50, 100, 200)
+
+
+def _parse_pagination(src: Any, default_per_page: int = 50) -> tuple[int, int]:
+    """Parse ``(page, per_page)`` from request args/form using allowed page sizes."""
+    page = _parse_int(src.get("p"), 1, min_val=1)
+    per_page = _parse_int(src.get("per_page"), default_per_page)
+    if per_page not in PAGINATION_PER_PAGE_OPTIONS:
+        per_page = default_per_page
+    return page, per_page
+
+
+def _build_pagination(
+    *,
+    page: int,
+    per_page: int,
+    total: int | None = None,
+    items_count: int = 0,
+    has_next: bool | None = None,
+    default_per_page: int = 50,
+) -> dict[str, Any]:
+    """Build template pagination metadata for exact-count or lookahead views."""
+    if total is not None:
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(1, min(page, total_pages))
+        offset = (page - 1) * per_page
+        has_prev = page > 1
+        has_next = page < total_pages
+        if total_pages <= 7:
+            pages: list[int | None] = list(range(1, total_pages + 1))
+        else:
+            window = {1, total_pages}
+            for n in range(max(1, page - 1), min(total_pages, page + 1) + 1):
+                window.add(n)
+            if page <= 3:
+                window.update({2, 3, 4})
+            if page >= total_pages - 2:
+                window.update({total_pages - 3, total_pages - 2, total_pages - 1})
+            sorted_nums = sorted(window)
+            pages = []
+            for prev_n, curr_n in zip([0, *sorted_nums], sorted_nums):
+                if prev_n and curr_n - prev_n == 2:
+                    pages.append(prev_n + 1)
+                elif prev_n and curr_n - prev_n > 2:
+                    pages.append(None)
+                pages.append(curr_n)
+    else:
+        total_pages = None
+        page = max(1, page)
+        offset = (page - 1) * per_page
+        has_prev = page > 1
+        has_next = bool(has_next)
+        pages = []
+
+    start = offset + 1 if items_count > 0 else 0
+    end = offset + items_count
+    return {
+        "page": page,
+        "per_page": per_page,
+        "default_per_page": default_per_page,
+        "total": total,
+        "total_pages": total_pages,
+        "has_prev": has_prev,
+        "has_next": has_next,
+        "prev_page": page - 1 if has_prev else 1,
+        "next_page": page + 1 if has_next else page,
+        "start": start,
+        "end": end,
+        "items_count": items_count,
+        "pages": pages,
+        "exact": total is not None,
+    }
+
+
+def _paginate_list(
+    items: list[Any], src: Any, *, default_per_page: int = 25
+) -> tuple[list[Any], dict[str, Any]]:
+    """Slice an in-memory filtered list and return ``(page_items, pg)``."""
+    page, per_page = _parse_pagination(src, default_per_page=default_per_page)
+    total = len(items)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(1, min(page, total_pages))
+    offset = (page - 1) * per_page
+    slice_items = items[offset : offset + per_page]
+    pg = _build_pagination(
+        page=page,
+        per_page=per_page,
+        total=total,
+        items_count=len(slice_items),
+        default_per_page=default_per_page,
+    )
+    return slice_items, pg
+
+
+def _replace_url_headers(
+    endpoint: str,
+    params: dict[str, Any],
+    pg: dict[str, Any],
+    *,
+    defaults: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Build ``HX-Replace-Url`` header for a parent view, omitting empty/default params."""
+    clean: dict[str, Any] = {}
+    default_map = defaults or {}
+    for k, v in params.items():
+        if v is None or v == "" or v is False:
+            continue
+        if k in default_map and v == default_map[k]:
+            continue
+        clean[k] = v
+    if pg["page"] > 1:
+        clean["p"] = pg["page"]
+    if pg["per_page"] != pg["default_per_page"]:
+        clean["per_page"] = pg["per_page"]
+    return {"HX-Replace-Url": url_for(endpoint, **clean)}
+
+
 # ---------------------------------------------------------------------------
 # Template formatters
 # ---------------------------------------------------------------------------
@@ -535,26 +652,17 @@ def _query_alerts():
     node = request.args.get("node", "").strip()
     range_key = request.args.get("range", "24h")
     active_only = request.args.get("active_only", "") in ("1", "true", "on")
+    page_num, per_page = _parse_pagination(request.args, default_per_page=50)
     now = int(time.time())
 
-    stmt = (
-        select(
-            Alert,
-            Decision.expires_at.label("decision_expires_at"),
-            Decision.id.label("active_decision_id"),
-            Decision.action.label("decision_action"),
-        )
-        .outerjoin(Decision, Decision.id == Alert.decision_id)
-        .order_by(Alert.created_at.desc(), Alert.id.desc())
-        .limit(201)
-    )
+    conditions = []
     if range_key in RANGE_SECONDS:
-        stmt = stmt.where(Alert.created_at >= now - RANGE_SECONDS[range_key])
+        conditions.append(Alert.created_at >= now - RANGE_SECONDS[range_key])
     if node:
-        stmt = stmt.where(Alert.node_name == node)
+        conditions.append(Alert.node_name == node)
     if q:
         like = f"%{q}%"
-        stmt = stmt.where(
+        conditions.append(
             or_(
                 Alert.ip.ilike(like),
                 Alert.host.ilike(like),
@@ -564,18 +672,38 @@ def _query_alerts():
             )
         )
     if active_only:
-        stmt = stmt.where(
-            Decision.id.is_not(None),
-            or_(Decision.expires_at == 0, Decision.expires_at > now),
+        conditions.append(Decision.id.is_not(None))
+        conditions.append(or_(Decision.expires_at == 0, Decision.expires_at > now))
+
+    count_stmt = (
+        select(func.count(Alert.id))
+        .select_from(Alert)
+        .outerjoin(Decision, Decision.id == Alert.decision_id)
+    )
+    stmt = (
+        select(
+            Alert,
+            Decision.expires_at.label("decision_expires_at"),
+            Decision.id.label("active_decision_id"),
+            Decision.action.label("decision_action"),
         )
+        .outerjoin(Decision, Decision.id == Alert.decision_id)
+        .order_by(Alert.created_at.desc(), Alert.id.desc())
+    )
+    if conditions:
+        count_stmt = count_stmt.where(*conditions)
+        stmt = stmt.where(*conditions)
 
     with db.fairway_session() as session:
-        rows = session.execute(stmt).all()
+        total = int(session.scalar(count_stmt) or 0)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page_num = max(1, min(page_num, total_pages))
+        offset = (page_num - 1) * per_page
+        rows = session.execute(stmt.limit(per_page).offset(offset)).all()
         nodes = list(session.scalars(select(Node.name).order_by(Node.name)).all())
 
-    has_more = len(rows) > 200
     alerts = []
-    for alert_obj, dec_exp, active_dec_id, dec_action in rows[:200]:
+    for alert_obj, dec_exp, active_dec_id, dec_action in rows:
         item = _model_dict(alert_obj)
         item["decision_expires_at"] = dec_exp
         item["active_decision_id"] = active_dec_id
@@ -584,12 +712,20 @@ def _query_alerts():
         item["ref_ids"] = json.loads(item["ref_ids_json"] or "[]")
         alerts.append(item)
 
+    pg = _build_pagination(
+        page=page_num,
+        per_page=per_page,
+        total=total,
+        items_count=len(alerts),
+        default_per_page=50,
+    )
     has_filters = bool(q or node or range_key != "24h" or active_only)
 
     return {
         "alerts": alerts,
         "alerts_count": len(alerts),
-        "has_more": has_more,
+        "has_more": pg["has_next"],
+        "pg": pg,
         "has_filters": has_filters,
         "nodes": nodes,
         "q": q,
@@ -609,7 +745,21 @@ def alerts():
 @ui_bp.get("/partials/alerts/table")
 def partial_alerts_table():
     data = _query_alerts()
-    return render_template("partials/alerts_table.html", **data)
+    resp = make_response(render_template("partials/alerts_table.html", **data))
+    resp.headers.update(
+        _replace_url_headers(
+            "ui.alerts",
+            {
+                "q": data["q"],
+                "node": data["selected_node"],
+                "range": data["range_key"],
+                "active_only": "1" if data["active_only"] else "",
+            },
+            data["pg"],
+            defaults={"range": "24h"},
+        )
+    )
+    return resp
 
 
 def _resolve_scenario_links(
@@ -757,14 +907,14 @@ def _query_decisions(*, read_form_filters: bool = False):
         action_filter = "all"
     feed_filter = src.get("feed", "").strip()
     q = src.get("q", "").strip()
-    page_num = _parse_int(src.get("p"), 1, min_val=1)
-    per_page = 50
+    page_num, per_page = _parse_pagination(src, default_per_page=50)
     offset = (page_num - 1) * per_page
 
     decisions = []
     bl_entries = []
     cidr_search_ip = ""
     has_next = False
+    active_query_total: int | None = None
 
     with db.fairway_session() as session:
         active_total = (
@@ -801,32 +951,39 @@ def _query_decisions(*, read_form_filters: bool = False):
         ]
 
         if tab == "active":
-            stmt = select(Decision).where(
+            conditions = [
                 Decision.action.in_(("ban", "challenge")),
                 or_(Decision.expires_at == 0, Decision.expires_at > now),
-            )
+            ]
             if action_filter in ("ban", "challenge"):
-                stmt = stmt.where(Decision.action == action_filter)
+                conditions.append(Decision.action == action_filter)
             if source_filter in ("manual", "url_rule", "scenario"):
-                stmt = stmt.where(Decision.source == source_filter)
+                conditions.append(Decision.source == source_filter)
             if q:
                 like = f"%{q}%"
-                stmt = stmt.where(
+                conditions.append(
                     or_(
                         Decision.target.ilike(like),
                         Decision.scenario.ilike(like),
                         Decision.reason.ilike(like),
                     )
                 )
+            active_query_total = int(
+                session.scalar(select(func.count(Decision.id)).where(*conditions)) or 0
+            )
+            total_pages = max(1, (active_query_total + per_page - 1) // per_page)
+            page_num = max(1, min(page_num, total_pages))
+            offset = (page_num - 1) * per_page
             dec_objs = session.scalars(
-                stmt.order_by(Decision.created_at.desc(), Decision.id.desc())
-                .limit(per_page + 1)
+                select(Decision)
+                .where(*conditions)
+                .order_by(Decision.created_at.desc(), Decision.id.desc())
+                .limit(per_page)
                 .offset(offset)
             ).all()
-            has_next = len(dec_objs) > per_page
             cache = ctx["cache"]
             decisions = []
-            for d in dec_objs[:per_page]:
+            for d in dec_objs:
                 item = _model_dict(d)
                 if item.get("scope") == "ip":
                     item["allowlisted"] = cache.is_allowlisted(item["target"])
@@ -838,6 +995,7 @@ def _query_decisions(*, read_form_filters: bool = False):
                     except ValueError:
                         item["allowlisted"] = False
                 decisions.append(item)
+            has_next = page_num < total_pages
         else:
             parsed_ip = None
             if q:
@@ -930,6 +1088,24 @@ def _query_decisions(*, read_form_filters: bool = False):
                 has_next = len(bl_rows) > per_page
                 bl_entries = bl_rows[:per_page]
 
+    if tab == "active":
+        pg = _build_pagination(
+            page=page_num,
+            per_page=per_page,
+            total=active_query_total if active_query_total is not None else 0,
+            items_count=len(decisions),
+            default_per_page=50,
+        )
+    else:
+        pg = _build_pagination(
+            page=page_num,
+            per_page=per_page,
+            total=None,
+            items_count=len(bl_entries),
+            has_next=has_next,
+            default_per_page=50,
+        )
+
     has_filters = bool(
         q
         or (tab == "active" and (source_filter != "all" or action_filter != "all"))
@@ -944,14 +1120,31 @@ def _query_decisions(*, read_form_filters: bool = False):
         "all_feeds": all_feeds,
         "cidr_search_ip": cidr_search_ip,
         "q": q,
-        "page_num": page_num,
+        "page_num": pg["page"],
+        "per_page": per_page,
+        "pg": pg,
         "decisions": decisions,
         "bl_entries": bl_entries,
         "active_total": active_total,
         "bl_total": bl_total,
-        "has_next": has_next,
+        "has_next": pg["has_next"],
         "has_filters": has_filters,
     }
+
+
+def _decisions_replace_url(data: dict[str, Any]) -> dict[str, str]:
+    params: dict[str, Any] = {"tab": data["tab"], "q": data["q"]}
+    if data["tab"] == "active":
+        params["source"] = data["source_filter"]
+        params["action"] = data["action_filter"]
+    else:
+        params["feed"] = data["feed_filter"]
+    return _replace_url_headers(
+        "ui.decisions",
+        params,
+        data["pg"],
+        defaults={"tab": "active", "source": "all", "action": "all"},
+    )
 
 
 @ui_bp.get("/decisions")
@@ -965,7 +1158,9 @@ def decisions():
 @ui_bp.get("/partials/decisions/table")
 def partial_decisions_table():
     data = _query_decisions()
-    return render_template("partials/decisions_table.html", **data)
+    resp = make_response(render_template("partials/decisions_table.html", **data))
+    resp.headers.update(_decisions_replace_url(data))
+    return resp
 
 
 @ui_bp.post("/decisions")
@@ -1078,12 +1273,10 @@ def create_decision():
             if is_shadowed
             else f"{verb} {target}"
         )
-        return _render_with_toast(
-            "partials/decisions_table.html",
-            msg,
-            toast_level,
-            **_query_decisions(),
-        )
+        data = _query_decisions()
+        resp = _render_with_toast("partials/decisions_table.html", msg, toast_level, **data)
+        resp.headers.update(_decisions_replace_url(data))
+        return resp
     return redirect(url_for("ui.decisions"))
 
 
@@ -1102,12 +1295,15 @@ def delete_decision(decision_id: int):
         resp = Response("", status=200)
         resp.headers.update(_toast_headers(f"Unbanned {target}", "success"))
         return resp
-    return _render_with_toast(
+    data = _query_decisions(read_form_filters=True)
+    resp = _render_with_toast(
         "partials/decisions_table.html",
         f"Revoked decision for {target}",
         "success",
-        **_query_decisions(read_form_filters=True),
+        **data,
     )
+    resp.headers.update(_decisions_replace_url(data))
+    return resp
 
 
 @ui_bp.post("/decisions/bulk-action")
@@ -1194,12 +1390,15 @@ def bulk_decisions_action():
             msg = f"Switched {affected} {'decision' if affected == 1 else 'decisions'} to {verb} ({fmt_dur(duration_sec)})"
 
     cache.mark_decisions_dirty()
-    return _render_with_toast(
+    data = _query_decisions(read_form_filters=True)
+    resp = _render_with_toast(
         "partials/decisions_table.html",
         msg,
         "success",
-        **_query_decisions(read_form_filters=True),
+        **data,
     )
+    resp.headers.update(_decisions_replace_url(data))
+    return resp
 
 
 @ui_bp.post("/decisions/unban-ip")
@@ -1239,6 +1438,8 @@ def _query_logs(*, include_hosts: bool = True):
     status_grp = request.args.get("status", "all")
     action = request.args.get("action", "all")
     live = request.args.get("live", "") in ("1", "true", "on")
+    page_num, per_page = _parse_pagination(request.args, default_per_page=50)
+    offset = (page_num - 1) * per_page
 
     stmt = select(AccessLog)
     if q:
@@ -1296,10 +1497,12 @@ def _query_logs(*, include_hosts: bool = True):
 
     with db.logs_session() as l_session:
         log_objs = l_session.scalars(
-            stmt.order_by(AccessLog.ts.desc(), AccessLog.id.desc()).limit(201)
+            stmt.order_by(AccessLog.ts.desc(), AccessLog.id.desc())
+            .limit(per_page + 1)
+            .offset(offset)
         ).all()
-        has_more = len(log_objs) > 200
-        logs = [_model_dict(r) for r in log_objs[:200]]
+        has_more = len(log_objs) > per_page
+        logs = [_model_dict(r) for r in log_objs[:per_page]]
         hosts = (
             list(
                 l_session.scalars(
@@ -1640,12 +1843,23 @@ def _query_logs(*, include_hosts: bool = True):
         else:
             row["node_url"] = None
 
+    pg = _build_pagination(
+        page=page_num,
+        per_page=per_page,
+        total=None,
+        items_count=len(logs),
+        has_next=has_more,
+        default_per_page=50,
+    )
     has_filters = bool(q or host or node or status_grp != "all" or action != "all")
 
     return {
         "logs": logs,
         "logs_count": len(logs),
-        "has_more": has_more,
+        "has_more": pg["has_next"],
+        "pg": pg,
+        "page_num": pg["page"],
+        "per_page": per_page,
         "has_filters": has_filters,
         "nodes": nodes,
         "hosts": hosts,
@@ -1667,7 +1881,23 @@ def logs():
 @ui_bp.get("/partials/logs/table")
 def partial_logs_table():
     data = _query_logs(include_hosts=False)
-    return render_template("partials/logs_table.html", **data)
+    resp = make_response(render_template("partials/logs_table.html", **data))
+    resp.headers.update(
+        _replace_url_headers(
+            "ui.logs",
+            {
+                "q": data["q"],
+                "host": data["selected_host"],
+                "node": data["selected_node"],
+                "status": data["status_grp"],
+                "action": data["selected_action"],
+                "live": "1" if data["live"] else "",
+            },
+            data["pg"],
+            defaults={"status": "all", "action": "all"},
+        )
+    )
+    return resp
 
 
 @ui_bp.post("/logs/bulk-action")
@@ -1933,6 +2163,9 @@ def _query_nodes():
                 continue
         nodes.append(item)
 
+    filtered_total = len(nodes)
+    nodes, pg = _paginate_list(nodes, request.values, default_per_page=25)
+
     inspect_id = (request.args.get("inspect") or "").strip()
     inspect_drawer_url = (
         url_for("ui.partial_node_drawer", node_id=inspect_id)
@@ -1945,6 +2178,9 @@ def _query_nodes():
     return {
         "nodes": nodes,
         "total_nodes": len(all_nodes),
+        "filtered_total": filtered_total,
+        "pg": pg,
+        "per_page": pg["per_page"],
         "counts": counts,
         "active_total": active_total,
         "synced_active": synced_active,
@@ -1955,6 +2191,14 @@ def _query_nodes():
         "auto_approve": auto_approve,
         "fleet_etag": fleet_etag,
     }
+
+
+def _nodes_replace_url(data: dict[str, Any]) -> dict[str, str]:
+    return _replace_url_headers(
+        "ui.nodes",
+        {"health": data["health_filter"], "q": data["q"]},
+        data["pg"],
+    )
 
 
 @ui_bp.get("/nodes")
@@ -1968,7 +2212,9 @@ def nodes():
 @ui_bp.get("/partials/nodes/table")
 def partial_nodes_table():
     data = _query_nodes()
-    return render_template("partials/nodes_table.html", **data)
+    resp = make_response(render_template("partials/nodes_table.html", **data))
+    resp.headers.update(_nodes_replace_url(data))
+    return resp
 
 
 @ui_bp.get("/partials/nodes/<node_id>")
@@ -2161,9 +2407,12 @@ def delete_node(node_id: str):
     with ctx["db"].fairway_tx() as session:
         session.execute(delete(Node).where(Node.id == node_id))
     ctx["heartbeats"].discard(node_id)
-    return _render_with_toast(
-        "partials/nodes_table.html", "Node deleted", "success", **_query_nodes()
+    data = _query_nodes()
+    resp = _render_with_toast(
+        "partials/nodes_table.html", "Node deleted", "success", **data
     )
+    resp.headers.update(_nodes_replace_url(data))
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -3518,12 +3767,26 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
             if yaml_scope == "full"
             else dump_rules_only_yaml(ctx["db"])
         )
+
+    filtered_url_rules = len(url_rules)
+    filtered_scenarios = len(scenarios)
+    pg_src = request.values if read_form_filters else request.args
+    pg: dict[str, Any] | None = None
+    if tab == "url_rules":
+        url_rules, pg = _paginate_list(url_rules, pg_src, default_per_page=25)
+    elif tab == "scenarios":
+        scenarios, pg = _paginate_list(scenarios, pg_src, default_per_page=25)
+
     return {
         "tab": tab,
         "url_rules": url_rules,
         "scenarios": scenarios,
         "total_url_rules": len(all_url_rules),
         "total_scenarios": len(all_scenarios),
+        "filtered_url_rules": filtered_url_rules,
+        "filtered_scenarios": filtered_scenarios,
+        "pg": pg,
+        "per_page": pg["per_page"] if pg else 25,
         "categories": sorted(categories_set),
         "q": q,
         "category_filter": category_filter,
@@ -3537,6 +3800,32 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
     }
 
 
+def _rules_replace_url(data: dict[str, Any]) -> dict[str, str]:
+    params: dict[str, Any] = {
+        "tab": data["tab"],
+        "q": data["q"],
+        "category": data["category_filter"],
+        "status": data["status_filter"],
+    }
+    if data["tab"] == "yaml":
+        params["scope"] = data["yaml_scope"]
+        params["from"] = data["from_tab"]
+        pg_stub = {"page": 1, "per_page": 25, "default_per_page": 25}
+    else:
+        pg_stub = data["pg"]
+    return _replace_url_headers(
+        "ui.rules",
+        params,
+        pg_stub,
+        defaults={
+            "tab": "url_rules",
+            "status": "all",
+            "scope": "rules",
+            "from": "url_rules",
+        },
+    )
+
+
 @ui_bp.get("/rules")
 def rules():
     data = _query_rules()
@@ -3548,7 +3837,9 @@ def rules():
 @ui_bp.get("/partials/rules/content")
 def partial_rules_content():
     data = _query_rules()
-    return render_template("partials/rules_content.html", **data)
+    resp = make_response(render_template("partials/rules_content.html", **data))
+    resp.headers.update(_rules_replace_url(data))
+    return resp
 
 
 @ui_bp.get("/partials/rules/url/<rule_id>/edit")
@@ -4785,16 +5076,30 @@ def import_rules_yaml():
 # ---------------------------------------------------------------------------
 
 
-def _settings_context() -> dict[str, Any]:
-    ctx = _ctx()
-    db = ctx["db"]
+def _query_allowlists() -> dict[str, Any]:
+    db = _ctx()["db"]
     with db.fairway_session() as session:
-        allowlists = [
+        all_allowlists = [
             _model_dict(r)
             for r in session.scalars(
                 select(Allowlist).order_by(Allowlist.kind, Allowlist.id)
             )
         ]
+    allowlists, pg = _paginate_list(
+        all_allowlists, request.values, default_per_page=25
+    )
+    return {
+        "allowlists": allowlists,
+        "allowlists_total": len(all_allowlists),
+        "pg": pg,
+        "per_page": pg["per_page"],
+    }
+
+
+def _settings_context() -> dict[str, Any]:
+    ctx = _ctx()
+    db = ctx["db"]
+    al_data = _query_allowlists()
     settings = db.get_all_settings()
     managed_keys = db.managed_setting_keys()
     logs_size = 0
@@ -4806,7 +5111,7 @@ def _settings_context() -> dict[str, Any]:
     except Exception:
         logs_size = 0
     return {
-        "allowlists": allowlists,
+        **al_data,
         "s": settings,
         "managed_keys": managed_keys,
         "logs_size": logs_size,
@@ -4824,6 +5129,14 @@ def settings():
     )
 
 
+@ui_bp.get("/partials/settings/allowlists")
+def partial_allowlists_table():
+    data = _query_allowlists()
+    resp = make_response(render_template("partials/allowlists_table.html", **data))
+    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    return resp
+
+
 @ui_bp.post("/settings/allowlists")
 def add_allowlist():
     ctx = _ctx()
@@ -4839,7 +5152,7 @@ def add_allowlist():
             "partials/allowlists_table.html",
             "Invalid IP or CIDR",
             "error",
-            allowlists=_settings_context()["allowlists"],
+            **_query_allowlists(),
         ), 400
 
     now = int(time.time())
@@ -4858,12 +5171,15 @@ def add_allowlist():
         resp = Response("", status=200)
         resp.headers.update(_toast_headers(f"Allowlisted {norm}", "success"))
         return resp
-    return _render_with_toast(
+    data = _query_allowlists()
+    resp = _render_with_toast(
         "partials/allowlists_table.html",
         f"Added {norm} to {kind}",
         "success",
-        allowlists=_settings_context()["allowlists"],
+        **data,
     )
+    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    return resp
 
 
 @ui_bp.delete("/settings/allowlists/<int:entry_id>")
@@ -4872,12 +5188,15 @@ def delete_allowlist(entry_id: int):
     with ctx["db"].fairway_tx() as session:
         session.execute(delete(Allowlist).where(Allowlist.id == entry_id))
     ctx["cache"].mark_allowlists_dirty()
-    return _render_with_toast(
+    data = _query_allowlists()
+    resp = _render_with_toast(
         "partials/allowlists_table.html",
         "Allowlist entry removed",
         "success",
-        allowlists=_settings_context()["allowlists"],
+        **data,
     )
+    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    return resp
 
 
 @ui_bp.post("/settings/enrollment")
@@ -5125,13 +5444,20 @@ def _query_pow(*, tab_override: str | None = None):
 
     settings_all = db.get_all_settings()
     yaml_doc = export_pow_yaml(db) if tab == "yaml" else ""
+    total_policies = len(policies)
+    enabled_policies = sum(1 for p in policies if p["enabled"])
+    pg: dict[str, Any] | None = None
+    if tab == "policies":
+        policies, pg = _paginate_list(policies, request.values, default_per_page=25)
 
     return {
         "tab": tab,
         "from_tab": from_tab,
         "policies": policies,
-        "total_policies": len(policies),
-        "enabled_policies": sum(1 for p in policies if p["enabled"]),
+        "total_policies": total_policies,
+        "enabled_policies": enabled_policies,
+        "pg": pg,
+        "per_page": pg["per_page"] if pg else 25,
         "issued_24h": issued_24h,
         "passed_24h": passed_24h,
         "failed_24h": failed_24h,
@@ -5145,6 +5471,19 @@ def _query_pow(*, tab_override: str | None = None):
     }
 
 
+def _pow_replace_url(data: dict[str, Any]) -> dict[str, str]:
+    params: dict[str, Any] = {"tab": data["tab"]}
+    if data["tab"] == "yaml":
+        params["from"] = data["from_tab"]
+    pg_stub = data["pg"] or {"page": 1, "per_page": 25, "default_per_page": 25}
+    return _replace_url_headers(
+        "ui.compute_challenge",
+        params,
+        pg_stub,
+        defaults={"tab": "policies", "from": "policies"},
+    )
+
+
 @ui_bp.get("/pow")
 def compute_challenge():
     data = _query_pow()
@@ -5154,7 +5493,9 @@ def compute_challenge():
 @ui_bp.get("/partials/pow/content")
 def partial_pow_content():
     data = _query_pow()
-    return render_template("partials/pow_policies_content.html", **data)
+    resp = make_response(render_template("partials/pow_policies_content.html", **data))
+    resp.headers.update(_pow_replace_url(data))
+    return resp
 
 
 @ui_bp.get("/partials/pow/policies/new")
@@ -5383,12 +5724,15 @@ def delete_pow_policy(policy_id: str):
     with ctx["db"].fairway_tx() as session:
         session.execute(delete(PowPolicy).where(PowPolicy.id == policy_id))
     ctx["cache"].mark_pow_dirty()
-    return _render_with_toast(
+    data = _query_pow(tab_override="visual")
+    resp = _render_with_toast(
         "partials/pow_policies_content.html",
         "Challenge policy deleted",
         "success",
-        **_query_pow(tab_override="visual"),
+        **data,
     )
+    resp.headers.update(_pow_replace_url(data))
+    return resp
 
 
 @ui_bp.get("/pow/export")

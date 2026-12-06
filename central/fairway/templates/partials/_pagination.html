@@ -1,0 +1,125 @@
+{% macro render_pagination(pg, endpoint, target, params={}, per_page_options=(25, 50, 100, 200), form_id='', scroll_top=True, card=False) %}
+{% if pg %}
+{% set clean = {} %}
+{% for k, v in params.items() %}
+  {% if v is not none and v != '' %}
+    {% set _ = clean.update({k: v}) %}
+  {% endif %}
+{% endfor %}
+<div
+  class="{{ 'bg-base-200/80 border border-base-content/10 rounded-xl px-4 py-2.5' if card else 'px-4 py-2.5 border-t border-base-content/10' }} flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/55"
+  data-pg-form="{{ form_id }}"
+  data-pg-page="{{ pg.page }}"
+  data-pg-per-page="{{ pg.per_page }}"
+  {% if scroll_top %}data-pg-scroll="{{ target }}"{% endif %}
+>
+  <div class="flex flex-wrap items-center gap-3">
+    <span>
+      {% if pg.exact %}
+        {% if pg.total > 0 %}
+          Showing <span class="font-mono text-base-content/75 tabular-nums">{{ pg.start }}–{{ pg.end }}</span> of <span class="font-mono text-base-content/75 tabular-nums">{{ pg.total }}</span>
+        {% else %}
+          Showing <span class="font-mono text-base-content/75 tabular-nums">0</span> of <span class="font-mono text-base-content/75 tabular-nums">0</span>
+        {% endif %}
+      {% else %}
+        {% if pg.items_count > 0 %}
+          Showing <span class="font-mono text-base-content/75 tabular-nums">{{ pg.start }}–{{ pg.end }}</span> · Page <span class="font-mono text-base-content/75 tabular-nums">{{ pg.page }}</span>
+        {% else %}
+          Page <span class="font-mono text-base-content/75 tabular-nums">{{ pg.page }}</span> · <span class="font-mono text-base-content/75 tabular-nums">0</span> items
+        {% endif %}
+      {% endif %}
+    </span>
+    <label class="inline-flex items-center gap-1.5 text-base-content/55">
+      <span>Rows</span>
+      <select
+        name="per_page"
+        aria-label="Rows per page"
+        data-pg-controls
+        hx-get="{{ url_for(endpoint, p=1, **clean) }}"
+        hx-target="{{ target }}"
+        hx-swap="innerHTML"
+        class="select select-xs bg-base-100 border border-base-content/15 text-xs font-mono"
+      >
+        {% for opt in per_page_options %}
+        <option value="{{ opt }}" {{ 'selected' if pg.per_page == opt }}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <div class="join" data-pg-controls>
+    {% if pg.has_prev %}
+    <button
+      type="button"
+      aria-label="First page"
+      title="First page"
+      hx-get="{{ url_for(endpoint, p=1, per_page=pg.per_page, **clean) }}"
+      hx-target="{{ target }}"
+      hx-swap="innerHTML"
+      class="join-item btn btn-xs btn-ghost border border-base-content/15 font-mono"
+    >&laquo;</button>
+    <button
+      type="button"
+      hx-get="{{ url_for(endpoint, p=pg.prev_page, per_page=pg.per_page, **clean) }}"
+      hx-target="{{ target }}"
+      hx-swap="innerHTML"
+      class="join-item btn btn-xs btn-ghost border border-base-content/15"
+    >Prev</button>
+    {% else %}
+    <button type="button" disabled aria-label="First page" class="join-item btn btn-xs btn-ghost border border-base-content/15 btn-disabled opacity-60 pointer-events-none font-mono">&laquo;</button>
+    <button type="button" disabled class="join-item btn btn-xs btn-ghost border border-base-content/15 btn-disabled opacity-60 pointer-events-none">Prev</button>
+    {% endif %}
+
+    {% if pg.exact %}
+      {% for n in pg.pages %}
+        {% if n is none %}
+        <span class="join-item btn btn-xs btn-ghost border border-base-content/15 pointer-events-none text-base-content/45">&hellip;</span>
+        {% elif n == pg.page %}
+        <button
+          type="button"
+          aria-current="page"
+          class="join-item btn btn-xs btn-primary border border-primary/35 font-mono tabular-nums pointer-events-none"
+        >{{ n }}</button>
+        {% else %}
+        <button
+          type="button"
+          hx-get="{{ url_for(endpoint, p=n, per_page=pg.per_page, **clean) }}"
+          hx-target="{{ target }}"
+          hx-swap="innerHTML"
+          class="join-item btn btn-xs btn-ghost border border-base-content/15 font-mono tabular-nums"
+        >{{ n }}</button>
+        {% endif %}
+      {% endfor %}
+    {% else %}
+    <span class="join-item btn btn-xs btn-ghost border border-base-content/15 pointer-events-none font-mono tabular-nums">Page {{ pg.page }}</span>
+    {% endif %}
+
+    {% if pg.has_next %}
+    <button
+      type="button"
+      hx-get="{{ url_for(endpoint, p=pg.next_page, per_page=pg.per_page, **clean) }}"
+      hx-target="{{ target }}"
+      hx-swap="innerHTML"
+      class="join-item btn btn-xs btn-ghost border border-base-content/15"
+    >Next</button>
+    {% if pg.exact and pg.total_pages %}
+    <button
+      type="button"
+      aria-label="Last page"
+      title="Last page"
+      hx-get="{{ url_for(endpoint, p=pg.total_pages, per_page=pg.per_page, **clean) }}"
+      hx-target="{{ target }}"
+      hx-swap="innerHTML"
+      class="join-item btn btn-xs btn-ghost border border-base-content/15 font-mono"
+    >&raquo;</button>
+    {% endif %}
+    {% else %}
+    <button type="button" disabled class="join-item btn btn-xs btn-ghost border border-base-content/15 btn-disabled opacity-60 pointer-events-none">Next</button>
+    {% if pg.exact and pg.total_pages %}
+    <button type="button" disabled aria-label="Last page" class="join-item btn btn-xs btn-ghost border border-base-content/15 btn-disabled opacity-60 pointer-events-none font-mono">&raquo;</button>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endmacro %}

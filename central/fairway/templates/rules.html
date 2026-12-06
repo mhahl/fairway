@@ -155,6 +155,7 @@
   <form
     id="rules-filter-form"
     x-ref="filterForm"
+    data-pg-reset
     hx-get="{{ url_for('ui.partial_rules_content') }}"
     hx-target="#rules-content-wrap"
     hx-indicator="#rules-loading"
@@ -162,6 +163,8 @@
     class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="p" value="{{ pg.page if pg else 1 }}">
+    <input type="hidden" name="per_page" value="{{ pg.per_page if pg else 25 }}">
     <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
       <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
@@ -176,7 +179,7 @@
         type="button"
         x-show="q.length > 0"
         x-cloak
-        @click="q = ''; triggerFilter()"
+        @click="q = ''; triggerFilter(true)"
         class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
         aria-label="Clear search query"
       >{{ icon('x', 'w-3 h-3') }}</button>
@@ -660,7 +663,11 @@
         this.scanVisibleRules();
       },
 
-      triggerFilter() {
+      triggerFilter(resetPage = false) {
+        if (resetPage && this.$refs.filterForm) {
+          const pEl = this.$refs.filterForm.querySelector('input[name="p"]');
+          if (pEl) pEl.value = '1';
+        }
         if (this.$refs.filterForm && window.htmx) {
           window.htmx.trigger(this.$refs.filterForm, 'refreshRules');
         }
@@ -670,7 +677,7 @@
         this.q = '';
         this.categoryFilter = '';
         this.statusFilter = 'all';
-        this.$nextTick(() => this.triggerFilter());
+        this.$nextTick(() => this.triggerFilter(true));
       },
 
       isSelected(id) {
@@ -775,13 +782,23 @@
         window.htmx.ajax('GET', url, { target: '#rules-modal-slot' });
       },
 
+      _pgValues() {
+        const pInput = this.$refs.filterForm ? this.$refs.filterForm.querySelector('input[name="p"]') : null;
+        const ppInput = this.$refs.filterForm ? this.$refs.filterForm.querySelector('input[name="per_page"]') : null;
+        return {
+          p: pInput ? pInput.value : '1',
+          per_page: ppInput ? ppInput.value : '25',
+        };
+      },
+
       cloneMenuRule() {
         const url = this.ruleMenu.cloneUrl;
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
+        const pgv = this._pgValues();
         window.htmx.ajax('POST', url, {
           target: '#rules-content-wrap',
-          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter },
+          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter, p: pgv.p, per_page: pgv.per_page },
         });
       },
 
@@ -791,9 +808,10 @@
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
         if (!window.confirm("Delete URL rule '" + name + "'?")) return;
+        const pgv = this._pgValues();
         window.htmx.ajax('DELETE', url, {
           target: '#rules-content-wrap',
-          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter },
+          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter, p: pgv.p, per_page: pgv.per_page },
         });
       },
 
@@ -805,6 +823,7 @@
             return;
           }
         }
+        const pgv = this._pgValues();
         this.bulkBusy = true;
         Promise.resolve(
           window.htmx.ajax('POST', __fairwayRulesInit.bulkUrl, {
@@ -817,6 +836,8 @@
               q: this.q,
               category: this.categoryFilter,
               status: this.statusFilter,
+              p: pgv.p,
+              per_page: pgv.per_page,
             },
           })
         )

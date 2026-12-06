@@ -1,4 +1,5 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 <div class="space-y-4">
   <!-- Interactive Summary Filter Strip -->
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -61,7 +62,7 @@
       <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono">{{ fleet_etag }}</code></span>
       {% endif %}
     </div>
-    <span class="font-mono tabular-nums text-[11px] text-base-content/55">Showing {{ nodes|length }} of {{ total_nodes }} · Click row to inspect</span>
+    <span class="font-mono tabular-nums text-[11px] text-base-content/55">Showing {{ pg.start }}–{{ pg.end }} of {{ filtered_total }}{{ ' (' ~ total_nodes ~ ' total)' if filtered_total != total_nodes else '' }} · Click row to inspect</span>
   </div>
   {% endif %}
 
@@ -202,6 +203,13 @@
         </tbody>
       </table>
     </div>
+    {{ render_pagination(
+      pg,
+      'ui.partial_nodes_table',
+      '#nodes-table-wrap',
+      params={'health': health_filter, 'q': q},
+      form_id='nodes-filter-form'
+    ) }}
     {% elif total_nodes > 0 %}
     <div class="py-16 px-6 text-center space-y-3">
       <h3 class="text-sm font-semibold">No security engines match your filter</h3>

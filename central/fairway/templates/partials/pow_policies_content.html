@@ -1,4 +1,5 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 
 {% if tab == 'yaml' %}
 <div
@@ -75,7 +76,7 @@
   {% if policies %}
   <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
     <span class="font-mono tabular-nums text-base-content/75">
-      Showing {{ policies|length }} Compute Challenge {{ 'policy' if policies|length == 1 else 'policies' }}
+      Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} Compute Challenge {{ 'policy' if pg.total == 1 else 'policies' }}
     </span>
     <span class="text-[11px] text-base-content/55 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
   </div>
@@ -112,7 +113,7 @@
             <button
               type="button"
               hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
-              hx-vals='{"toggle": "mode"}'
+              hx-vals="{{ {'toggle': 'mode', 'p': pg.page, 'per_page': pg.per_page}|tojson|forceescape }}"
               hx-target="#pow-policies-wrap"
               title="Click to switch between Auto and Interactive mode"
               class="badge badge-xs cursor-pointer font-mono {% if p.mode == 'interactive' %} badge-soft badge-secondary {% else %} badge-ghost {% endif %}"
@@ -155,7 +156,7 @@
               type="checkbox"
               aria-label="Dry-run mode for {{ p.name }}"
               hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
-              hx-vals='{"toggle": "dry_run"}'
+              hx-vals="{{ {'toggle': 'dry_run', 'p': pg.page, 'per_page': pg.per_page}|tojson|forceescape }}"
               hx-target="#pow-policies-wrap"
               class="toggle toggle-xs toggle-warning"
               {{ 'checked' if p.dry_run }}
@@ -166,7 +167,7 @@
               type="checkbox"
               aria-label="Enable {{ p.name }}"
               hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
-              hx-vals='{"toggle": "enabled"}'
+              hx-vals="{{ {'toggle': 'enabled', 'p': pg.page, 'per_page': pg.per_page}|tojson|forceescape }}"
               hx-target="#pow-policies-wrap"
               class="toggle toggle-xs"
               {{ 'checked' if p.enabled }}
@@ -184,7 +185,7 @@
               >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
               <button
                 type="button"
-                hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id) }}"
+                hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id, p=pg.page, per_page=pg.per_page) }}"
                 hx-target="#pow-policies-wrap"
                 hx-confirm="Delete Compute Challenge policy '{{ p.name }}'?"
                 class="btn btn-xs btn-ghost btn-square text-base-content/55 hover:text-error"
@@ -198,6 +199,12 @@
       </tbody>
     </table>
   </div>
+  {{ render_pagination(
+    pg,
+    'ui.partial_pow_content',
+    '#pow-policies-wrap',
+    params={'tab': 'policies'}
+  ) }}
   {% else %}
   <div class="py-16 px-6 text-center space-y-3">
     <div class="w-12 h-12 rounded-xl bg-info/15 text-info border border-info/25 flex items-center justify-center mx-auto">

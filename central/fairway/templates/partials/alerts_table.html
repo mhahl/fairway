@@ -1,10 +1,11 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
   {% if alerts %}
   <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
     <div class="flex items-center gap-2">
       <span class="font-mono tabular-nums text-base-content/75">
-        Showing {{ alerts_count }}{{ '+' if has_more else '' }} {{ 'alert' if alerts_count == 1 else 'alerts' }}
+        Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'alert' if pg.total == 1 else 'alerts' }}
       </span>
       {% if has_filters %}
       <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
@@ -97,6 +98,18 @@
       </tbody>
     </table>
   </div>
+  {{ render_pagination(
+    pg,
+    'ui.partial_alerts_table',
+    '#alerts-table-wrap',
+    params={
+      'q': q,
+      'node': selected_node,
+      'range': range_key,
+      'active_only': '1' if active_only else '',
+    },
+    form_id='alerts-filter'
+  ) }}
   {% else %}
   <div class="py-16 px-6 text-center space-y-3">
     <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">

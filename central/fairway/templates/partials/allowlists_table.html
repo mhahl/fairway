@@ -1,50 +1,59 @@
 {% from 'partials/_icons.html' import icon %}
-<div class="overflow-x-auto max-h-80 overflow-y-auto border border-base-content/10 rounded-lg">
+{% from 'partials/_pagination.html' import render_pagination %}
+<div class="border border-base-content/10 rounded-lg overflow-hidden">
   {% if allowlists %}
-  <table class="table table-xs table-pin-rows w-full">
-    <thead>
-      <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
-        <th>CIDR</th>
-        <th>Kind</th>
-        <th>Note</th>
-        <th class="text-right">Remove</th>
-      </tr>
-    </thead>
-    <tbody class="divide-y divide-base-content/5">
-      {% for a in allowlists %}
-      <tr class="hover:bg-base-200/45">
-        <td class="whitespace-nowrap">
-          <button
-            type="button"
-            data-copy="{{ a.cidr }}"
-            onclick="copyText(this.dataset.copy, this)"
-            class="font-mono tabular-nums text-xs font-medium hover:text-primary cursor-pointer"
-            title="Copy {{ a.cidr }}"
-          >{{ a.cidr }}</button>
-        </td>
-        <td class="whitespace-nowrap">
-          {% if a.kind == 'trusted_proxy' %}
-          <span class="badge badge-xs badge-soft badge-info font-mono">trusted_proxy</span>
-          {% else %}
-          <span class="badge badge-xs badge-soft badge-success font-mono">allow</span>
-          {% endif %}
-        </td>
-        <td class="text-xs text-base-content/75">{{ a.note or '-' }}</td>
-        <td class="text-right whitespace-nowrap">
-          <button
-            type="button"
-            hx-delete="{{ url_for('ui.delete_allowlist', entry_id=a.id) }}"
-            hx-target="#allowlists-table-wrap"
-            hx-confirm="Remove {{ a.cidr }} from {{ a.kind }}?"
-            aria-label="Remove {{ a.cidr }}"
-            title="Remove {{ a.cidr }}"
-            class="btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-error"
-          >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="overflow-x-auto max-h-80 overflow-y-auto">
+    <table class="table table-xs table-pin-rows w-full">
+      <thead>
+        <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+          <th>CIDR</th>
+          <th>Kind</th>
+          <th>Note</th>
+          <th class="text-right">Remove</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-base-content/5">
+        {% for a in allowlists %}
+        <tr class="hover:bg-base-200/45">
+          <td class="whitespace-nowrap">
+            <button
+              type="button"
+              data-copy="{{ a.cidr }}"
+              onclick="copyText(this.dataset.copy, this)"
+              class="font-mono tabular-nums text-xs font-medium hover:text-primary cursor-pointer"
+              title="Copy {{ a.cidr }}"
+            >{{ a.cidr }}</button>
+          </td>
+          <td class="whitespace-nowrap">
+            {% if a.kind == 'trusted_proxy' %}
+            <span class="badge badge-xs badge-soft badge-info font-mono">trusted_proxy</span>
+            {% else %}
+            <span class="badge badge-xs badge-soft badge-success font-mono">allow</span>
+            {% endif %}
+          </td>
+          <td class="text-xs text-base-content/75">{{ a.note or '-' }}</td>
+          <td class="text-right whitespace-nowrap">
+            <button
+              type="button"
+              hx-delete="{{ url_for('ui.delete_allowlist', entry_id=a.id, p=pg.page, per_page=pg.per_page) }}"
+              hx-target="#allowlists-table-wrap"
+              hx-confirm="Remove {{ a.cidr }} from {{ a.kind }}?"
+              aria-label="Remove {{ a.cidr }}"
+              title="Remove {{ a.cidr }}"
+              class="btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-error"
+            >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ render_pagination(
+    pg,
+    'ui.partial_allowlists_table',
+    '#allowlists-table-wrap',
+    form_id='allowlists-add-form'
+  ) }}
   {% else %}
   <div class="py-8 text-center text-xs text-base-content/55">No allowlists or trusted proxies configured.</div>
   {% endif %}

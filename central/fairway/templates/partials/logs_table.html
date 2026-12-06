@@ -1,11 +1,16 @@
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
 <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
   {% if logs %}
   <!-- Result Count & Interaction Hint Bar -->
   <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
     <div class="flex items-center gap-2">
       <span class="font-mono tabular-nums text-base-content/75">
-        Showing {{ logs_count }}{{ '+' if has_more else '' }} {{ 'latest log' if logs_count == 1 else 'latest logs' }}
+        {% if pg.page == 1 %}
+          Showing {{ logs_count }}{{ '+' if has_more else '' }} {{ 'latest log' if logs_count == 1 else 'latest logs' }}
+        {% else %}
+          Showing {{ pg.start }}–{{ pg.end }}{{ '+' if has_more else '' }} logs · Page {{ pg.page }}
+        {% endif %}
       </span>
       {% if has_filters %}
       <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
@@ -265,6 +270,20 @@
       </tbody>
     </table>
   </div>
+  {{ render_pagination(
+    pg,
+    'ui.partial_logs_table',
+    '#logs-table-wrap',
+    params={
+      'q': q,
+      'host': selected_host,
+      'node': selected_node,
+      'status': status_grp,
+      'action': selected_action,
+      'live': '1' if live else '',
+    },
+    form_id='logs-filter'
+  ) }}
   {% else %}
   <div class="py-16 px-6 text-center space-y-3">
     <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
@@ -276,5 +295,21 @@
     <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
     {% endif %}
   </div>
+  {% if pg.page > 1 %}
+  {{ render_pagination(
+    pg,
+    'ui.partial_logs_table',
+    '#logs-table-wrap',
+    params={
+      'q': q,
+      'host': selected_host,
+      'node': selected_node,
+      'status': status_grp,
+      'action': selected_action,
+      'live': '1' if live else '',
+    },
+    form_id='logs-filter'
+  ) }}
+  {% endif %}
   {% endif %}
 </div>

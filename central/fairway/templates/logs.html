@@ -13,12 +13,15 @@
   <form
     id="logs-filter"
     x-ref="filterForm"
+    data-pg-reset
     hx-get="{{ url_for('ui.partial_logs_table') }}"
     hx-target="#logs-table-wrap"
     hx-indicator="#logs-loading"
     hx-trigger="change, refreshLogs, keyup changed delay:300ms from:input[name='q'], every 5s[window.__fairwayLogsLive === true]"
     class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
+    <input type="hidden" name="p" value="{{ pg.page }}">
+    <input type="hidden" name="per_page" value="{{ pg.per_page }}">
     <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
       <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
@@ -33,7 +36,7 @@
         type="button"
         x-show="q.length > 0"
         x-cloak
-        @click="q = ''; triggerFilter()"
+        @click="q = ''; triggerFilter(true)"
         class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
         aria-label="Clear search query"
         title="Clear search"
@@ -90,7 +93,7 @@
     <div class="flex items-center gap-2 ml-auto">
       <label
         class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8"
-        :title="livePaused && live ? 'Live Tail paused while selecting rows or using row menu' : 'Auto-refresh logs every 5 seconds'"
+        :title="livePaused && live ? (pageNum > 1 ? 'Live Tail paused on page 2+ (return to Page 1 to resume)' : 'Live Tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
       >
         <span class="relative flex h-2 w-2">
           <span
@@ -286,6 +289,7 @@
     'status': status_grp,
     'action': selected_action,
     'live': live,
+    'pageNum': pg.page,
     'decisionQuickUrl': url_for('ui.create_decision', quick=1),
     'allowlistQuickUrl': url_for('ui.add_allowlist', quick=1),
     'bulkActionUrl': url_for('ui.bulk_logs_action'),
@@ -299,6 +303,7 @@
       status: __fairwayLogsInit.status || 'all',
       action: __fairwayLogsInit.action || 'all',
       live: !!__fairwayLogsInit.live,
+      pageNum: Number(__fairwayLogsInit.pageNum || 1),
 
       expandedId: null,
       visibleRows: [],
@@ -349,7 +354,7 @@
       },
 
       get livePaused() {
-        return this.selectedRowCount > 0 || this.menu.open;
+        return this.selectedRowCount > 0 || this.menu.open || this.pageNum > 1;
       },
 
       syncLiveFlag() {
@@ -362,6 +367,8 @@
           this.visibleRows = [];
           return;
         }
+        const pgEl = wrap.querySelector('[data-pg-page]');
+        this.pageNum = pgEl ? (parseInt(pgEl.getAttribute('data-pg-page') || '1', 10) || 1) : 1;
         const rows = wrap.querySelectorAll('tr[data-log-row]');
         const list = [];
         const visibleIds = new Set();
@@ -399,7 +406,11 @@
         this.scanVisibleRows();
       },
 
-      triggerFilter() {
+      triggerFilter(resetPage = false) {
+        if (resetPage && this.$refs.filterForm) {
+          const pEl = this.$refs.filterForm.querySelector('input[name="p"]');
+          if (pEl) pEl.value = '1';
+        }
         if (this.$refs.filterForm && window.htmx) {
           window.htmx.trigger(this.$refs.filterForm, 'refreshLogs');
         }
@@ -411,14 +422,14 @@
         this.node = '';
         this.status = 'all';
         this.action = 'all';
-        this.$nextTick(() => this.triggerFilter());
+        this.$nextTick(() => this.triggerFilter(true));
       },
 
       filterByIp(ip) {
         if (!ip) return;
         this.closeMenu();
         this.q = ip;
-        this.$nextTick(() => this.triggerFilter());
+        this.$nextTick(() => this.triggerFilter(true));
       },
 
       toggleExpand(id) {

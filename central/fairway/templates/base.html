@@ -286,6 +286,53 @@
       }
     });
 
+    // Shared pagination helpers: reset p=1 on filter input, sync form inputs after swap, scroll top
+    (function () {
+      var pendingScrollTarget = null;
+      function resetPageInForm(evt) {
+        var el = evt.target;
+        if (!el || el.name === 'p' || el.name === 'per_page') return;
+        var form = el.closest && el.closest('form[data-pg-reset]');
+        if (!form) return;
+        var pInput = form.querySelector('input[name="p"]');
+        if (pInput) pInput.value = '1';
+      }
+      document.addEventListener('input', resetPageInForm, true);
+      document.addEventListener('change', resetPageInForm, true);
+
+      document.body.addEventListener('htmx:beforeRequest', function (evt) {
+        var elt = evt.detail && evt.detail.elt;
+        if (elt && elt.closest && elt.closest('[data-pg-controls]')) {
+          pendingScrollTarget = evt.detail.target || null;
+        }
+      });
+
+      document.body.addEventListener('htmx:afterSwap', function (evt) {
+        var target = evt.detail && evt.detail.target;
+        if (!target) return;
+        var pgEl = target.querySelector('[data-pg-page]');
+        if (pgEl) {
+          var formId = pgEl.getAttribute('data-pg-form');
+          if (formId) {
+            var form = document.getElementById(formId);
+            if (form) {
+              var pInput = form.querySelector('input[name="p"]');
+              var ppInput = form.querySelector('input[name="per_page"]');
+              if (pInput) pInput.value = pgEl.getAttribute('data-pg-page') || '1';
+              if (ppInput) ppInput.value = pgEl.getAttribute('data-pg-per-page') || ppInput.value;
+            }
+          }
+        }
+        if (pendingScrollTarget && target === pendingScrollTarget) {
+          pendingScrollTarget = null;
+          var rect = target.getBoundingClientRect();
+          if (rect.top < 72 || rect.top > window.innerHeight * 0.6) {
+            window.scrollBy({ top: rect.top - 72, behavior: 'smooth' });
+          }
+        }
+      });
+    })();
+
     // Bridge HTMX HX-Trigger showToast -> Alpine toast stack
     document.addEventListener('showToast', function (evt) {
       window.dispatchEvent(new CustomEvent('showtoast', { detail: evt.detail }));
