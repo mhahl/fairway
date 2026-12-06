@@ -608,6 +608,12 @@ def _empty_internal_doc() -> dict[str, Any]:
     }
 
 
+def _is_crd_doc(doc: Any) -> bool:
+    if not isinstance(doc, Mapping):
+        return False
+    return ("apiVersion" in doc) or (str(doc.get("kind") or "").strip() in VALID_CRD_KINDS)
+
+
 def _merge_docs_to_internal(docs: list[Any]) -> dict[str, Any]:
     """Normalize single/multi-document Kubernetes CRD YAML or legacy version: 1 YAML."""
     acc = _empty_internal_doc()
@@ -618,7 +624,7 @@ def _merge_docs_to_internal(docs: list[Any]) -> dict[str, Any]:
     for doc in non_empty:
         if not isinstance(doc, Mapping):
             raise ValueError("Each YAML document must be a mapping")
-        if "kind" in doc or "apiVersion" in doc:
+        if _is_crd_doc(doc):
             _crd_item_to_internal(doc, acc)
         else:
             version = doc.get("version", 1)
@@ -650,7 +656,7 @@ def load_and_validate_yaml(yaml_text: str) -> dict[str, Any]:
 def _validate_data(data: Any) -> dict:
     if not isinstance(data, dict):
         raise ValueError("YAML root must be a mapping")
-    if "kind" in data or "apiVersion" in data:
+    if _is_crd_doc(data):
         data = _merge_docs_to_internal([data])
     else:
         version = data.get("version", 1)
@@ -1766,7 +1772,7 @@ def upsert_url_rule_from_yaml(
     if not docs:
         raise ValueError("YAML must be a FairwayURLRule CRD, URL rule mapping, or list")
 
-    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    is_crd = any(_is_crd_doc(d) for d in docs)
     if is_crd:
         merged = _merge_docs_to_internal(docs)
         rules_list = merged.get("url_rules", [])
@@ -1820,7 +1826,7 @@ def upsert_scenario_from_yaml(
     if not docs:
         raise ValueError("YAML must be a FairwayScenario CRD, scenario mapping, or list")
 
-    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    is_crd = any(_is_crd_doc(d) for d in docs)
     if is_crd:
         merged = _merge_docs_to_internal(docs)
         sc_list = merged.get("scenarios", [])
@@ -1874,7 +1880,7 @@ def upsert_blocklist_from_yaml(
     if not docs:
         raise ValueError("YAML must be a blocklist mapping or a blocklists list")
 
-    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    is_crd = any(_is_crd_doc(d) for d in docs)
     if is_crd:
         bl_list = _merge_docs_to_internal(docs).get("blocklists", [])
         if not bl_list:
@@ -1927,7 +1933,7 @@ def upsert_pow_policy_from_yaml(
     if not docs:
         raise ValueError("YAML must be a PoW policy mapping or a pow_policies list")
 
-    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    is_crd = any(_is_crd_doc(d) for d in docs)
     if is_crd:
         pol_list = _merge_docs_to_internal(docs).get("pow_policies", [])
         if not pol_list:
