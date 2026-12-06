@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   test-python:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: docker.io/library/postgres:19-alpine
@@ -55,7 +55,7 @@ jobs:
           .venv/bin/pytest -v central/tests/
 
   test-caddy-go:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -65,20 +65,24 @@ jobs:
       - run: |
           cd caddy
           go vet ./...
-          if command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
-            CGO_ENABLED=1 go test -race -v ./...
-          else
-            go test -v ./...
-          fi
+          go test -race -v ./...
 
   build-central:
     needs: [test-python]
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/metadata-action@v6
         id: meta
         with:
@@ -88,37 +92,19 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - name: Build and push multi-arch image with Podman
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
-          TAGS: ${{ steps.meta.outputs.tags }}
-          LABELS: ${{ steps.meta.outputs.labels }}
-          PUSH_IMAGES: ${{ github.event_name != 'pull_request' && '1' || '0' }}
-          MANIFEST_NAME: localhost/fairway-central:${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          podman manifest rm "$MANIFEST_NAME" >/dev/null 2>&1 || true
-          podman manifest create "$MANIFEST_NAME"
-          LABEL_ARGS=()
-          while IFS= read -r lbl; do
-            [ -n "$lbl" ] && LABEL_ARGS+=(--label "$lbl")
-          done <<< "$LABELS"
-          podman build \
-            --platform linux/amd64,linux/arm64 \
-            --manifest "$MANIFEST_NAME" \
-            "${LABEL_ARGS[@]}" \
-            ./central
-          if [ "$PUSH_IMAGES" = "1" ]; then
-            printf '%s' "$GHCR_TOKEN" | podman login ghcr.io -u "$GHCR_USER" --password-stdin
-            while IFS= read -r tag; do
-              [ -n "$tag" ] && podman manifest push --all "$MANIFEST_NAME" "docker://${tag}"
-            done <<< "$TAGS"
-          fi
-          podman manifest rm "$MANIFEST_NAME" >/dev/null 2>&1 || true
+      - uses: docker/build-push-action@v7
+        with:
+          context: ./central
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=central
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=central' || '' }}
 
   build-caddy:
     needs: [test-caddy-go]
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -137,6 +123,14 @@ jobs:
             extra_plugins: "github.com/caddy-dns/desec@v1.1.0"
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/metadata-action@v6
         id: meta
         with:
@@ -148,32 +142,14 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - name: Build and push multi-arch Caddy image with Podman
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
-          TAGS: ${{ steps.meta.outputs.tags }}
-          LABELS: ${{ steps.meta.outputs.labels }}
-          EXTRA_PLUGINS: ${{ matrix.extra_plugins }}
-          PUSH_IMAGES: ${{ github.event_name != 'pull_request' && '1' || '0' }}
-          MANIFEST_NAME: localhost/fairway-caddy-${{ matrix.variant }}:${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          podman manifest rm "$MANIFEST_NAME" >/dev/null 2>&1 || true
-          podman manifest create "$MANIFEST_NAME"
-          LABEL_ARGS=()
-          while IFS= read -r lbl; do
-            [ -n "$lbl" ] && LABEL_ARGS+=(--label "$lbl")
-          done <<< "$LABELS"
-          podman build \
-            --platform linux/amd64,linux/arm64 \
-            --manifest "$MANIFEST_NAME" \
-            --build-arg "EXTRA_PLUGINS=${EXTRA_PLUGINS}" \
-            "${LABEL_ARGS[@]}" \
-            ./caddy
-          if [ "$PUSH_IMAGES" = "1" ]; then
-            printf '%s' "$GHCR_TOKEN" | podman login ghcr.io -u "$GHCR_USER" --password-stdin
-            while IFS= read -r tag; do
-              [ -n "$tag" ] && podman manifest push --all "$MANIFEST_NAME" "docker://${tag}"
-            done <<< "$TAGS"
-          fi
-          podman manifest rm "$MANIFEST_NAME" >/dev/null 2>&1 || true
+      - uses: docker/build-push-action@v7
+        with:
+          context: ./caddy
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          build-args: |
+            EXTRA_PLUGINS=${{ matrix.extra_plugins }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=caddy-${{ matrix.variant }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=caddy-{0}', matrix.variant) || '' }}
