@@ -9,7 +9,10 @@
       const f = evt.target.files[0];
       if (!f) return;
       const reader = new FileReader();
-      reader.onload = () => { this.$refs.blYamlArea.value = reader.result || ''; };
+      reader.onload = () => {
+        this.$refs.blYamlArea.value = reader.result || '';
+        if (window.FairwayYamlEditor) { window.FairwayYamlEditor.syncFromTextarea(this.$refs.blYamlArea); }
+      };
       reader.readAsText(f);
       evt.target.value = '';
     }
@@ -38,9 +41,10 @@
     <textarea
       x-ref="blYamlArea"
       name="yaml_text"
+      data-yaml-editor
+      data-yaml-height="tall"
       rows="24"
       spellcheck="false"
-      @keydown.tab.prevent="handleYamlTab($event)"
       aria-label="Blocklists YAML configuration editor"
       class="textarea w-full bg-base-300 border border-base-content/10 font-mono text-xs"
     >{{ yaml_doc }}</textarea>

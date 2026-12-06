@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./yaml_editor.js";
 
 @plugin "daisyui" {
   themes:
@@ -52,4 +53,8 @@
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator {
   display: inline-flex !important;
+}
+
+.fw-yaml-editor:focus-within {
+  border-color: var(--color-primary);
 }

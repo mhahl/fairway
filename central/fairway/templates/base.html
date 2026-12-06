@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='vendor/htmx.min.js') }}"></script>
   <script defer src="{{ url_for('static', filename='vendor/alpine.min.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='vendor/yaml-editor.min.js') }}"></script>
   {% block head_extra %}{% endblock %}
 </head>
 <body
@@ -329,6 +330,15 @@
           if (rect.top < 72 || rect.top > window.innerHeight * 0.6) {
             window.scrollBy({ top: rect.top - 72, behavior: 'smooth' });
           }
+        }
+        if (window.FairwayYamlEditor) {
+          window.FairwayYamlEditor.enhanceAll(target);
+        }
+      });
+
+      document.addEventListener('DOMContentLoaded', function () {
+        if (window.FairwayYamlEditor) {
+          window.FairwayYamlEditor.enhanceAll(document);
         }
       });
     })();

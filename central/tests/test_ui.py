@@ -2148,5 +2148,49 @@ def test_logs_lookahead_pagination_and_live_tail_pause(client, fairway_ctx):
     assert "Page 2" in p2_html
 
 
+def test_codemirror_yaml_editors_and_error_jump_to_line(client, fairway_ctx):
+    db = fairway_ctx["db"]
+    with db.fairway_session() as session:
+        first_rule_id = session.scalar(select(URLRule.id).order_by(URLRule.id))
+    assert first_rule_id is not None
+
+    # 1. Base page references local vendored yaml-editor bundle (no CDN)
+    rules_main = client.get("/rules").get_data(as_text=True)
+    assert "vendor/yaml-editor.min.js" in rules_main
+    assert "FairwayYamlEditor.enhanceAll" in rules_main
+    # Add URL Rule modal YAML editor
+    assert 'id="add-rule-yaml-text"' in rules_main and "data-yaml-editor" in rules_main
+
+    # 2. All 3 full-page YAML editor tabs + remaining 4 modals carry data-yaml-editor
+    for url, marker in [
+        ("/rules?tab=yaml", 'data-yaml-height="tall"'),
+        ("/blocklists?tab=yaml", 'data-yaml-height="tall"'),
+        ("/pow?tab=yaml", 'data-yaml-height="tall"'),
+        (f"/partials/rules/url/{first_rule_id}/edit", 'id="edit-rule-yaml-text"'),
+        ("/partials/rules/scenarios/new", 'id="sc-yaml-text"'),
+        ("/partials/blocklists/new", 'id="bl-modal-yaml"'),
+        ("/partials/pow/policies/new", 'id="pow-yaml-text"'),
+    ]:
+        resp = client.get(url)
+        assert resp.status_code == 200, f"{url} returned {resp.status_code}"
+        body = resp.get_data(as_text=True)
+        assert "data-yaml-editor" in body, f"Missing data-yaml-editor in {url}"
+        assert marker in body, f"Missing {marker} in {url}"
+
+    # 3. Server YAML syntax error includes Jump to line action with extracted line number
+    csrf = _extract_csrf(rules_main)
+    bad_yaml = "url_rules:\n  - name: broken\n    patterns: [unclosed\n"
+    r_err = client.post(
+        "/rules/yaml/validate",
+        data={"yaml_text": bad_yaml, "scope": "rules", "replace": "1"},
+        headers={"X-CSRF-Token": csrf, "HX-Request": "true"},
+    )
+    assert r_err.status_code == 400
+    err_html = r_err.get_data(as_text=True)
+    assert "Jump to line 3" in err_html or "Jump to line 4" in err_html
+    assert "FairwayYamlEditor.focusClosest(this," in err_html
+
+
+
 
 

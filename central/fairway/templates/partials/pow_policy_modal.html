@@ -115,9 +115,10 @@
         id="pow-yaml-text"
         x-ref="powPolYaml"
         name="yaml_text"
+        data-yaml-editor
+        data-yaml-height="modal"
         rows="15"
         spellcheck="false"
-        @keydown.tab.prevent="handleYamlTab($event)"
         class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
       >{{ policy_yaml }}</textarea>
       <div id="pow-policy-yaml-error"></div>

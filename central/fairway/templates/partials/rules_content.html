@@ -499,7 +499,7 @@
             type="file"
             accept=".yaml,.yml"
             class="hidden"
-            onchange="if(this.files && this.files[0]){ var f=this.files[0]; var r=new FileReader(); r.onload=function(e){ document.getElementById('yaml-main-editor').value=e.target.result; window.dispatchEvent(new CustomEvent('showtoast',{detail:{message:'Loaded '+f.name+' into editor — review and click Apply YAML',level:'success'}})); }; r.readAsText(f); this.value=''; }"
+            onchange="if(this.files && this.files[0]){ var f=this.files[0]; var r=new FileReader(); r.onload=function(e){ var el=document.getElementById('yaml-main-editor'); el.value=e.target.result; if(window.FairwayYamlEditor){ window.FairwayYamlEditor.syncFromTextarea(el); } window.dispatchEvent(new CustomEvent('showtoast',{detail:{message:'Loaded '+f.name+' into editor — review and click Apply YAML',level:'success'}})); }; r.readAsText(f); this.value=''; }"
           >
         </label>
         <button type="button" onclick="copyText(document.getElementById('yaml-main-editor').value, this)" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
@@ -520,9 +520,10 @@
       <textarea
         id="yaml-main-editor"
         name="yaml_text"
+        data-yaml-editor
+        data-yaml-height="tall"
         rows="24"
         spellcheck="false"
-        @keydown.tab.prevent="handleYamlTab($event)"
         aria-label="Fairway YAML configuration editor"
         class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
       >{{ yaml_doc }}</textarea>

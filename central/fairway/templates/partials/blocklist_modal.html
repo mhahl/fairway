@@ -178,9 +178,10 @@
         id="bl-modal-yaml"
         x-ref="blModalYaml"
         name="yaml_text"
+        data-yaml-editor
+        data-yaml-height="modal"
         rows="14"
         spellcheck="false"
-        @keydown.tab.prevent="handleYamlTab($event)"
         class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
       >{{ feed_yaml }}</textarea>
       <div id="blocklist-yaml-error"></div>

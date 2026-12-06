@@ -266,9 +266,10 @@
         id="edit-rule-yaml-text"
         x-ref="editRuleYaml"
         name="yaml_text"
+        data-yaml-editor
+        data-yaml-height="modal"
         rows="16"
         spellcheck="false"
-        @keydown.tab.prevent="handleYamlTab($event)"
         class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
       >{{ rule_yaml }}</textarea>
       <div id="edit-rule-yaml-error"></div>

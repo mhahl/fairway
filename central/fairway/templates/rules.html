@@ -548,9 +548,10 @@
           id="add-rule-yaml-text"
           x-ref="addRuleYaml"
           name="yaml_text"
+          data-yaml-editor
+          data-yaml-height="modal"
           rows="16"
           spellcheck="false"
-          @keydown.tab.prevent="handleYamlTab($event)"
           class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
         >{{ starter_url_rule_yaml }}</textarea>
         <div id="add-rule-yaml-error"></div>

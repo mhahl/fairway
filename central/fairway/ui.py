@@ -149,6 +149,49 @@ def _render_with_toast(template: str, message: str, level: str = "success", **kw
     return resp
 
 
+_YAML_LINE_RE = re.compile(r"\bline\s+(\d+)(?:,\s*column\s+(\d+))?", re.IGNORECASE)
+
+
+def _yaml_error_location(exc: Any) -> tuple[int | None, int | None]:
+    """Extract 1-based (line, column) from PyYAML marks or error text when present."""
+    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+    if mark is not None:
+        return int(getattr(mark, "line", 0)) + 1, int(getattr(mark, "column", 0)) + 1
+    m = _YAML_LINE_RE.search(str(exc))
+    if m:
+        line = int(m.group(1))
+        col = int(m.group(2)) if m.group(2) else 1
+        return (line if line >= 1 else None), (col if col >= 1 else 1)
+    return None, None
+
+
+def _render_yaml_error(
+    exc: Any,
+    *,
+    err_msg: str | None = None,
+    toast_prefix: str | None = None,
+    retarget: str | None = None,
+):
+    text = str(exc) if err_msg is None else err_msg
+    line, col = _yaml_error_location(exc)
+    resp = make_response(
+        render_template(
+            "partials/yaml_validate_result.html",
+            ok=False,
+            error=text,
+            error_line=line,
+            error_col=col,
+        ),
+        400,
+    )
+    if retarget:
+        resp.headers["HX-Retarget"] = retarget
+        resp.headers["HX-Reswap"] = "innerHTML"
+    if toast_prefix is not None:
+        resp.headers.update(_toast_headers(f"{toast_prefix}{text}", "error"))
+    return resp
+
+
 PAGINATION_PER_PAGE_OPTIONS = (25, 50, 100, 200)
 
 
@@ -2789,13 +2832,12 @@ def create_blocklist_yaml():
             if isinstance(exc, IntegrityError)
             else str(exc)
         )
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=err_msg), 400
+        return _render_yaml_error(
+            exc,
+            err_msg=err_msg,
+            toast_prefix="Invalid YAML: ",
+            retarget="#blocklist-yaml-error",
         )
-        resp.headers["HX-Retarget"] = "#blocklist-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        resp.headers.update(_toast_headers(f"Invalid YAML: {err_msg}", "error"))
-        return resp
 
 
 @ui_bp.post("/blocklists/<feed_id>/edit-yaml")
@@ -2837,13 +2879,12 @@ def edit_blocklist_yaml(feed_id: str):
             if isinstance(exc, IntegrityError)
             else str(exc)
         )
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=err_msg), 400
+        return _render_yaml_error(
+            exc,
+            err_msg=err_msg,
+            toast_prefix="Invalid YAML: ",
+            retarget="#blocklist-yaml-error",
         )
-        resp.headers["HX-Retarget"] = "#blocklist-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        resp.headers.update(_toast_headers(f"Invalid YAML: {err_msg}", "error"))
-        return resp
 
 
 @ui_bp.post("/blocklists/<feed_id>/toggle")
@@ -3079,12 +3120,7 @@ def validate_blocklists_yaml_editor():
             "partials/yaml_validate_result.html", ok=True, diff=diff, applied=False
         )
     except Exception as exc:
-        return (
-            render_template(
-                "partials/yaml_validate_result.html", ok=False, error=str(exc)
-            ),
-            400,
-        )
+        return _render_yaml_error(exc)
 
 
 @ui_bp.post("/blocklists/yaml/apply")
@@ -3113,16 +3149,7 @@ def apply_blocklists_yaml_editor():
             applied=True,
         )
     except Exception as exc:
-        return (
-            _render_with_toast(
-                "partials/yaml_validate_result.html",
-                f"YAML validation failed: {exc}",
-                "error",
-                ok=False,
-                error=str(exc),
-            ),
-            400,
-        )
+        return _render_yaml_error(exc, toast_prefix="YAML validation failed: ")
 
 
 @ui_bp.post("/blocklists/cloudflare/sync")
@@ -3894,13 +3921,9 @@ def create_url_rule_yaml():
             **_query_rules(tab_override="url_rules"),
         )
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid rule YAML: ", retarget="#add-rule-yaml-error"
         )
-        resp.headers.update(_toast_headers(f"Invalid rule YAML: {exc}", "error"))
-        resp.headers["HX-Retarget"] = "#add-rule-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        return resp, 400
 
 
 @ui_bp.post("/rules/url/<rule_id>/edit-yaml")
@@ -3922,13 +3945,9 @@ def edit_url_rule_yaml(rule_id: str):
             **_query_rules(tab_override="url_rules"),
         )
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid rule YAML: ", retarget="#edit-rule-yaml-error"
         )
-        resp.headers.update(_toast_headers(f"Invalid rule YAML: {exc}", "error"))
-        resp.headers["HX-Retarget"] = "#edit-rule-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        return resp, 400
 
 
 @ui_bp.post("/rules/url")
@@ -4322,13 +4341,9 @@ def create_scenario_yaml():
             **_query_rules(tab_override="scenarios"),
         )
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid scenario YAML: ", retarget="#scenario-yaml-error"
         )
-        resp.headers.update(_toast_headers(f"Invalid scenario YAML: {exc}", "error"))
-        resp.headers["HX-Retarget"] = "#scenario-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        return resp, 400
 
 
 @ui_bp.post("/rules/scenarios/<scenario_id>/edit-yaml")
@@ -4350,13 +4365,9 @@ def edit_scenario_yaml(scenario_id: str):
             **_query_rules(tab_override="scenarios"),
         )
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid scenario YAML: ", retarget="#scenario-yaml-error"
         )
-        resp.headers.update(_toast_headers(f"Invalid scenario YAML: {exc}", "error"))
-        resp.headers["HX-Retarget"] = "#scenario-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        return resp, 400
 
 
 @ui_bp.post("/rules/scenarios")
@@ -4989,12 +5000,7 @@ def validate_rules_yaml_editor():
             "partials/yaml_validate_result.html", ok=True, diff=diff, applied=False
         )
     except Exception as exc:
-        return (
-            render_template(
-                "partials/yaml_validate_result.html", ok=False, error=str(exc)
-            ),
-            400,
-        )
+        return _render_yaml_error(exc)
 
 
 @ui_bp.post("/rules/yaml/apply")
@@ -5029,16 +5035,7 @@ def apply_rules_yaml_editor():
             applied=True,
         )
     except Exception as exc:
-        return (
-            _render_with_toast(
-                "partials/yaml_validate_result.html",
-                f"YAML validation failed: {exc}",
-                "error",
-                ok=False,
-                error=str(exc),
-            ),
-            400,
-        )
+        return _render_yaml_error(exc, toast_prefix="YAML validation failed: ")
 
 
 @ui_bp.post("/rules/import")
@@ -5637,13 +5634,9 @@ def create_pow_policy_yaml():
     try:
         names = upsert_pow_policy_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid YAML: ", retarget="#pow-policy-yaml-error"
         )
-        resp.headers["HX-Retarget"] = "#pow-policy-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        resp.headers.update(_toast_headers(f"Invalid YAML: {exc}", "error"))
-        return resp, 400
     msg = (
         f"Created challenge policy '{names[0]}'"
         if len(names) == 1
@@ -5666,13 +5659,9 @@ def edit_pow_policy_yaml(policy_id: str):
             ctx["db"], yaml_text, expected_id=policy_id, cache=ctx["cache"]
         )
     except Exception as exc:
-        resp = make_response(
-            render_template("partials/yaml_validate_result.html", ok=False, error=str(exc))
+        return _render_yaml_error(
+            exc, toast_prefix="Invalid YAML: ", retarget="#pow-policy-yaml-error"
         )
-        resp.headers["HX-Retarget"] = "#pow-policy-yaml-error"
-        resp.headers["HX-Reswap"] = "innerHTML"
-        resp.headers.update(_toast_headers(f"Invalid YAML: {exc}", "error"))
-        return resp, 400
     return _render_with_toast(
         "partials/pow_policies_content.html",
         f"Saved challenge policy '{names[0]}'",
@@ -5755,9 +5744,7 @@ def validate_pow_yaml_editor():
             ctx["db"], yaml_text, replace=replace, sections={"pow_policies"}
         )
     except Exception as exc:
-        return render_template(
-            "partials/yaml_validate_result.html", ok=False, error=str(exc)
-        ), 400
+        return _render_yaml_error(exc)
     return render_template(
         "partials/yaml_validate_result.html", ok=True, diff=summary, applied=False
     )
@@ -5780,13 +5767,7 @@ def apply_pow_yaml_editor():
             sections={"pow_policies", "pow"},
         )
     except Exception as exc:
-        return _render_with_toast(
-            "partials/yaml_validate_result.html",
-            f"YAML error: {exc}",
-            "error",
-            ok=False,
-            error=str(exc),
-        ), 400
+        return _render_yaml_error(exc, toast_prefix="YAML error: ")
     return _render_with_toast(
         "partials/yaml_validate_result.html",
         f"Applied {summary['pow_policies']['total']} challenge policies",
