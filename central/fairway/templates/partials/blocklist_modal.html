@@ -35,7 +35,7 @@
       x-show="mode === 'form'"
       hx-post="{{ url_for('ui.edit_blocklist', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist') }}"
       hx-target="#blocklists-grid-wrap"
-      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      @htmx:after-request.self="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       {% if is_edit %}
@@ -139,6 +139,7 @@
             hx-post="{{ url_for('ui.preview_blocklist_impact_route') }}"
             hx-include="closest form"
             hx-target="#blocklist-preview-result"
+            hx-swap="innerHTML"
             hx-disabled-elt="this"
             class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
           >
@@ -167,7 +168,7 @@
       x-cloak
       hx-post="{{ url_for('ui.edit_blocklist_yaml', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist_yaml') }}"
       hx-target="#blocklists-grid-wrap"
-      @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+      @htmx:after-request.self="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">

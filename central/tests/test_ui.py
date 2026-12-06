@@ -705,7 +705,13 @@ def test_blocklists_management_full_flow(client, fairway_ctx, monkeypatch):
     assert "203.0.113.0/24" in chk_html
     assert "Lab Custom Feed v2" in chk_html
 
-    # 5. Pre-enable 24h Impact Preview
+    # 5. Pre-enable 24h Impact Preview (and modal stays open after preview request)
+    r_bl_edit = client.get(f"/partials/blocklists/{feed_id}/edit")
+    assert r_bl_edit.status_code == 200
+    bl_edit_html = r_bl_edit.get_data(as_text=True)
+    assert "@htmx:after-request.self=" in bl_edit_html
+    assert 'hx-target="#blocklist-preview-result"' in bl_edit_html
+
     r_prev = client.post(
         "/partials/blocklists/preview",
         data={"kind": "http", "url": "https://feeds.example.test/preview.txt", "format": "lines"},
