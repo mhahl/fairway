@@ -107,9 +107,10 @@ url_rules:
         assert r_neg.negate == 1
 
     exported = export_yaml(db)
+    assert "rule-adv-allow" in exported
     assert "rule_adv_allow" in exported
-    assert "block_status: 444" in exported
-    assert "rate_limit_requests: 5" in exported
+    assert "blockStatus: 444" in exported
+    assert "rateLimitRequests: 5" in exported
     assert "negate: true" in exported
 
     # Validation rejects invalid advanced fields

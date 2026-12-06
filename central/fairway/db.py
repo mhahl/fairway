@@ -257,6 +257,48 @@ class DatabaseManager:
             self._ensure_column(
                 conn, "url_rules", "expires_at", "BIGINT NOT NULL DEFAULT 0"
             )
+            self._ensure_column(
+                conn, "scenarios", "category", "TEXT NOT NULL DEFAULT 'behavioral'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "group_by", "TEXT NOT NULL DEFAULT 'ip'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "metric", "TEXT NOT NULL DEFAULT 'count'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "match_json", "TEXT NOT NULL DEFAULT '{}'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "methods_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "include_paths_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "include_countries_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "exclude_countries_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "include_asns_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "exclude_asns_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "include_cidrs_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "exclude_cidrs_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "cooldown_sec", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._ensure_column(
+                conn, "scenarios", "expires_at", "BIGINT NOT NULL DEFAULT 0"
+            )
 
             if self._shared_engine:
                 LogsBase.metadata.create_all(bind=conn)

@@ -1,4 +1,4 @@
-"""YAML configuration seed loader, exporter, and importer."""
+"""YAML configuration seed loader, validator, and Kubernetes CRD exporter/importer."""
 
 from collections.abc import Mapping
 import ipaddress
@@ -25,11 +25,25 @@ from .feeds import (
 )
 from .models import Allowlist, Blocklist, PowPolicy, Scenario, Setting, URLRule
 
+CRD_API_VERSION = "fairway.io/v1alpha1"
+VALID_CRD_API_VERSIONS = {"fairway.io/v1alpha1", "fairway.io/v1"}
+VALID_CRD_KINDS = {
+    "FairwayURLRule",
+    "FairwayScenario",
+    "FairwayBlocklist",
+    "FairwayPowPolicy",
+    "FairwayPowConfig",
+    "FairwayAllowlist",
+    "FairwayRuleSet",
+    "List",
+}
+
 
 def _val(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, Mapping):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
 
 VALID_TARGETS = {
     "path",
@@ -51,7 +65,25 @@ VALID_RULE_ACTIONS = {
     "log_only",
 }
 VALID_BLOCKLIST_ACTIONS = {"ban", "challenge"}
-VALID_SCENARIO_ACTIONS = {"ban", "challenge"}
+VALID_SCENARIO_ACTIONS = {"ban", "challenge", "log_only"}
+VALID_SCENARIO_KINDS = {
+    "404_probing",
+    "auth_bruteforce",
+    "crawl_non_statics",
+    "rate_flood",
+    "5xx_abuse",
+    "pow_abuse",
+    "custom",
+}
+VALID_SCENARIO_GROUP_BYS = {"ip", "subnet", "asn", "ip_host", "subnet_host"}
+VALID_SCENARIO_METRICS = {
+    "count",
+    "distinct_paths",
+    "distinct_ips",
+    "distinct_uas",
+    "distinct_queries",
+    "ratio",
+}
 VALID_HTTP_METHODS = {
     "GET",
     "HEAD",
@@ -63,10 +95,144 @@ VALID_HTTP_METHODS = {
     "TRACE",
     "CONNECT",
 }
+VALID_ALLOWLIST_KINDS = {"allow", "trusted_proxy"}
+VALID_CONFIG_SYNC_MODES = {"seed", "merge", "reconcile"}
+VALID_POW_MODES = {"auto", "interactive"}
+DEFAULT_POW_EXEMPT_PATHS = ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]
+
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
 ASN_TOKEN_RE = re.compile(r"^(?:AS)?([1-9][0-9]{0,9})$", re.IGNORECASE)
 CONTENT_LENGTH_PAT_RE = re.compile(r"^(>=|<=|>|<|=)?\s*([0-9]+)$")
+STATUS_CLASS_RE = re.compile(r"^[1-5]xx$", re.IGNORECASE)
+STATUS_RANGE_RE = re.compile(r"^([1-5][0-9]{2})-([1-5][0-9]{2})$")
+
+
+def _k8s_dns_name(raw_id: str, fallback: str = "resource") -> str:
+    """Convert an arbitrary Fairway ID into a valid RFC-1123 DNS subdomain name."""
+    slug = re.sub(r"[^a-z0-9.-]+", "-", str(raw_id or "").strip().lower()).strip("-.")
+    if not slug:
+        slug = fallback
+    return slug[:253]
+
+
+def _crd_metadata(
+    raw_id: str,
+    *,
+    labels: dict[str, str] | None = None,
+    annotations: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    dns_name = _k8s_dns_name(raw_id)
+    meta: dict[str, Any] = {"name": dns_name}
+    clean_labels = {k: str(v) for k, v in (labels or {}).items() if v is not None and str(v) != ""}
+    if clean_labels:
+        meta["labels"] = clean_labels
+    clean_ann = {k: str(v) for k, v in (annotations or {}).items() if v is not None and str(v) != ""}
+    if str(raw_id) != dns_name and "fairway.io/id" not in clean_ann:
+        clean_ann["fairway.io/id"] = str(raw_id)
+    if clean_ann:
+        meta["annotations"] = clean_ann
+    return meta
+
+
+_CAMEL_TO_SNAKE_MAP = {
+    "displayName": "name",
+    "matchType": "match_type",
+    "headerName": "header_name",
+    "includeHosts": "include_hosts",
+    "excludeHosts": "exclude_hosts",
+    "includePaths": "include_paths",
+    "excludePaths": "exclude_paths",
+    "includeCountries": "include_countries",
+    "excludeCountries": "exclude_countries",
+    "includeAsns": "include_asns",
+    "excludeAsns": "exclude_asns",
+    "includeCidrs": "include_cidrs",
+    "excludeCidrs": "exclude_cidrs",
+    "blockStatus": "block_status",
+    "challengeDifficulty": "challenge_difficulty",
+    "rateLimitRequests": "rate_limit_requests",
+    "rateLimitWindowSec": "rate_limit_window_sec",
+    "countThreshold": "count_threshold",
+    "countWindowSec": "count_window_sec",
+    "banDurationSec": "ban_duration_sec",
+    "expiresAt": "expires_at",
+    "dryRun": "dry_run",
+    "groupBy": "group_by",
+    "windowSec": "window_sec",
+    "distinctPaths": "distinct_paths",
+    "ignoreStaticAssets": "ignore_static_assets",
+    "cooldownSec": "cooldown_sec",
+    "pathRegex": "path_regex",
+    "queryRegex": "query_regex",
+    "uaPatterns": "ua_patterns",
+    "excludeUaPatterns": "exclude_ua_patterns",
+    "minLatencyMs": "min_latency_ms",
+    "eventActions": "event_actions",
+    "ruleIds": "rule_ids",
+    "ratioThreshold": "ratio_threshold",
+    "authHeader": "auth_header",
+    "refreshMinutes": "refresh_minutes",
+    "minScore": "min_score",
+    "exemptPaths": "exempt_paths",
+    "exemptUserAgents": "exempt_user_agents",
+    "exemptStaticAssets": "exempt_static_assets",
+    "defaultDifficulty": "default_difficulty",
+    "defaultMode": "default_mode",
+    "cookieTtlSec": "cookie_ttl_sec",
+    "challengeTtlSec": "challenge_ttl_sec",
+    "pageTitle": "page_title",
+    "pageSubtitle": "page_subtitle",
+    "urlRules": "url_rules",
+    "powPolicies": "pow_policies",
+}
+
+_SNAKE_TO_CAMEL_MATCH_MAP = {
+    "statuses": "statuses",
+    "methods": "methods",
+    "include_paths": "includePaths",
+    "exclude_paths": "excludePaths",
+    "path_regex": "pathRegex",
+    "query_regex": "queryRegex",
+    "ua_patterns": "uaPatterns",
+    "exclude_ua_patterns": "excludeUaPatterns",
+    "min_latency_ms": "minLatencyMs",
+    "event_actions": "eventActions",
+    "rule_ids": "ruleIds",
+    "ratio_threshold": "ratioThreshold",
+    "numerator": "numerator",
+}
+
+
+def _normalize_mapping_keys(d: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        nk = _CAMEL_TO_SNAKE_MAP.get(str(k), str(k))
+        if isinstance(v, Mapping):
+            out[nk] = _normalize_mapping_keys(v)
+        elif isinstance(v, list):
+            out[nk] = [
+                _normalize_mapping_keys(item) if isinstance(item, Mapping) else item
+                for item in v
+            ]
+        else:
+            out[nk] = v
+    return out
+
+
+def _match_dict_to_camel(m: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in m.items():
+        if v in (None, "", [], {}):
+            continue
+        ck = _SNAKE_TO_CAMEL_MATCH_MAP.get(str(k), str(k))
+        if k == "numerator" and isinstance(v, Mapping):
+            sub = _match_dict_to_camel(v)
+            if sub:
+                out[ck] = sub
+        else:
+            out[ck] = v
+    return out
 
 
 def normalize_country_codes(items: list[Any], *, ctx: str = "countries") -> list[str]:
@@ -121,18 +287,6 @@ def validate_content_length_pattern(pat: str) -> str:
         )
     op = m.group(1) or ">="
     return f"{op}{int(m.group(2))}"
-VALID_SCENARIO_KINDS = {
-    "404_probing",
-    "auth_bruteforce",
-    "crawl_non_statics",
-    "rate_flood",
-    "5xx_abuse",
-    "pow_abuse",
-}
-VALID_ALLOWLIST_KINDS = {"allow", "trusted_proxy"}
-VALID_CONFIG_SYNC_MODES = {"seed", "merge", "reconcile"}
-VALID_POW_MODES = {"auto", "interactive"}
-DEFAULT_POW_EXEMPT_PATHS = ["/robots.txt", "/favicon.ico", "/.well-known/", "/healthz"]
 
 
 def _split_seed_paths(seed_path: str) -> list[str]:
@@ -215,12 +369,294 @@ def validate_re2_regex(pattern: str) -> None:
         i += 1
 
 
+def _validate_and_normalize_match_dict(
+    raw_match: Any, *, ctx: str, allow_numerator: bool = True
+) -> dict[str, Any]:
+    if raw_match is None or raw_match == {}:
+        return {}
+    if not isinstance(raw_match, Mapping):
+        raise ValueError(f"{ctx}: match must be a mapping")
+    m = _normalize_mapping_keys(raw_match)
+    out: dict[str, Any] = {}
+
+    if "statuses" in m and m["statuses"] is not None:
+        if not isinstance(m["statuses"], list):
+            raise ValueError(f"{ctx}: match.statuses must be a list")
+        norm_statuses: list[int | str] = []
+        for s in m["statuses"]:
+            if isinstance(s, bool):
+                raise ValueError(f"{ctx}: invalid status '{s}'")
+            if isinstance(s, int):
+                if s < 100 or s > 599:
+                    raise ValueError(f"{ctx}: status {s} must be 100..599")
+                norm_statuses.append(s)
+            else:
+                st = str(s).strip()
+                if st.isdigit():
+                    code = int(st)
+                    if code < 100 or code > 599:
+                        raise ValueError(f"{ctx}: status {code} must be 100..599")
+                    norm_statuses.append(code)
+                elif STATUS_CLASS_RE.match(st):
+                    norm_statuses.append(st.lower())
+                else:
+                    rm = STATUS_RANGE_RE.match(st)
+                    if not rm or int(rm.group(1)) > int(rm.group(2)):
+                        raise ValueError(
+                            f"{ctx}: invalid status filter '{s}' (expected 401, '4xx', or '500-599')"
+                        )
+                    norm_statuses.append(st)
+        if norm_statuses:
+            out["statuses"] = norm_statuses
+
+    if "methods" in m and m["methods"] is not None:
+        if not isinstance(m["methods"], list):
+            raise ValueError(f"{ctx}: match.methods must be a list")
+        methods = []
+        for meth in m["methods"]:
+            up = str(meth).strip().upper()
+            if up not in VALID_HTTP_METHODS:
+                raise ValueError(f"{ctx}: invalid HTTP method '{meth}'")
+            if up not in methods:
+                methods.append(up)
+        if methods:
+            out["methods"] = methods
+
+    for lf in ("include_paths", "exclude_paths", "ua_patterns", "exclude_ua_patterns", "event_actions", "rule_ids"):
+        if lf in m and m[lf] is not None:
+            if not isinstance(m[lf], list):
+                raise ValueError(f"{ctx}: match.{lf} must be a list")
+            if lf == "ua_patterns":
+                vals = [str(x) for x in m[lf]]
+            elif lf == "event_actions":
+                vals = [str(x).strip().lower() for x in m[lf] if str(x).strip()]
+            else:
+                vals = [str(x).strip() for x in m[lf] if str(x).strip()]
+            if vals:
+                out[lf] = vals
+
+    for rf in ("path_regex", "query_regex"):
+        if rf in m and m[rf]:
+            pat = str(m[rf]).strip()
+            validate_re2_regex(pat)
+            out[rf] = pat
+
+    if "min_latency_ms" in m and m["min_latency_ms"] is not None:
+        lat = int(m["min_latency_ms"])
+        if lat < 0:
+            raise ValueError(f"{ctx}: match.min_latency_ms must be >= 0")
+        if lat > 0:
+            out["min_latency_ms"] = lat
+
+    if allow_numerator and "ratio_threshold" in m and m["ratio_threshold"] is not None:
+        rt = float(m["ratio_threshold"])
+        if rt <= 0.0 or rt > 1.0:
+            raise ValueError(f"{ctx}: match.ratio_threshold must be > 0 and <= 1.0")
+        out["ratio_threshold"] = rt
+
+    if allow_numerator and "numerator" in m and m["numerator"] is not None:
+        num = _validate_and_normalize_match_dict(
+            m["numerator"], ctx=f"{ctx}.numerator", allow_numerator=False
+        )
+        if num:
+            out["numerator"] = num
+
+    return out
+
+
+def _extract_crd_id_and_name(
+    meta: Mapping[str, Any], spec: Mapping[str, Any], *, default_name: str = ""
+) -> tuple[str, str]:
+    annotations = meta.get("annotations") if isinstance(meta.get("annotations"), Mapping) else {}
+    raw_id = (
+        str(annotations.get("fairway.io/id") or "").strip()
+        or str(spec.get("id") or "").strip()
+        or str(meta.get("name") or "").strip()
+    )
+    display_name = (
+        str(spec.get("name") or "").strip()
+        or str(annotations.get("fairway.io/display-name") or "").strip()
+        or str(meta.get("name") or "").strip()
+        or default_name
+    )
+    return raw_id, display_name
+
+
+def _crd_item_to_internal(doc: Mapping[str, Any], acc: dict[str, Any]) -> None:
+    api_ver = str(doc.get("apiVersion") or "").strip()
+    kind = str(doc.get("kind") or "").strip()
+    if kind not in VALID_CRD_KINDS:
+        raise ValueError(f"Unsupported Kubernetes resource kind: {kind!r}")
+    if kind == "List":
+        items = doc.get("items") or []
+        if not isinstance(items, list):
+            raise ValueError("Kubernetes List 'items' must be a list")
+        for item in items:
+            if not isinstance(item, Mapping):
+                raise ValueError("Each item in List must be a mapping")
+            _crd_item_to_internal(item, acc)
+        return
+
+    if api_ver not in VALID_CRD_API_VERSIONS:
+        raise ValueError(
+            f"Unsupported apiVersion {api_ver!r} for {kind}; expected one of {sorted(VALID_CRD_API_VERSIONS)}"
+        )
+
+    meta = doc.get("metadata") if isinstance(doc.get("metadata"), Mapping) else {}
+    labels = meta.get("labels") if isinstance(meta.get("labels"), Mapping) else {}
+    annotations = meta.get("annotations") if isinstance(meta.get("annotations"), Mapping) else {}
+    raw_spec = doc.get("spec")
+    if not isinstance(raw_spec, Mapping):
+        raise ValueError(f"{kind} requires a 'spec' mapping")
+    spec = _normalize_mapping_keys(raw_spec)
+
+    if kind == "FairwayURLRule":
+        rid, display = _extract_crd_id_and_name(meta, spec)
+        spec["id"] = rid
+        spec["name"] = display
+        if "category" not in spec and labels.get("fairway.io/category"):
+            spec["category"] = str(labels["fairway.io/category"]).strip()
+        acc["url_rules"].append(spec)
+    elif kind == "FairwayScenario":
+        sid, display = _extract_crd_id_and_name(meta, spec)
+        spec["id"] = sid
+        spec["name"] = display
+        if "category" not in spec and labels.get("fairway.io/category"):
+            spec["category"] = str(labels["fairway.io/category"]).strip()
+        acc["scenarios"].append(spec)
+    elif kind == "FairwayBlocklist":
+        bid, display = _extract_crd_id_and_name(meta, spec)
+        spec["id"] = bid
+        spec["name"] = display
+        if "category" not in spec and labels.get("fairway.io/category"):
+            spec["category"] = str(labels["fairway.io/category"]).strip()
+        if "description" not in spec and annotations.get("fairway.io/description"):
+            spec["description"] = str(annotations["fairway.io/description"]).strip()
+        acc["blocklists"].append(spec)
+    elif kind == "FairwayPowPolicy":
+        pid, display = _extract_crd_id_and_name(meta, spec)
+        spec["id"] = pid
+        spec["name"] = display
+        acc["pow_policies"].append(spec)
+    elif kind == "FairwayPowConfig":
+        acc["pow"] = spec
+    elif kind == "FairwayAllowlist":
+        if "note" not in spec and annotations.get("fairway.io/note"):
+            spec["note"] = str(annotations["fairway.io/note"]).strip()
+        acc["allowlists"].append(spec)
+    elif kind == "FairwayRuleSet":
+        meta_out: dict[str, Any] = {}
+        pack_name = (
+            str(annotations.get("fairway.io/display-name") or "").strip()
+            or str(spec.get("name") or "").strip()
+            or str(meta.get("name") or "").strip()
+        )
+        if pack_name:
+            meta_out["name"] = pack_name
+        if annotations.get("fairway.io/description"):
+            meta_out["description"] = str(annotations["fairway.io/description"]).strip()
+        elif spec.get("description"):
+            meta_out["description"] = str(spec["description"]).strip()
+        if labels.get("fairway.io/category"):
+            meta_out["category"] = str(labels["fairway.io/category"]).strip()
+        elif spec.get("category"):
+            meta_out["category"] = str(spec["category"]).strip()
+        if meta_out:
+            acc["meta"] = meta_out
+
+        def _unwrap_embedded(item: Any, default_kind: str) -> dict[str, Any]:
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Embedded item in FairwayRuleSet must be a mapping")
+            if "spec" in item and ("kind" in item or "metadata" in item):
+                sub_acc = _empty_internal_doc()
+                embedded = dict(item)
+                embedded.setdefault("apiVersion", api_ver or CRD_API_VERSION)
+                embedded.setdefault("kind", default_kind)
+                _crd_item_to_internal(embedded, sub_acc)
+                sec_key = {
+                    "FairwayURLRule": "url_rules",
+                    "FairwayScenario": "scenarios",
+                    "FairwayBlocklist": "blocklists",
+                    "FairwayPowPolicy": "pow_policies",
+                    "FairwayAllowlist": "allowlists",
+                }[default_kind]
+                return sub_acc[sec_key][0]
+            return _normalize_mapping_keys(item)
+
+        for r in spec.get("url_rules") or []:
+            acc["url_rules"].append(_unwrap_embedded(r, "FairwayURLRule"))
+        for s in spec.get("scenarios") or []:
+            acc["scenarios"].append(_unwrap_embedded(s, "FairwayScenario"))
+        for b in spec.get("blocklists") or []:
+            acc["blocklists"].append(_unwrap_embedded(b, "FairwayBlocklist"))
+        for p in spec.get("pow_policies") or []:
+            acc["pow_policies"].append(_unwrap_embedded(p, "FairwayPowPolicy"))
+        for a in spec.get("allowlists") or []:
+            acc["allowlists"].append(_unwrap_embedded(a, "FairwayAllowlist"))
+        if isinstance(spec.get("pow"), Mapping):
+            acc["pow"] = dict(spec["pow"])
+
+
+def _empty_internal_doc() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "blocklists": [],
+        "url_rules": [],
+        "scenarios": [],
+        "pow_policies": [],
+        "allowlists": [],
+    }
+
+
+def _merge_docs_to_internal(docs: list[Any]) -> dict[str, Any]:
+    """Normalize single/multi-document Kubernetes CRD YAML or legacy version: 1 YAML."""
+    acc = _empty_internal_doc()
+    non_empty = [d for d in docs if d is not None]
+    if not non_empty:
+        raise ValueError("YAML document is empty")
+
+    for doc in non_empty:
+        if not isinstance(doc, Mapping):
+            raise ValueError("Each YAML document must be a mapping")
+        if "kind" in doc or "apiVersion" in doc:
+            _crd_item_to_internal(doc, acc)
+        else:
+            version = doc.get("version", 1)
+            if version != 1:
+                raise ValueError(f"Unsupported YAML config version: {version}")
+            norm = _normalize_mapping_keys(doc)
+            if isinstance(norm.get("meta"), Mapping):
+                acc["meta"] = dict(norm["meta"])
+            for sec in ("blocklists", "url_rules", "scenarios", "pow_policies", "allowlists"):
+                vals = norm.get(sec)
+                if vals is None:
+                    continue
+                if not isinstance(vals, list):
+                    raise ValueError(f"{sec} must be a list")
+                acc[sec].extend(vals)
+            if "pow" in norm and norm["pow"] is not None:
+                acc["pow"] = norm["pow"]
+
+    return acc
+
+
+def load_and_validate_yaml(yaml_text: str) -> dict[str, Any]:
+    """Parse single- or multi-document YAML (CRD or legacy v1) and validate all fields."""
+    docs = list(yaml.safe_load_all(yaml_text))
+    merged = _merge_docs_to_internal(docs)
+    return _validate_data(merged)
+
+
 def _validate_data(data: Any) -> dict:
     if not isinstance(data, dict):
         raise ValueError("YAML root must be a mapping")
-    version = data.get("version", 1)
-    if version != 1:
-        raise ValueError(f"Unsupported YAML config version: {version}")
+    if "kind" in data or "apiVersion" in data:
+        data = _merge_docs_to_internal([data])
+    else:
+        version = data.get("version", 1)
+        if version != 1:
+            raise ValueError(f"Unsupported YAML config version: {version}")
+        data = _normalize_mapping_keys(data)
 
     for bl in data.get("blocklists", []):
         if not isinstance(bl, dict) or not bl.get("id") or not bl.get("name") or not bl.get("url"):
@@ -328,14 +764,70 @@ def _validate_data(data: Any) -> dict:
     for sc in data.get("scenarios", []):
         if not isinstance(sc, dict) or not sc.get("id") or not sc.get("name"):
             raise ValueError("Each scenario must include id and name")
+        sid = sc.get("id")
         if sc.get("kind") not in VALID_SCENARIO_KINDS:
             raise ValueError(f"Invalid scenario kind: {sc.get('kind')}")
+        group_by = str(sc.get("group_by", "ip") or "ip").strip().lower()
+        if group_by not in VALID_SCENARIO_GROUP_BYS:
+            raise ValueError(f"Invalid scenario group_by for {sid}: {group_by}")
+        metric = str(
+            sc.get("metric")
+            or ("distinct_paths" if sc.get("distinct_paths") else "count")
+        ).strip().lower()
+        if metric not in VALID_SCENARIO_METRICS:
+            raise ValueError(f"Invalid scenario metric for {sid}: {metric}")
         sc_action = str(sc.get("action", "ban")).strip().lower()
         if sc_action not in VALID_SCENARIO_ACTIONS:
-            raise ValueError(f"Invalid scenario action for {sc.get('id')}: {sc_action}")
+            raise ValueError(f"Invalid scenario action for {sid}: {sc_action}")
         sc_diff = int(sc.get("challenge_difficulty", 0) or 0)
         if sc_diff < 0 or sc_diff > 8:
-            raise ValueError(f"scenario {sc.get('id')} challenge_difficulty must be 0..8")
+            raise ValueError(f"scenario {sid} challenge_difficulty must be 0..8")
+        if int(sc.get("threshold", 10)) < 1:
+            raise ValueError(f"scenario {sid} threshold must be >= 1")
+        if int(sc.get("window_sec", 60)) < 1:
+            raise ValueError(f"scenario {sid} window_sec must be >= 1")
+        if int(sc.get("cooldown_sec", 0) or 0) < 0:
+            raise ValueError(f"scenario {sid} cooldown_sec must be >= 0")
+        if int(sc.get("expires_at", 0) or 0) < 0:
+            raise ValueError(f"scenario {sid} expires_at must be >= 0")
+
+        sc_methods = sc.get("methods", [])
+        if sc_methods is not None:
+            if not isinstance(sc_methods, list):
+                raise ValueError(f"scenario {sid} methods must be a list")
+            for m in sc_methods:
+                if str(m).strip().upper() not in VALID_HTTP_METHODS:
+                    raise ValueError(f"Invalid HTTP method in scenario {sid}: {m}")
+        for lf in (
+            "include_hosts",
+            "exclude_hosts",
+            "include_paths",
+            "exclude_paths",
+            "include_countries",
+            "exclude_countries",
+            "include_asns",
+            "exclude_asns",
+            "include_cidrs",
+            "exclude_cidrs",
+        ):
+            val = sc.get(lf, [])
+            if val is not None and not isinstance(val, list):
+                raise ValueError(f"scenario {sid} {lf} must be a list")
+        normalize_country_codes(sc.get("include_countries") or [], ctx=f"scenario {sid}")
+        normalize_country_codes(sc.get("exclude_countries") or [], ctx=f"scenario {sid}")
+        normalize_asns(sc.get("include_asns") or [], ctx=f"scenario {sid}")
+        normalize_asns(sc.get("exclude_asns") or [], ctx=f"scenario {sid}")
+        normalize_cidrs(sc.get("include_cidrs") or [], ctx=f"scenario {sid}")
+        normalize_cidrs(sc.get("exclude_cidrs") or [], ctx=f"scenario {sid}")
+
+        norm_match = _validate_and_normalize_match_dict(
+            sc.get("match"), ctx=f"scenario {sid}"
+        )
+        if metric == "ratio" and not norm_match.get("numerator"):
+            raise ValueError(
+                f"scenario {sid} with metric='ratio' requires match.numerator"
+            )
+        sc["match"] = norm_match
 
     for pol in data.get("pow_policies", []):
         if not isinstance(pol, dict) or not pol.get("id") or not pol.get("name"):
@@ -571,36 +1063,79 @@ def _apply_validated_data(
         counts["url_rules"] += 1
 
     for sc in (data.get("scenarios", []) if "scenarios" in active else []):
+        methods = [
+            str(m).strip().upper()
+            for m in (sc.get("methods") or [])
+            if str(m).strip()
+        ]
         inc_hosts = [
             str(h).strip().lower()
-            for h in sc.get("include_hosts", [])
+            for h in (sc.get("include_hosts") or [])
             if str(h).strip()
         ]
         exc_hosts = [
             str(h).strip().lower()
-            for h in sc.get("exclude_hosts", [])
+            for h in (sc.get("exclude_hosts") or [])
             if str(h).strip()
+        ]
+        inc_paths = [
+            str(p).strip()
+            for p in (sc.get("include_paths") or [])
+            if str(p).strip()
         ]
         exc_paths = [
             str(p).strip()
-            for p in sc.get("exclude_paths", [])
+            for p in (sc.get("exclude_paths") or [])
             if str(p).strip()
         ]
+        inc_countries = normalize_country_codes(sc.get("include_countries") or [])
+        exc_countries = normalize_country_codes(sc.get("exclude_countries") or [])
+        inc_asns = normalize_asns(sc.get("include_asns") or [])
+        exc_asns = normalize_asns(sc.get("exclude_asns") or [])
+        inc_cidrs = normalize_cidrs(sc.get("include_cidrs") or [])
+        exc_cidrs = normalize_cidrs(sc.get("exclude_cidrs") or [])
+
+        group_by = str(sc.get("group_by", "ip") or "ip").strip().lower()
+        raw_metric = sc.get("metric")
+        dist_paths = bool(sc.get("distinct_paths", False))
+        if raw_metric:
+            metric = str(raw_metric).strip().lower()
+            if metric == "distinct_paths":
+                dist_paths = True
+        else:
+            metric = "distinct_paths" if dist_paths else "count"
+
+        match_dict = sc.get("match") if isinstance(sc.get("match"), dict) else {}
         sc_action = str(sc.get("action", "ban")).strip().lower()
+
         stmt = db.upsert(Scenario).values(
             id=str(sc["id"]),
             name=str(sc["name"]),
+            category=str(sc.get("category", "behavioral") or "behavioral"),
             kind=str(sc["kind"]),
-            threshold=int(sc["threshold"]),
-            window_sec=int(sc["window_sec"]),
-            distinct_paths=1 if sc.get("distinct_paths", False) else 0,
+            group_by=group_by,
+            metric=metric,
+            match_json=json.dumps(match_dict),
+            threshold=int(sc.get("threshold", 10)),
+            window_sec=int(sc.get("window_sec", 60)),
+            distinct_paths=1 if dist_paths else 0,
             ignore_static_assets=1 if sc.get("ignore_static_assets", True) else 0,
+            methods_json=json.dumps(methods),
             include_hosts_json=json.dumps(inc_hosts),
             exclude_hosts_json=json.dumps(exc_hosts),
+            include_paths_json=json.dumps(inc_paths),
             exclude_paths_json=json.dumps(exc_paths),
+            include_countries_json=json.dumps(inc_countries),
+            exclude_countries_json=json.dumps(exc_countries),
+            include_asns_json=json.dumps(inc_asns),
+            exclude_asns_json=json.dumps(exc_asns),
+            include_cidrs_json=json.dumps(inc_cidrs),
+            exclude_cidrs_json=json.dumps(exc_cidrs),
             action=sc_action,
             challenge_difficulty=max(0, min(8, int(sc.get("challenge_difficulty", 0) or 0))),
             ban_duration_sec=int(sc.get("ban_duration_sec", 14400)),
+            cooldown_sec=max(0, int(sc.get("cooldown_sec", 0) or 0)),
+            expires_at=max(0, int(sc.get("expires_at", 0) or 0)),
             enabled=1 if sc.get("enabled", True) else 0,
             dry_run=1 if sc.get("dry_run", False) else 0,
         )
@@ -609,17 +1144,31 @@ def _apply_validated_data(
                 index_elements=[Scenario.id],
                 set_={
                     "name": stmt.excluded.name,
+                    "category": stmt.excluded.category,
                     "kind": stmt.excluded.kind,
+                    "group_by": stmt.excluded.group_by,
+                    "metric": stmt.excluded.metric,
+                    "match_json": stmt.excluded.match_json,
                     "threshold": stmt.excluded.threshold,
                     "window_sec": stmt.excluded.window_sec,
                     "distinct_paths": stmt.excluded.distinct_paths,
                     "ignore_static_assets": stmt.excluded.ignore_static_assets,
+                    "methods_json": stmt.excluded.methods_json,
                     "include_hosts_json": stmt.excluded.include_hosts_json,
                     "exclude_hosts_json": stmt.excluded.exclude_hosts_json,
+                    "include_paths_json": stmt.excluded.include_paths_json,
                     "exclude_paths_json": stmt.excluded.exclude_paths_json,
+                    "include_countries_json": stmt.excluded.include_countries_json,
+                    "exclude_countries_json": stmt.excluded.exclude_countries_json,
+                    "include_asns_json": stmt.excluded.include_asns_json,
+                    "exclude_asns_json": stmt.excluded.exclude_asns_json,
+                    "include_cidrs_json": stmt.excluded.include_cidrs_json,
+                    "exclude_cidrs_json": stmt.excluded.exclude_cidrs_json,
                     "action": stmt.excluded.action,
                     "challenge_difficulty": stmt.excluded.challenge_difficulty,
                     "ban_duration_sec": stmt.excluded.ban_duration_sec,
+                    "cooldown_sec": stmt.excluded.cooldown_sec,
+                    "expires_at": stmt.excluded.expires_at,
                     "enabled": stmt.excluded.enabled,
                     "dry_run": stmt.excluded.dry_run,
                 },
@@ -732,13 +1281,8 @@ def import_yaml(
     *,
     sections: set[str] | None = None,
 ) -> dict[str, int]:
-    """Parse, validate, and apply a YAML configuration into fairway.db.
-
-    If `sections` is provided (e.g. {'url_rules', 'scenarios'}), only those sections
-    are replaced/imported so editing rules YAML never touches blocklists/allowlists.
-    """
-    parsed = yaml.safe_load(yaml_text)
-    data = _validate_data(parsed)
+    """Parse, validate, and apply a YAML configuration into Postgres (CRD or legacy v1)."""
+    data = load_and_validate_yaml(yaml_text)
     now = int(time.time())
     counts = {
         "blocklists": 0,
@@ -835,71 +1379,174 @@ def export_blocklists_yaml(db, *, include_secrets: bool = False) -> str:
 
 
 def rule_row_to_yaml_dict(r) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "id": _val(r, "id"),
-        "name": _val(r, "name"),
-        "category": _val(r, "category"),
+    """Serialize a URLRule row as a Kubernetes FairwayURLRule CRD dict."""
+    rid = str(_val(r, "id"))
+    category = str(_val(r, "category") or "custom")
+    spec: dict[str, Any] = {
+        "displayName": str(_val(r, "name")),
         "target": _val(r, "target"),
-        "header_name": _val(r, "header_name"),
-        "match_type": _val(r, "match_type"),
     }
+    header_name = _val(r, "header_name") or ""
+    if header_name:
+        spec["headerName"] = header_name
+    spec["matchType"] = _val(r, "match_type")
     if bool(_val(r, "negate", 0)):
-        out["negate"] = True
-    out["patterns"] = json.loads(_val(r, "patterns_json") or "[]")
-    out["methods"] = json.loads(_val(r, "methods_json") or "[]")
-    out["include_hosts"] = json.loads(_val(r, "include_hosts_json") or "[]")
-    out["exclude_hosts"] = json.loads(_val(r, "exclude_hosts_json") or "[]")
+        spec["negate"] = True
+    spec["patterns"] = json.loads(_val(r, "patterns_json") or "[]")
+    spec["methods"] = json.loads(_val(r, "methods_json") or "[]")
+    spec["includeHosts"] = json.loads(_val(r, "include_hosts_json") or "[]")
+    spec["excludeHosts"] = json.loads(_val(r, "exclude_hosts_json") or "[]")
     for field, col in (
-        ("include_paths", "include_paths_json"),
-        ("exclude_paths", "exclude_paths_json"),
-        ("include_countries", "include_countries_json"),
-        ("exclude_countries", "exclude_countries_json"),
-        ("include_asns", "include_asns_json"),
-        ("exclude_asns", "exclude_asns_json"),
-        ("include_cidrs", "include_cidrs_json"),
-        ("exclude_cidrs", "exclude_cidrs_json"),
+        ("includePaths", "include_paths_json"),
+        ("excludePaths", "exclude_paths_json"),
+        ("includeCountries", "include_countries_json"),
+        ("excludeCountries", "exclude_countries_json"),
+        ("includeAsns", "include_asns_json"),
+        ("excludeAsns", "exclude_asns_json"),
+        ("includeCidrs", "include_cidrs_json"),
+        ("excludeCidrs", "exclude_cidrs_json"),
     ):
         vals = json.loads(_val(r, col, "[]") or "[]")
         if vals:
-            out[field] = vals
-    out["action"] = _val(r, "action")
+            spec[field] = vals
+    spec["action"] = _val(r, "action")
     b_status = int(_val(r, "block_status", 0) or 0)
     if b_status:
-        out["block_status"] = b_status
-    out["challenge_difficulty"] = int(_val(r, "challenge_difficulty") or 0)
+        spec["blockStatus"] = b_status
+    spec["challengeDifficulty"] = int(_val(r, "challenge_difficulty") or 0)
     rl_req = int(_val(r, "rate_limit_requests", 0) or 0)
     rl_win = int(_val(r, "rate_limit_window_sec", 0) or 0)
     if rl_req and rl_win:
-        out["rate_limit_requests"] = rl_req
-        out["rate_limit_window_sec"] = rl_win
-    out["count_threshold"] = int(_val(r, "count_threshold"))
-    out["count_window_sec"] = int(_val(r, "count_window_sec"))
-    out["ban_duration_sec"] = int(_val(r, "ban_duration_sec"))
+        spec["rateLimitRequests"] = rl_req
+        spec["rateLimitWindowSec"] = rl_win
+    spec["countThreshold"] = int(_val(r, "count_threshold"))
+    spec["countWindowSec"] = int(_val(r, "count_window_sec"))
+    spec["banDurationSec"] = int(_val(r, "ban_duration_sec"))
     exp_at = int(_val(r, "expires_at", 0) or 0)
     if exp_at:
-        out["expires_at"] = exp_at
-    out["enabled"] = bool(_val(r, "enabled"))
-    out["dry_run"] = bool(_val(r, "dry_run"))
-    return out
+        spec["expiresAt"] = exp_at
+    spec["enabled"] = bool(_val(r, "enabled"))
+    spec["dryRun"] = bool(_val(r, "dry_run"))
+    return {
+        "apiVersion": CRD_API_VERSION,
+        "kind": "FairwayURLRule",
+        "metadata": _crd_metadata(rid, labels={"fairway.io/category": category}),
+        "spec": spec,
+    }
 
 
 def scenario_row_to_yaml_dict(r) -> dict[str, Any]:
-    return {
-        "id": _val(r, "id"),
-        "name": _val(r, "name"),
+    """Serialize a Scenario row as a Kubernetes FairwayScenario CRD dict."""
+    sid = str(_val(r, "id"))
+    category = str(_val(r, "category", "behavioral") or "behavioral")
+    dist_paths = bool(_val(r, "distinct_paths"))
+    metric = str(_val(r, "metric", "count") or "count").strip().lower()
+    if dist_paths and metric == "count":
+        metric = "distinct_paths"
+    elif metric == "distinct_paths":
+        dist_paths = True
+
+    spec: dict[str, Any] = {
+        "displayName": str(_val(r, "name")),
         "kind": _val(r, "kind"),
+        "groupBy": str(_val(r, "group_by", "ip") or "ip"),
+        "metric": metric,
         "threshold": int(_val(r, "threshold")),
-        "window_sec": int(_val(r, "window_sec")),
-        "distinct_paths": bool(_val(r, "distinct_paths")),
-        "ignore_static_assets": bool(_val(r, "ignore_static_assets")),
-        "include_hosts": json.loads(_val(r, "include_hosts_json") or "[]"),
-        "exclude_hosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
-        "exclude_paths": json.loads(_val(r, "exclude_paths_json") or "[]"),
-        "action": (_val(r, "action") or "ban"),
-        "challenge_difficulty": int(_val(r, "challenge_difficulty") or 0),
-        "ban_duration_sec": int(_val(r, "ban_duration_sec")),
-        "enabled": bool(_val(r, "enabled")),
-        "dry_run": bool(_val(r, "dry_run")),
+        "windowSec": int(_val(r, "window_sec")),
+        "distinctPaths": dist_paths,
+        "ignoreStaticAssets": bool(_val(r, "ignore_static_assets")),
+    }
+    raw_match = json.loads(_val(r, "match_json", "{}") or "{}")
+    if isinstance(raw_match, dict) and raw_match:
+        camel_match = _match_dict_to_camel(raw_match)
+        if camel_match:
+            spec["match"] = camel_match
+
+    methods = json.loads(_val(r, "methods_json", "[]") or "[]")
+    if methods:
+        spec["methods"] = methods
+    spec["includeHosts"] = json.loads(_val(r, "include_hosts_json") or "[]")
+    spec["excludeHosts"] = json.loads(_val(r, "exclude_hosts_json") or "[]")
+    inc_paths = json.loads(_val(r, "include_paths_json", "[]") or "[]")
+    if inc_paths:
+        spec["includePaths"] = inc_paths
+    spec["excludePaths"] = json.loads(_val(r, "exclude_paths_json") or "[]")
+    for field, col in (
+        ("includeCountries", "include_countries_json"),
+        ("excludeCountries", "exclude_countries_json"),
+        ("includeAsns", "include_asns_json"),
+        ("excludeAsns", "exclude_asns_json"),
+        ("includeCidrs", "include_cidrs_json"),
+        ("excludeCidrs", "exclude_cidrs_json"),
+    ):
+        vals = json.loads(_val(r, col, "[]") or "[]")
+        if vals:
+            spec[field] = vals
+    spec["action"] = _val(r, "action") or "ban"
+    spec["challengeDifficulty"] = int(_val(r, "challenge_difficulty") or 0)
+    spec["banDurationSec"] = int(_val(r, "ban_duration_sec"))
+    cd_sec = int(_val(r, "cooldown_sec", 0) or 0)
+    if cd_sec:
+        spec["cooldownSec"] = cd_sec
+    exp_at = int(_val(r, "expires_at", 0) or 0)
+    if exp_at:
+        spec["expiresAt"] = exp_at
+    spec["enabled"] = bool(_val(r, "enabled"))
+    spec["dryRun"] = bool(_val(r, "dry_run"))
+    return {
+        "apiVersion": CRD_API_VERSION,
+        "kind": "FairwayScenario",
+        "metadata": _crd_metadata(sid, labels={"fairway.io/category": category}),
+        "spec": spec,
+    }
+
+
+def blocklist_row_to_crd_dict(r, *, include_secrets: bool = False) -> dict[str, Any]:
+    bid = str(_val(r, "id"))
+    kind = (_val(r, "kind") or "http").strip().lower()
+    spec: dict[str, Any] = {
+        "displayName": str(_val(r, "name")),
+        "kind": kind,
+        "url": _val(r, "url"),
+        "action": (_val(r, "action") or "ban").strip().lower(),
+    }
+    if kind == "http":
+        spec["format"] = (_val(r, "format") or "lines").strip().lower()
+        if include_secrets and _val(r, "auth_header"):
+            spec["authHeader"] = _val(r, "auth_header")
+    spec["enabled"] = bool(_val(r, "enabled"))
+    spec["refreshMinutes"] = int(_val(r, "refresh_minutes"))
+    if kind == "http" or int(_val(r, "min_score") or 0) > 0:
+        spec["minScore"] = int(_val(r, "min_score") or 0)
+    return {
+        "apiVersion": CRD_API_VERSION,
+        "kind": "FairwayBlocklist",
+        "metadata": _crd_metadata(bid),
+        "spec": spec,
+    }
+
+
+def pow_policy_row_to_crd_dict(r) -> dict[str, Any]:
+    pid = str(_val(r, "id"))
+    pol_mode = str(_val(r, "mode", "auto") or "auto").strip().lower()
+    if pol_mode not in VALID_POW_MODES:
+        pol_mode = "auto"
+    return {
+        "apiVersion": CRD_API_VERSION,
+        "kind": "FairwayPowPolicy",
+        "metadata": _crd_metadata(pid),
+        "spec": {
+            "displayName": str(_val(r, "name")),
+            "difficulty": int(_val(r, "difficulty") or 4),
+            "mode": pol_mode,
+            "includeHosts": json.loads(_val(r, "include_hosts_json") or "[]"),
+            "excludeHosts": json.loads(_val(r, "exclude_hosts_json") or "[]"),
+            "exemptPaths": json.loads(_val(r, "exempt_paths_json") or "[]"),
+            "exemptUserAgents": json.loads(_val(r, "exempt_user_agents_json") or "[]"),
+            "exemptStaticAssets": bool(_val(r, "exempt_static_assets")),
+            "enabled": bool(_val(r, "enabled")),
+            "dryRun": bool(_val(r, "dry_run")),
+        },
     }
 
 
@@ -962,22 +1609,29 @@ def dump_scenario_yaml(r) -> str:
 
 
 def export_rules_yaml(db) -> str:
-    """Export url_rules and scenarios only (for the Rules & Scenarios YAML editor)."""
+    """Export url_rules and scenarios as multi-document Kubernetes CRD YAML."""
     with db.fairway_session() as session:
         rule_rows = session.scalars(select(URLRule).order_by(URLRule.id)).all()
         sc_rows = session.scalars(select(Scenario).order_by(Scenario.id)).all()
-    url_rules = [rule_row_to_yaml_dict(r) for r in rule_rows]
-    scenarios = [scenario_row_to_yaml_dict(r) for r in sc_rows]
-    doc = {
-        "version": 1,
-        "url_rules": url_rules,
-        "scenarios": scenarios,
-    }
-    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=False)
+    docs = [rule_row_to_yaml_dict(r) for r in rule_rows] + [
+        scenario_row_to_yaml_dict(r) for r in sc_rows
+    ]
+    if not docs:
+        return yaml.safe_dump(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayRuleSet",
+                "metadata": {"name": "fairway-rules"},
+                "spec": {"urlRules": [], "scenarios": []},
+            },
+            sort_keys=False,
+            allow_unicode=False,
+        )
+    return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=False)
 
 
 def export_yaml(db, *, include_secrets: bool = False) -> str:
-    """Export blocklists, url_rules, scenarios, pow_policies, non-secret pow config, and allowlists."""
+    """Export all config as multi-document Kubernetes CRD YAML (FairwayURLRule, FairwayScenario, etc.)."""
     s = db.get_all_settings()
     with db.fairway_session() as session:
         bl_rows = session.scalars(select(Blocklist).order_by(Blocklist.id)).all()
@@ -988,38 +1642,48 @@ def export_yaml(db, *, include_secrets: bool = False) -> str:
             select(Allowlist.cidr, Allowlist.kind, Allowlist.note).order_by(Allowlist.id)
         ).mappings().all()
 
-    blocklists = [blocklist_row_to_yaml_dict(r, include_secrets=include_secrets) for r in bl_rows]
-    url_rules = [rule_row_to_yaml_dict(r) for r in rule_rows]
-    scenarios = [scenario_row_to_yaml_dict(r) for r in sc_rows]
-    pow_policies = [pow_policy_row_to_yaml_dict(r) for r in pol_rows]
-    allowlists = [
-        {"cidr": r["cidr"], "kind": r["kind"], "note": r["note"]} for r in al_rows
-    ]
-
     default_mode = str(s.get("pow_default_mode", "auto") or "auto").strip().lower()
     if default_mode not in VALID_POW_MODES:
         default_mode = "auto"
 
-    doc = {
-        "version": 1,
-        "blocklists": blocklists,
-        "url_rules": url_rules,
-        "scenarios": scenarios,
-        "pow": {
-            "default_difficulty": int(s.get("pow_default_difficulty", "4") or 4),
-            "default_mode": default_mode,
-            "cookie_ttl_sec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
-            "challenge_ttl_sec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
-            "page_title": s.get("pow_page_title", "Verifying your browser"),
-            "page_subtitle": s.get(
-                "pow_page_subtitle",
-                "Please wait while we verify your browser.",
-            ),
-        },
-        "pow_policies": pow_policies,
-        "allowlists": allowlists,
-    }
-    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=False)
+    docs: list[dict[str, Any]] = []
+    docs.extend(blocklist_row_to_crd_dict(r, include_secrets=include_secrets) for r in bl_rows)
+    docs.extend(rule_row_to_yaml_dict(r) for r in rule_rows)
+    docs.extend(scenario_row_to_yaml_dict(r) for r in sc_rows)
+    docs.append(
+        {
+            "apiVersion": CRD_API_VERSION,
+            "kind": "FairwayPowConfig",
+            "metadata": {"name": "default"},
+            "spec": {
+                "defaultDifficulty": int(s.get("pow_default_difficulty", "4") or 4),
+                "defaultMode": default_mode,
+                "cookieTtlSec": int(s.get("pow_cookie_ttl_sec", "86400") or 86400),
+                "challengeTtlSec": int(s.get("pow_challenge_ttl_sec", "300") or 300),
+                "pageTitle": s.get("pow_page_title", "Verifying your browser"),
+                "pageSubtitle": s.get(
+                    "pow_page_subtitle",
+                    "Please wait while we verify your browser.",
+                ),
+            },
+        }
+    )
+    docs.extend(pow_policy_row_to_crd_dict(r) for r in pol_rows)
+    for idx, al in enumerate(al_rows, start=1):
+        cidr = str(al["cidr"])
+        docs.append(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayAllowlist",
+                "metadata": {"name": _k8s_dns_name(f"allow-{idx}-{cidr.replace('/', '-')}")},
+                "spec": {
+                    "cidr": cidr,
+                    "kind": al["kind"],
+                    "note": al["note"],
+                },
+            }
+        )
+    return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=False)
 
 
 def validate_yaml_diff(
@@ -1030,8 +1694,7 @@ def validate_yaml_diff(
     sections: set[str] | None = None,
 ) -> dict[str, Any]:
     """Validate YAML and compute added/updated/removed summary without modifying the DB."""
-    parsed = yaml.safe_load(yaml_text)
-    data = _validate_data(parsed)
+    data = load_and_validate_yaml(yaml_text)
     active = (
         sections
         if sections is not None
@@ -1098,22 +1761,30 @@ def upsert_url_rule_from_yaml(
     expected_id: str | None = None,
     cache=None,
 ) -> list[str]:
-    """Parse, validate, and upsert one or more URL rules from YAML.
+    """Parse, validate, and upsert one or more URL rules from CRD or flat YAML."""
+    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    if not docs:
+        raise ValueError("YAML must be a FairwayURLRule CRD, URL rule mapping, or list")
 
-    Accepts either a single rule mapping (`name: ...`) or a `url_rules: [...]` document.
-    When `expected_id` is provided, pins the edited rule's ID so editing never creates an orphan.
-    """
-    parsed = yaml.safe_load(yaml_text)
-    if isinstance(parsed, dict) and "url_rules" in parsed:
-        rules_list = parsed.get("url_rules")
-        if not isinstance(rules_list, list) or not rules_list:
-            raise ValueError("url_rules must be a non-empty list")
-    elif isinstance(parsed, dict):
-        rules_list = [parsed]
-    elif isinstance(parsed, list) and parsed:
-        rules_list = parsed
+    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    if is_crd:
+        merged = _merge_docs_to_internal(docs)
+        rules_list = merged.get("url_rules", [])
+        if not rules_list:
+            raise ValueError("No FairwayURLRule resources found in YAML")
     else:
-        raise ValueError("YAML must be a URL rule mapping or a url_rules list")
+        parsed = docs[0]
+        if isinstance(parsed, dict) and ("url_rules" in parsed or "urlRules" in parsed):
+            rules_list = parsed.get("url_rules") or parsed.get("urlRules")
+            if not isinstance(rules_list, list) or not rules_list:
+                raise ValueError("url_rules must be a non-empty list")
+        elif isinstance(parsed, dict):
+            rules_list = [parsed]
+        elif isinstance(parsed, list) and parsed:
+            rules_list = parsed
+        else:
+            raise ValueError("YAML must be a URL rule mapping or a url_rules list")
+        rules_list = [_normalize_mapping_keys(r) if isinstance(r, Mapping) else r for r in rules_list]
 
     if expected_id is not None:
         if len(rules_list) != 1 or not isinstance(rules_list[0], dict):
@@ -1144,18 +1815,30 @@ def upsert_scenario_from_yaml(
     expected_id: str | None = None,
     cache=None,
 ) -> list[str]:
-    """Parse, validate, and upsert one or more behavioral scenarios from YAML."""
-    parsed = yaml.safe_load(yaml_text)
-    if isinstance(parsed, dict) and "scenarios" in parsed:
-        sc_list = parsed.get("scenarios")
-        if not isinstance(sc_list, list) or not sc_list:
-            raise ValueError("scenarios must be a non-empty list")
-    elif isinstance(parsed, dict):
-        sc_list = [parsed]
-    elif isinstance(parsed, list) and parsed:
-        sc_list = parsed
+    """Parse, validate, and upsert one or more behavioral scenarios from CRD or flat YAML."""
+    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    if not docs:
+        raise ValueError("YAML must be a FairwayScenario CRD, scenario mapping, or list")
+
+    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    if is_crd:
+        merged = _merge_docs_to_internal(docs)
+        sc_list = merged.get("scenarios", [])
+        if not sc_list:
+            raise ValueError("No FairwayScenario resources found in YAML")
     else:
-        raise ValueError("YAML must be a scenario mapping or a scenarios list")
+        parsed = docs[0]
+        if isinstance(parsed, dict) and "scenarios" in parsed:
+            sc_list = parsed.get("scenarios")
+            if not isinstance(sc_list, list) or not sc_list:
+                raise ValueError("scenarios must be a non-empty list")
+        elif isinstance(parsed, dict):
+            sc_list = [parsed]
+        elif isinstance(parsed, list) and parsed:
+            sc_list = parsed
+        else:
+            raise ValueError("YAML must be a scenario mapping or a scenarios list")
+        sc_list = [_normalize_mapping_keys(s) if isinstance(s, Mapping) else s for s in sc_list]
 
     if expected_id is not None:
         if len(sc_list) != 1 or not isinstance(sc_list[0], dict):
@@ -1186,21 +1869,29 @@ def upsert_blocklist_from_yaml(
     expected_id: str | None = None,
     cache=None,
 ) -> list[tuple[str, str]]:
-    """Parse, validate, and upsert one or more blocklists from YAML.
-
-    Returns list of (id, name) tuples upserted.
-    """
-    parsed = yaml.safe_load(yaml_text)
-    if isinstance(parsed, dict) and "blocklists" in parsed:
-        bl_list = parsed.get("blocklists")
-        if not isinstance(bl_list, list) or not bl_list:
-            raise ValueError("blocklists must be a non-empty list")
-    elif isinstance(parsed, dict):
-        bl_list = [parsed]
-    elif isinstance(parsed, list) and parsed:
-        bl_list = parsed
-    else:
+    """Parse, validate, and upsert one or more blocklists from YAML."""
+    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    if not docs:
         raise ValueError("YAML must be a blocklist mapping or a blocklists list")
+
+    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    if is_crd:
+        bl_list = _merge_docs_to_internal(docs).get("blocklists", [])
+        if not bl_list:
+            raise ValueError("No FairwayBlocklist resources found in YAML")
+    else:
+        parsed = docs[0]
+        if isinstance(parsed, dict) and "blocklists" in parsed:
+            bl_list = parsed.get("blocklists")
+            if not isinstance(bl_list, list) or not bl_list:
+                raise ValueError("blocklists must be a non-empty list")
+        elif isinstance(parsed, dict):
+            bl_list = [parsed]
+        elif isinstance(parsed, list) and parsed:
+            bl_list = parsed
+        else:
+            raise ValueError("YAML must be a blocklist mapping or a blocklists list")
+        bl_list = [_normalize_mapping_keys(b) if isinstance(b, Mapping) else b for b in bl_list]
 
     if expected_id is not None:
         if len(bl_list) != 1 or not isinstance(bl_list[0], dict):
@@ -1232,17 +1923,28 @@ def upsert_pow_policy_from_yaml(
     cache=None,
 ) -> list[str]:
     """Parse, validate, and upsert one or more Compute Challenge policies from YAML."""
-    parsed = yaml.safe_load(yaml_text)
-    if isinstance(parsed, dict) and "pow_policies" in parsed:
-        pol_list = parsed.get("pow_policies")
-        if not isinstance(pol_list, list) or not pol_list:
-            raise ValueError("pow_policies must be a non-empty list")
-    elif isinstance(parsed, dict):
-        pol_list = [parsed]
-    elif isinstance(parsed, list) and parsed:
-        pol_list = parsed
-    else:
+    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    if not docs:
         raise ValueError("YAML must be a PoW policy mapping or a pow_policies list")
+
+    is_crd = any(isinstance(d, Mapping) and ("kind" in d or "apiVersion" in d) for d in docs)
+    if is_crd:
+        pol_list = _merge_docs_to_internal(docs).get("pow_policies", [])
+        if not pol_list:
+            raise ValueError("No FairwayPowPolicy resources found in YAML")
+    else:
+        parsed = docs[0]
+        if isinstance(parsed, dict) and ("pow_policies" in parsed or "powPolicies" in parsed):
+            pol_list = parsed.get("pow_policies") or parsed.get("powPolicies")
+            if not isinstance(pol_list, list) or not pol_list:
+                raise ValueError("pow_policies must be a non-empty list")
+        elif isinstance(parsed, dict):
+            pol_list = [parsed]
+        elif isinstance(parsed, list) and parsed:
+            pol_list = parsed
+        else:
+            raise ValueError("YAML must be a PoW policy mapping or a pow_policies list")
+        pol_list = [_normalize_mapping_keys(p) if isinstance(p, Mapping) else p for p in pol_list]
 
     if expected_id is not None:
         if len(pol_list) != 1 or not isinstance(pol_list[0], dict):
@@ -1284,8 +1986,7 @@ def list_blocklist_catalog(catalog_path: str, db=None) -> list[dict[str, Any]]:
         return []
     try:
         with open(catalog_path, "r", encoding="utf-8") as fh:
-            parsed = yaml.safe_load(fh.read())
-        data = _validate_data(parsed)
+            data = load_and_validate_yaml(fh.read())
     except Exception as exc:
         logger.warning("Failed to load blocklist catalog %s: %s", catalog_path, exc)
         return []
@@ -1326,7 +2027,7 @@ def install_catalog_feed(db, catalog_path: str, feed_id: str, cache=None) -> tup
     if not catalog_path or not os.path.isfile(catalog_path):
         raise FileNotFoundError("Blocklist catalog not found")
     with open(catalog_path, "r", encoding="utf-8") as fh:
-        data = _validate_data(yaml.safe_load(fh.read()))
+        data = load_and_validate_yaml(fh.read())
     for bl in data.get("blocklists", []):
         if str(bl["id"]) == feed_id:
             entry = dict(bl)
@@ -1338,12 +2039,7 @@ def install_catalog_feed(db, catalog_path: str, feed_id: str, cache=None) -> tup
 
 
 def discover_seed_files(seed_path: str) -> list[str]:
-    """Return ordered list of YAML files from one or more colon-separated files/directories.
-
-    Hidden directories and files (names starting with '.', including Kubernetes ConfigMap/Secret
-    '..data' / '..2026_*' symlinks) are skipped. Non-existent path segments are ignored so
-    optional Secret mounts never break startup.
-    """
+    """Return ordered list of YAML files from one or more colon-separated files/directories."""
     segments = _split_seed_paths(seed_path)
     if not segments:
         return []
@@ -1386,17 +2082,7 @@ def sync_config_dirs(
     mode: str = "seed",
     cache=None,
 ) -> dict[str, Any]:
-    """Synchronize YAML config from colon-separated files/directories into PostgreSQL.
-
-    Modes:
-      - 'seed': apply only if the database has no existing rules/blocklists/scenarios/allowlists/pow_policies.
-      - 'merge': non-destructive upsert of all YAML documents over existing rows.
-      - 'reconcile': upsert all YAML documents and prune rows absent from the YAML tree
-        (preserving auto-synced Cloudflare trusted proxies).
-
-    All discovered YAML files are parsed and validated before any rows are written,
-    and applied inside a single advisory-locked PostgreSQL transaction.
-    """
+    """Synchronize YAML config from colon-separated files/directories into PostgreSQL."""
     sync_mode = (mode or "seed").strip().lower()
     if sync_mode not in VALID_CONFIG_SYNC_MODES:
         raise ValueError(
@@ -1424,8 +2110,7 @@ def sync_config_dirs(
     for fpath in files:
         try:
             with open(fpath, "r", encoding="utf-8") as fh:
-                parsed = yaml.safe_load(fh.read())
-            data = _validate_data(parsed)
+                data = load_and_validate_yaml(fh.read())
         except Exception as exc:
             raise ValueError(f"Invalid seed YAML '{fpath}': {exc}") from exc
         validated_docs.append((fpath, data))
@@ -1554,8 +2239,7 @@ def list_preset_packs(presets_dir: str, db=None) -> list[dict[str, Any]]:
         full_path = os.path.join(presets_dir, fname)
         try:
             with open(full_path, "r", encoding="utf-8") as fh:
-                parsed = yaml.safe_load(fh.read())
-            data = _validate_data(parsed)
+                data = load_and_validate_yaml(fh.read())
         except Exception as exc:
             logger.warning("Skipping invalid preset pack %s: %s", full_path, exc)
             continue
@@ -1597,8 +2281,8 @@ def install_preset_pack(
         if os.path.isfile(full_path):
             with open(full_path, "r", encoding="utf-8") as fh:
                 text = fh.read()
-            parsed = yaml.safe_load(text)
-            meta = parsed.get("meta") if isinstance(parsed, dict) and isinstance(parsed.get("meta"), dict) else {}
+            data = load_and_validate_yaml(text)
+            meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
             pack_name = str(meta.get("name") or pack_id)
             counts = import_yaml(db, text, cache=cache, replace=False)
             return pack_name, counts

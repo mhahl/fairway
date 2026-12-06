@@ -363,3 +363,116 @@ def test_engine_normalize_host_trims_trailing_dots():
     assert _normalize_host_str("[::1]:8443") == "::1"
     assert host_matches_patterns("api.example.com.", ["*.example.com"]) is True
     assert host_matches_patterns("api.example.com.:443", ["api.example.com"]) is True
+
+
+def test_tier1_custom_detectors_subnet_metrics_and_ratio(fairway_ctx):
+    import json
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+    engine = fairway_ctx["engine"]
+    now = int(time.time())
+
+    with db.fairway_tx() as session:
+        session.execute(update(Scenario).values(enabled=0))
+        session.add_all(
+            [
+                Scenario(
+                    id="sc_subnet_stuffing",
+                    name="Subnet Login Stuffing",
+                    category="auth",
+                    kind="custom",
+                    group_by="subnet",
+                    metric="distinct_ips",
+                    match_json=json.dumps(
+                        {
+                            "methods": ["POST"],
+                            "include_paths": ["/login"],
+                            "statuses": [401, 403],
+                        }
+                    ),
+                    threshold=3,
+                    window_sec=60,
+                    distinct_paths=0,
+                    ignore_static_assets=1,
+                    action="challenge",
+                    challenge_difficulty=5,
+                    ban_duration_sec=3600,
+                    enabled=1,
+                    dry_run=0,
+                ),
+                Scenario(
+                    id="sc_ua_rotator",
+                    name="UA Rotator",
+                    category="bots",
+                    kind="custom",
+                    group_by="ip",
+                    metric="distinct_uas",
+                    match_json=json.dumps({"statuses": ["2xx"]}),
+                    threshold=3,
+                    window_sec=60,
+                    distinct_paths=0,
+                    ignore_static_assets=1,
+                    action="ban",
+                    ban_duration_sec=3600,
+                    enabled=1,
+                    dry_run=0,
+                ),
+                Scenario(
+                    id="sc_ratio_404",
+                    name="404 Ratio",
+                    category="recon",
+                    kind="custom",
+                    group_by="ip",
+                    metric="ratio",
+                    match_json=json.dumps(
+                        {
+                            "ratio_threshold": 0.75,
+                            "numerator": {"statuses": [404]},
+                        }
+                    ),
+                    threshold=4,
+                    window_sec=60,
+                    distinct_paths=0,
+                    ignore_static_assets=1,
+                    action="ban",
+                    ban_duration_sec=3600,
+                    enabled=1,
+                    dry_run=0,
+                ),
+            ]
+        )
+    cache.mark_rules_dirty()
+
+    # 1. Subnet distinct_ips detector -> issues CIDR challenge decision for 203.0.113.0/24
+    for i in range(1, 4):
+        ev = _ev(ip=f"203.0.113.{i}", path="/login", status=401, ts=now + i)
+        ev["method"] = "POST"
+        engine.process_batch("edge-1", [ev])
+    with db.fairway_session() as session:
+        dec = session.scalar(select(Decision).where(Decision.target == "203.0.113.0/24"))
+        assert dec is not None
+        assert dec.scope == "cidr"
+        assert dec.action == "challenge"
+        assert dec.scenario == "sc_subnet_stuffing"
+
+    # 2. Distinct UAs detector -> bans IP rotating 3 UAs
+    for idx, ua_val in enumerate(["BotA/1.0", "BotB/1.0", "BotC/1.0"]):
+        ev = _ev(ip="198.51.100.210", path="/items", status=200, ts=now + idx)
+        ev["ua"] = ua_val
+        engine.process_batch("edge-1", [ev])
+    with db.fairway_session() as session:
+        dec_ua = session.scalar(select(Decision).where(Decision.target == "198.51.100.210"))
+        assert dec_ua is not None and dec_ua.scenario == "sc_ua_rotator"
+
+    # 3. Ratio detector -> 3x 404 + 1x 200 = 75% over 4 samples -> triggers ban
+    batch_ratio = [
+        _ev(ip="198.51.100.211", path="/ok", status=200, ts=now),
+        _ev(ip="198.51.100.211", path="/missing1", status=404, ts=now + 1),
+        _ev(ip="198.51.100.211", path="/missing2", status=404, ts=now + 2),
+        _ev(ip="198.51.100.211", path="/missing3", status=404, ts=now + 3),
+    ]
+    engine.process_batch("edge-1", batch_ratio)
+    with db.fairway_session() as session:
+        dec_ratio = session.scalar(select(Decision).where(Decision.target == "198.51.100.211"))
+        assert dec_ratio is not None and dec_ratio.scenario == "sc_ratio_404"

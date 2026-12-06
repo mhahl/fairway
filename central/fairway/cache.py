@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import socket
 import threading
 import time
@@ -535,26 +536,95 @@ class SyncCache:
                     }
                 )
 
-        scenarios = [
-            {
-                "id": r.id,
-                "name": r.name,
-                "kind": r.kind,
-                "threshold": int(r.threshold),
-                "window_sec": int(r.window_sec),
-                "distinct_paths": bool(r.distinct_paths),
-                "ignore_static_assets": bool(r.ignore_static_assets),
-                "include_hosts": json.loads(r.include_hosts_json or "[]"),
-                "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
-                "exclude_paths": json.loads(r.exclude_paths_json or "[]"),
-                "action": (r.action or "ban"),
-                "challenge_difficulty": int(r.challenge_difficulty or 0),
-                "ban_duration_sec": int(r.ban_duration_sec),
-                "enabled": bool(r.enabled),
-                "dry_run": bool(r.dry_run),
-            }
-            for r in sc_rows
-        ]
+        def _compile_networks(raw_list: list[str]) -> tuple:
+            nets = []
+            for raw in raw_list:
+                try:
+                    nets.append(ipaddress.ip_network(str(raw).strip(), strict=False))
+                except ValueError:
+                    continue
+            return tuple(nets)
+
+        def _compile_regex(pat: str) -> re.Pattern | None:
+            p = (pat or "").strip()
+            if not p:
+                return None
+            try:
+                return re.compile(p)
+            except re.error:
+                return None
+
+        scenarios: list[dict] = []
+        for r in sc_rows:
+            match_cfg = json.loads(getattr(r, "match_json", "{}") or "{}")
+            if not isinstance(match_cfg, dict):
+                match_cfg = {}
+            raw_metric = str(getattr(r, "metric", "count") or "count").strip().lower()
+            dist_paths = bool(r.distinct_paths)
+            if dist_paths and raw_metric == "count":
+                raw_metric = "distinct_paths"
+            elif raw_metric == "distinct_paths":
+                dist_paths = True
+
+            top_methods = [str(m).strip().upper() for m in json.loads(getattr(r, "methods_json", "[]") or "[]") if str(m).strip()]
+            match_methods = [str(m).strip().upper() for m in (match_cfg.get("methods") or []) if str(m).strip()]
+            eff_methods = match_methods if (top_methods and match_methods and set(top_methods) & set(match_methods)) else (top_methods or match_methods)
+
+            inc_paths = [str(p).strip() for p in json.loads(getattr(r, "include_paths_json", "[]") or "[]") if str(p).strip()]
+            exc_paths = [str(p).strip() for p in json.loads(r.exclude_paths_json or "[]") if str(p).strip()]
+            inc_cc = [str(c).strip().upper() for c in json.loads(getattr(r, "include_countries_json", "[]") or "[]") if str(c).strip()]
+            exc_cc = [str(c).strip().upper() for c in json.loads(getattr(r, "exclude_countries_json", "[]") or "[]") if str(c).strip()]
+            inc_asns = [str(a).strip().upper() for a in json.loads(getattr(r, "include_asns_json", "[]") or "[]") if str(a).strip()]
+            exc_asns = [str(a).strip().upper() for a in json.loads(getattr(r, "exclude_asns_json", "[]") or "[]") if str(a).strip()]
+            inc_cidrs = [str(c).strip() for c in json.loads(getattr(r, "include_cidrs_json", "[]") or "[]") if str(c).strip()]
+            exc_cidrs = [str(c).strip() for c in json.loads(getattr(r, "exclude_cidrs_json", "[]") or "[]") if str(c).strip()]
+
+            num_cfg = match_cfg.get("numerator") if isinstance(match_cfg.get("numerator"), dict) else {}
+
+            scenarios.append(
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "category": str(getattr(r, "category", "behavioral") or "behavioral"),
+                    "kind": r.kind,
+                    "group_by": str(getattr(r, "group_by", "ip") or "ip").strip().lower(),
+                    "metric": raw_metric,
+                    "match": match_cfg,
+                    "threshold": int(r.threshold),
+                    "window_sec": int(r.window_sec),
+                    "distinct_paths": dist_paths,
+                    "ignore_static_assets": bool(r.ignore_static_assets),
+                    "methods": top_methods,
+                    "include_hosts": json.loads(r.include_hosts_json or "[]"),
+                    "exclude_hosts": json.loads(r.exclude_hosts_json or "[]"),
+                    "include_paths": inc_paths,
+                    "exclude_paths": exc_paths,
+                    "include_countries": inc_cc,
+                    "exclude_countries": exc_cc,
+                    "include_asns": inc_asns,
+                    "exclude_asns": exc_asns,
+                    "include_cidrs": inc_cidrs,
+                    "exclude_cidrs": exc_cidrs,
+                    "action": (r.action or "ban"),
+                    "challenge_difficulty": int(r.challenge_difficulty or 0),
+                    "ban_duration_sec": int(r.ban_duration_sec),
+                    "cooldown_sec": int(getattr(r, "cooldown_sec", 0) or 0),
+                    "expires_at": int(getattr(r, "expires_at", 0) or 0),
+                    "enabled": bool(r.enabled),
+                    "dry_run": bool(r.dry_run),
+                    "_methods_set": frozenset(eff_methods),
+                    "_inc_countries_set": frozenset(inc_cc),
+                    "_exc_countries_set": frozenset(exc_cc),
+                    "_inc_asns_set": frozenset(inc_asns),
+                    "_exc_asns_set": frozenset(exc_asns),
+                    "_inc_cidr_nets": _compile_networks(inc_cidrs),
+                    "_exc_cidr_nets": _compile_networks(exc_cidrs),
+                    "_path_regex": _compile_regex(str(match_cfg.get("path_regex") or "")),
+                    "_query_regex": _compile_regex(str(match_cfg.get("query_regex") or "")),
+                    "_num_path_regex": _compile_regex(str(num_cfg.get("path_regex") or "")),
+                    "_num_query_regex": _compile_regex(str(num_cfg.get("query_regex") or "")),
+                }
+            )
 
         with self._state_lock:
             self._url_rules_by_id = url_rules_by_id

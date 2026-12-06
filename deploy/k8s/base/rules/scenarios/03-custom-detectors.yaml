@@ -1,0 +1,174 @@
+# Tier 1 declarative custom behavioral detectors (Kubernetes FairwayScenario CRDs).
+# All examples start in dryRun: true so you can observe matches before enforcing.
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-api-param-fuzzing
+  labels:
+    fairway.io/category: api_abuse
+  annotations:
+    fairway.io/id: custom_api_param_fuzzing
+spec:
+  displayName: API Parameter & ID Enumeration (Subnet)
+  kind: custom
+  groupBy: subnet
+  metric: distinct_queries
+  threshold: 40
+  windowSec: 120
+  distinctPaths: false
+  ignoreStaticAssets: true
+  match:
+    methods:
+      - GET
+    includePaths:
+      - /api/
+    statuses:
+      - 400
+      - 404
+  includeHosts: []
+  excludeHosts: []
+  excludePaths:
+    - /api/health
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 3600
+  cooldownSec: 300
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-distributed-login-stuffing
+  labels:
+    fairway.io/category: auth
+  annotations:
+    fairway.io/id: custom_distributed_login_stuffing
+spec:
+  displayName: Distributed Login Credential Stuffing (Distinct IPs/Subnet)
+  kind: custom
+  groupBy: subnet
+  metric: distinct_ips
+  threshold: 6
+  windowSec: 300
+  distinctPaths: false
+  ignoreStaticAssets: true
+  match:
+    methods:
+      - POST
+    includePaths:
+      - /login
+      - /api/auth
+      - /oauth/token
+    statuses:
+      - 401
+      - 403
+    eventActions:
+      - allow
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 7200
+  cooldownSec: 300
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-ua-rotation-scraper
+  labels:
+    fairway.io/category: bots
+  annotations:
+    fairway.io/id: custom_ua_rotation_scraper
+spec:
+  displayName: User-Agent Rotating Scraper (Distinct UAs/IP)
+  kind: custom
+  groupBy: ip
+  metric: distinct_uas
+  threshold: 8
+  windowSec: 300
+  distinctPaths: false
+  ignoreStaticAssets: true
+  match:
+    methods:
+      - GET
+      - HEAD
+    statuses:
+      - 200
+  includeHosts: []
+  excludeHosts: []
+  excludePaths:
+    - /healthz
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 3600
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-404-ratio-scanner
+  labels:
+    fairway.io/category: recon
+  annotations:
+    fairway.io/id: custom_404_ratio_scanner
+spec:
+  displayName: High 404 Ratio Scanner (>=85% 404s over 25+ reqs)
+  kind: custom
+  groupBy: ip
+  metric: ratio
+  threshold: 25
+  windowSec: 120
+  distinctPaths: false
+  ignoreStaticAssets: true
+  match:
+    ratioThreshold: 0.85
+    numerator:
+      statuses:
+        - 404
+  includeHosts: []
+  excludeHosts: []
+  excludePaths:
+    - /favicon.ico
+    - /robots.txt
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 14400
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-slow-endpoint-exhaustion
+  labels:
+    fairway.io/category: dos
+  annotations:
+    fairway.io/id: custom_slow_endpoint_exhaustion
+spec:
+  displayName: Slow Endpoint / App Exhaustion (>=3s latency)
+  kind: custom
+  groupBy: ip
+  metric: count
+  threshold: 15
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: true
+  match:
+    minLatencyMs: 3000
+    statuses:
+      - 200
+      - 502
+      - 504
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 3600
+  enabled: true
+  dryRun: true

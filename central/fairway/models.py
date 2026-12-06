@@ -153,19 +153,35 @@ class Scenario(FairwayBase):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(
+        Text, nullable=False, default="behavioral", server_default="behavioral"
+    )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
+    group_by: Mapped[str] = mapped_column(Text, nullable=False, default="ip", server_default="ip")
+    metric: Mapped[str] = mapped_column(Text, nullable=False, default="count", server_default="count")
+    match_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
     threshold: Mapped[int] = mapped_column(Integer, nullable=False)
     window_sec: Mapped[int] = mapped_column(Integer, nullable=False)
     distinct_paths: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     ignore_static_assets: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    methods_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     include_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     exclude_hosts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_paths_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     exclude_paths_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_countries_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_countries_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_asns_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_asns_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    include_cidrs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    exclude_cidrs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
     challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     ban_duration_sec: Mapped[int] = mapped_column(
         Integer, nullable=False, default=14400, server_default="14400"
     )
+    cooldown_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     dry_run: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 

@@ -1,9 +1,18 @@
 {% from 'partials/_icons.html' import icon %}
+{% set sc_match = (sc.match if sc and sc.match else {}) %}
+{% set sc_num = (sc_match.get('numerator') if sc_match else {}) or {} %}
+{% set has_advanced = sc and (sc.methods or sc.include_paths or sc.include_countries or sc.exclude_countries or sc.include_asns or sc.exclude_asns or sc.include_cidrs or sc.exclude_cidrs or sc.cooldown_sec or sc.expires_at) %}
 <div
   class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
   x-data="{
     mode: '{{ initial_mode or 'form' }}',
-    banDur: '{{ sc.ban_duration_sec if sc else 14400 }}'
+    kind: '{{ sc.kind if sc else 'custom' }}',
+    groupBy: '{{ sc.group_by if sc and sc.group_by else 'ip' }}',
+    metric: '{{ sc.metric if sc and sc.metric else 'count' }}',
+    action: '{{ sc.action if sc and sc.action else 'ban' }}',
+    banDur: '{{ sc.ban_duration_sec if sc else 14400 }}',
+    showMatch: {{ 'true' if (not sc or sc.kind == 'custom' or sc_match) else 'false' }},
+    showAdvanced: {{ 'true' if has_advanced else 'false' }}
   }"
   @keydown.escape.window="document.getElementById('rules-modal-slot').innerHTML = ''"
 >
@@ -13,17 +22,17 @@
   >
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
       <div>
-        <h3 class="text-base font-semibold">{{ 'Edit Behavioral Scenario' if sc else 'Add Custom Behavioral Scenario' }}</h3>
+        <h3 class="text-base font-semibold">{{ 'Edit Behavioral Scenario' if sc else 'Add Custom Behavioral Detector' }}</h3>
         {% if sc %}
         <p class="font-mono text-[11px] text-base-content/50">{{ sc.id }}</p>
         {% else %}
-        <p class="text-xs text-base-content/55">Create a host- or path-scoped sliding-window detector</p>
+        <p class="text-xs text-base-content/55">Configure a declarative behavioral detector or Kubernetes FairwayScenario CRD</p>
         {% endif %}
       </div>
       <div class="flex items-center gap-2">
         <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
           <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
-          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML (CRD)</button>
         </div>
         <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
@@ -38,23 +47,60 @@
       @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('rules-modal-slot').innerHTML = ''"
       class="space-y-3 text-xs"
     >
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="sm:col-span-2">
           <label for="sc-modal-name" class="font-medium text-base-content/75">Scenario Name</label>
-          <input id="sc-modal-name" type="text" name="name" value="{{ sc.name if sc else '' }}" required placeholder="Strict Auth Brute-Force (Portal)" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <input id="sc-modal-name" type="text" name="name" value="{{ sc.name if sc else '' }}" required placeholder="API Parameter & ID Enumeration" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
         </div>
         <div>
+          <label for="sc-modal-category" class="font-medium text-base-content/75">Category</label>
+          <input id="sc-modal-category" type="text" name="category" value="{{ sc.category if sc and sc.category else 'behavioral' }}" placeholder="behavioral" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
           <label for="sc-modal-kind" class="font-medium text-base-content/75">Detector Kind</label>
-          <select id="sc-modal-kind" name="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <select id="sc-modal-kind" name="kind" x-model="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             {% for k, lbl in [
+              ('custom', 'custom (declarative match)'),
               ('404_probing', '404_probing (HTTP 404 scanning)'),
               ('auth_bruteforce', 'auth_bruteforce (401/403 logins)'),
               ('crawl_non_statics', 'crawl_non_statics (dynamic crawl)'),
               ('rate_flood', 'rate_flood (global req/window)'),
               ('5xx_abuse', '5xx_abuse (repeated 5xx)'),
-              ('pow_abuse', 'pow_abuse (repeated Compute Challenge verify failures)')
+              ('pow_abuse', 'pow_abuse (PoW verify failures)')
             ] %}
-            <option value="{{ k }}" {{ 'selected' if sc and sc.kind == k }}>{{ lbl }}</option>
+            <option value="{{ k }}" {{ 'selected' if (sc and sc.kind == k) or ((not sc) and k == 'custom') }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="sc-modal-groupby" class="font-medium text-base-content/75">Group By</label>
+          <select id="sc-modal-groupby" name="group_by" x-model="groupBy" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            {% for gb, lbl in [
+              ('ip', 'ip (single client IP)'),
+              ('subnet', 'subnet (/24 v4, /48 v6)'),
+              ('ip_host', 'ip_host (IP + host)'),
+              ('subnet_host', 'subnet_host (CIDR + host)'),
+              ('asn', 'asn (grouped by ASN)')
+            ] %}
+            <option value="{{ gb }}">{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="sc-modal-metric" class="font-medium text-base-content/75">Metric</label>
+          <select id="sc-modal-metric" name="metric" x-model="metric" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            {% for m, lbl in [
+              ('count', 'count (total hits)'),
+              ('distinct_paths', 'distinct_paths (unique paths)'),
+              ('distinct_ips', 'distinct_ips (unique IPs)'),
+              ('distinct_uas', 'distinct_uas (unique UAs)'),
+              ('distinct_queries', 'distinct_queries (unique URL+query)'),
+              ('ratio', 'ratio (numerator / total)')
+            ] %}
+            <option value="{{ m }}">{{ lbl }}</option>
             {% endfor %}
           </select>
         </div>
@@ -63,14 +109,14 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label for="sc-modal-action" class="font-medium text-base-content/75">Decision Action on Trigger</label>
-          {% set sc_act = (sc.action if sc and sc.action else 'ban') %}
-          <select id="sc-modal-action" name="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            <option value="ban" {{ 'selected' if sc_act == 'ban' }}>ban (Hard IP block)</option>
-            <option value="challenge" {{ 'selected' if sc_act == 'challenge' }}>challenge (Proof of Work)</option>
+          <select id="sc-modal-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <option value="ban">ban (Hard IP/CIDR block)</option>
+            <option value="challenge">challenge (Proof of Work)</option>
+            <option value="log_only">log_only (Alert only, no decision)</option>
           </select>
         </div>
-        <div>
-          <label for="sc-modal-chal-diff" class="font-medium text-base-content/75">Challenge Difficulty (if challenge; 0 = default)</label>
+        <div x-show="action === 'challenge'" x-cloak>
+          <label for="sc-modal-chal-diff" class="font-medium text-info">Challenge Difficulty (0 = default)</label>
           {% set sc_cd = (sc.challenge_difficulty if sc else 0) or 0 %}
           <select id="sc-modal-chal-diff" name="challenge_difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             <option value="0" {{ 'selected' if sc_cd == 0 }}>0 (Global Default)</option>
@@ -83,7 +129,7 @@
 
       <div class="grid grid-cols-3 gap-3">
         <div>
-          <label for="sc-modal-threshold" class="font-medium text-base-content/75">Threshold (hits)</label>
+          <label for="sc-modal-threshold" class="font-medium text-base-content/75" x-text="metric === 'ratio' ? 'Min Samples (hits)' : 'Threshold (hits)'"></label>
           <input id="sc-modal-threshold" type="number" name="threshold" value="{{ sc.threshold if sc else 15 }}" min="1" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
         <div>
@@ -92,7 +138,7 @@
         </div>
         <div>
           <div class="flex items-center justify-between">
-            <label for="sc-modal-ban" class="font-medium text-base-content/75">Ban (sec)</label>
+            <label for="sc-modal-ban" class="font-medium text-base-content/75">Duration (sec)</label>
             <div class="flex gap-1">
               {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h')] %}
               <button type="button" @click="banDur = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15" :class="banDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
@@ -103,24 +149,159 @@
         </div>
       </div>
 
+      <!-- Declarative Event Match Filters -->
+      <div class="rounded-lg border border-base-content/10 bg-base-200/40 overflow-hidden">
+        <button type="button" @click="showMatch = !showMatch" class="w-full px-3 py-2 flex items-center justify-between text-left font-medium text-base-content/80 hover:bg-base-200/70">
+          <span>Declarative Event Match Filters (Status, Regex, UA, Latency, Ratio)</span>
+          <span class="text-[11px] text-primary" x-text="showMatch ? 'Hide' : 'Configure'"></span>
+        </button>
+        <div x-show="showMatch" x-cloak class="p-3 border-t border-base-content/10 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-match-statuses" class="font-medium text-base-content/75">Status Codes / Ranges</label>
+              <input id="sc-match-statuses" type="text" name="match_statuses" value="{{ sc_match.get('statuses', [])|join(', ') }}" placeholder="401, 403, 4xx, 500-504" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-latency" class="font-medium text-base-content/75">Min Latency (ms)</label>
+              <input id="sc-match-latency" type="number" name="match_min_latency_ms" value="{{ sc_match.get('min_latency_ms', '') }}" min="0" placeholder="0 = any" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-match-path-re" class="font-medium text-base-content/75">Path Regex (RE2)</label>
+              <input id="sc-match-path-re" type="text" name="match_path_regex" value="{{ sc_match.get('path_regex', '') }}" placeholder="^/api/v[0-9]+/" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-query-re" class="font-medium text-base-content/75">Query Regex (RE2)</label>
+              <input id="sc-match-query-re" type="text" name="match_query_regex" value="{{ sc_match.get('query_regex', '') }}" placeholder="(?i)(page|offset|id)=" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-match-ua" class="font-medium text-base-content/75">UA Substrings (use &lt;empty&gt; for blank)</label>
+              <input id="sc-match-ua" type="text" name="match_ua_patterns" value="{{ sc_match.get('ua_patterns', [])|join(', ') }}" placeholder="python-requests, <empty>" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-exc-ua" class="font-medium text-base-content/75">Exclude UA Substrings</label>
+              <input id="sc-match-exc-ua" type="text" name="match_exclude_ua_patterns" value="{{ sc_match.get('exclude_ua_patterns', [])|join(', ') }}" placeholder="Googlebot, Uptime-Kuma" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-match-ev-act" class="font-medium text-base-content/75">Edge Event Actions</label>
+              <input id="sc-match-ev-act" type="text" name="match_event_actions" value="{{ sc_match.get('event_actions', [])|join(', ') }}" placeholder="allow, blocked, challenge_failed, log_only_rule" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-rule-ids" class="font-medium text-base-content/75">Triggering URL Rule IDs</label>
+              <input id="sc-match-rule-ids" type="text" name="match_rule_ids" value="{{ sc_match.get('rule_ids', [])|join(', ') }}" placeholder="rule_api_suspect" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+
+          <div x-show="metric === 'ratio'" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-2.5 rounded-lg bg-info/10 border border-info/25">
+            <div>
+              <label for="sc-match-ratio" class="font-medium text-info">Ratio Threshold (0.01–1.0)</label>
+              <input id="sc-match-ratio" type="text" name="match_ratio_threshold" value="{{ sc_match.get('ratio_threshold', '0.85') }}" placeholder="0.85" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-num-st" class="font-medium text-info">Numerator Statuses</label>
+              <input id="sc-match-num-st" type="text" name="match_num_statuses" value="{{ sc_num.get('statuses', [])|join(', ') }}" placeholder="404" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-match-num-paths" class="font-medium text-info">Numerator Path Prefixes</label>
+              <input id="sc-match-num-paths" type="text" name="match_num_include_paths" value="{{ sc_num.get('include_paths', [])|join(', ') }}" placeholder="/login" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label for="sc-modal-inc-hosts" class="font-medium text-base-content/75">Include Hosts (optional, supports *.example.com)</label>
+          <label for="sc-modal-inc-hosts" class="font-medium text-base-content/75">Include Hosts (supports *.example.com)</label>
           <input id="sc-modal-inc-hosts" type="text" name="include_hosts" value="{{ sc.include_hosts|join(', ') if sc else '' }}" placeholder="auth.example.com, *.app.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
         <div>
-          <label for="sc-modal-exc-hosts" class="font-medium text-base-content/75">Exclude Hosts (comma-separated)</label>
-          <input id="sc-modal-exc-hosts" type="text" name="exclude_hosts" value="{{ sc.exclude_hosts|join(', ') if sc else '' }}" placeholder="nextcloud.example.com, immich.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <label for="sc-modal-exc-hosts" class="font-medium text-base-content/75">Exclude Hosts</label>
+          <input id="sc-modal-exc-hosts" type="text" name="exclude_hosts" value="{{ sc.exclude_hosts|join(', ') if sc else '' }}" placeholder="nextcloud.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
         </div>
       </div>
 
-      <div>
-        <label for="sc-modal-exc-paths" class="font-medium text-base-content/75">Exclude Path Prefixes (comma-separated)</label>
-        <input id="sc-modal-exc-paths" type="text" name="exclude_paths" value="{{ sc.exclude_paths|join(', ') if sc else '' }}" placeholder="/api/webhooks/, /healthz, /metrics" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+      <!-- Collapsible Advanced Scoping: Methods, Paths, Geo/ASN/CIDR, Cooldown, Expiry -->
+      <div class="rounded-lg border border-base-content/10 bg-base-200/40 overflow-hidden">
+        <button type="button" @click="showAdvanced = !showAdvanced" class="w-full px-3 py-2 flex items-center justify-between text-left font-medium text-base-content/80 hover:bg-base-200/70">
+          <span>Methods, Path Prefixes, Geo / ASN / CIDR Scoping, Cooldown &amp; Expiry</span>
+          <span class="text-[11px] text-primary" x-text="showAdvanced ? 'Hide' : 'Configure'"></span>
+        </button>
+        <div x-show="showAdvanced" x-cloak class="p-3 border-t border-base-content/10 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label for="sc-modal-methods" class="font-medium text-base-content/75">HTTP Methods</label>
+              <input id="sc-modal-methods" type="text" name="methods" value="{{ sc.methods|join(', ') if sc and sc.methods else '' }}" placeholder="POST, PUT" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-inc-paths" class="font-medium text-base-content/75">Include Path Prefixes</label>
+              <input id="sc-modal-inc-paths" type="text" name="include_paths" value="{{ sc.include_paths|join(', ') if sc and sc.include_paths else '' }}" placeholder="/api/, /login" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-exc-paths" class="font-medium text-base-content/75">Exclude Path Prefixes</label>
+              <input id="sc-modal-exc-paths" type="text" name="exclude_paths" value="{{ sc.exclude_paths|join(', ') if sc else '' }}" placeholder="/healthz, /metrics" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-modal-inc-cc" class="font-medium text-base-content/75">Include Countries (ISO-2)</label>
+              <input id="sc-modal-inc-cc" type="text" name="include_countries" value="{{ sc.include_countries|join(', ') if sc and sc.include_countries else '' }}" placeholder="CN, RU" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-exc-cc" class="font-medium text-base-content/75">Exclude Countries</label>
+              <input id="sc-modal-exc-cc" type="text" name="exclude_countries" value="{{ sc.exclude_countries|join(', ') if sc and sc.exclude_countries else '' }}" placeholder="AU, US" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-modal-inc-asn" class="font-medium text-base-content/75">Include ASNs</label>
+              <input id="sc-modal-inc-asn" type="text" name="include_asns" value="{{ sc.include_asns|join(', ') if sc and sc.include_asns else '' }}" placeholder="AS14061" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-exc-asn" class="font-medium text-base-content/75">Exclude ASNs</label>
+              <input id="sc-modal-exc-asn" type="text" name="exclude_asns" value="{{ sc.exclude_asns|join(', ') if sc and sc.exclude_asns else '' }}" placeholder="AS13335" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-modal-inc-cidr" class="font-medium text-base-content/75">Include Source CIDRs</label>
+              <input id="sc-modal-inc-cidr" type="text" name="include_cidrs" value="{{ sc.include_cidrs|join(', ') if sc and sc.include_cidrs else '' }}" placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-exc-cidr" class="font-medium text-base-content/75">Exclude Source CIDRs</label>
+              <input id="sc-modal-exc-cidr" type="text" name="exclude_cidrs" value="{{ sc.exclude_cidrs|join(', ') if sc and sc.exclude_cidrs else '' }}" placeholder="203.0.113.0/24" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="sc-modal-cooldown" class="font-medium text-base-content/75">Per-Target Cooldown (sec)</label>
+              <input id="sc-modal-cooldown" type="number" name="cooldown_sec" value="{{ sc.cooldown_sec if sc else 0 }}" min="0" placeholder="0 = off" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-modal-exp" class="font-medium text-base-content/75">Auto-Expire</label>
+              <select id="sc-modal-exp" name="expires_in_sec" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10">
+                {% if sc and sc.expires_at %}
+                <option value="keep" selected>Keep ({{ sc.expires_at|fmt_ttl }})</option>
+                <option value="0">Clear (Never expire)</option>
+                {% else %}
+                <option value="0" selected>Never</option>
+                {% endif %}
+                <option value="3600">In 1 hour</option>
+                <option value="21600">In 6 hours</option>
+                <option value="86400">In 24 hours</option>
+                <option value="604800">In 7 days</option>
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="flex flex-wrap gap-5 pt-1">
-        <label class="label cursor-pointer gap-2 py-0">
+        <label class="label cursor-pointer gap-2 py-0" x-show="metric === 'count' || metric === 'distinct_paths'">
           <input type="checkbox" name="distinct_paths" value="1" class="checkbox checkbox-xs" {{ 'checked' if sc and sc.distinct_paths }}>
           <span>Count distinct paths only</span>
         </label>
@@ -129,7 +310,7 @@
           <span>Ignore static assets</span>
         </label>
         <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning" {{ 'checked' if sc and sc.dry_run }}>
+          <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning" {{ 'checked' if (not sc) or sc.dry_run }}>
           <span class="text-warning">Dry-Run</span>
         </label>
       </div>
@@ -151,21 +332,21 @@
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">
-        <label for="sc-yaml-text" class="font-medium text-base-content/75">Scenario YAML Definition</label>
+        <label for="sc-yaml-text" class="font-medium text-base-content/75">FairwayScenario CRD YAML</label>
         <button type="button" @click="copyText($refs.scYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy YAML</button>
       </div>
       <textarea
         id="sc-yaml-text"
         x-ref="scYaml"
         name="yaml_text"
-        rows="15"
+        rows="16"
         spellcheck="false"
         @keydown.tab.prevent="handleYamlTab($event)"
         class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
       >{{ scenario_yaml }}</textarea>
       <div id="scenario-yaml-error"></div>
       <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
-        <span class="text-[11px] text-base-content/50">Supports single scenario mapping or a <code class="font-mono">scenarios:</code> list.</span>
+        <span class="text-[11px] text-base-content/50">Supports <code class="font-mono">FairwayScenario</code>, multi-doc <code class="font-mono">---</code>, or <code class="font-mono">FairwayRuleSet</code>.</span>
         <div class="flex gap-2">
           <button type="button" @click="document.getElementById('rules-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
           <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>

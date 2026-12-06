@@ -1,32 +1,66 @@
-version: 1
-meta:
-  name: Strict Auth & Path Probing
-  description: Tighter login brute-force and 404 probing behavioral scenarios ready for per-host scoping.
-  category: behavioral
-scenarios:
-  - id: preset_strict_auth_bruteforce
-    name: Strict Login Brute-Force (5/60s)
-    kind: auth_bruteforce
-    threshold: 5
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: ["/healthz", "/metrics"]
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: true
-  - id: preset_strict_404_probing
-    name: Strict 404 Directory Probing (10/60s)
-    kind: 404_probing
-    threshold: 10
-    window_sec: 60
-    distinct_paths: true
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: ["/favicon.ico", "/robots.txt"]
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: true
+apiVersion: fairway.io/v1alpha1
+kind: FairwayRuleSet
+metadata:
+  name: preset-strict-auth
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/display-name: Strict Auth & Path Probing
+    fairway.io/description: Tighter login brute-force and 404 probing behavioral scenarios
+      ready for per-host scoping.
+spec:
+  scenarios:
+  - apiVersion: fairway.io/v1alpha1
+    kind: FairwayScenario
+    metadata:
+      name: preset-strict-auth-bruteforce
+      labels:
+        fairway.io/category: behavioral
+      annotations:
+        fairway.io/id: preset_strict_auth_bruteforce
+    spec:
+      displayName: Strict Login Brute-Force (5/60s)
+      kind: auth_bruteforce
+      groupBy: ip
+      metric: count
+      threshold: 5
+      windowSec: 60
+      distinctPaths: false
+      ignoreStaticAssets: true
+      includeHosts: []
+      excludeHosts: []
+      excludePaths:
+      - /healthz
+      - /metrics
+      action: ban
+      challengeDifficulty: 0
+      banDurationSec: 14400
+      enabled: true
+      dryRun: true
+  - apiVersion: fairway.io/v1alpha1
+    kind: FairwayScenario
+    metadata:
+      name: preset-strict-404-probing
+      labels:
+        fairway.io/category: behavioral
+      annotations:
+        fairway.io/id: preset_strict_404_probing
+    spec:
+      displayName: Strict 404 Directory Probing (10/60s)
+      kind: 404_probing
+      groupBy: ip
+      metric: distinct_paths
+      threshold: 10
+      windowSec: 60
+      distinctPaths: true
+      ignoreStaticAssets: true
+      includeHosts: []
+      excludeHosts: []
+      excludePaths:
+      - /favicon.ico
+      - /robots.txt
+      action: ban
+      challengeDifficulty: 0
+      banDurationSec: 14400
+      enabled: true
+      dryRun: true

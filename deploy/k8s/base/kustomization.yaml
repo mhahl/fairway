@@ -41,6 +41,7 @@ configMapGenerator:
       - pow--01-pow-defaults-and-policies.yaml=rules/pow/01-pow-defaults-and-policies.yaml
       - scenarios--01-core-behavioral.yaml=rules/scenarios/01-core-behavioral.yaml
       - scenarios--02-strict-and-pow-escalation.yaml=rules/scenarios/02-strict-and-pow-escalation.yaml
+      - scenarios--03-custom-detectors.yaml=rules/scenarios/03-custom-detectors.yaml
       - url_rules--01-secrets-and-recon.yaml=rules/url_rules/01-secrets-and-recon.yaml
       - url_rules--02-injection-and-rce.yaml=rules/url_rules/02-injection-and-rce.yaml
       - url_rules--03-cve-and-framework-traps.yaml=rules/url_rules/03-cve-and-framework-traps.yaml

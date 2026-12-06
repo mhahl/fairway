@@ -280,10 +280,21 @@
             </div>
             <div class="flex flex-wrap items-center gap-1.5 mt-1">
               <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25">{{ sc.kind }}</span>
+              {% if sc.group_by and sc.group_by != 'ip' %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-secondary/15 text-secondary border border-secondary/25">by:{{ sc.group_by }}</span>
+              {% endif %}
+              {% if sc.metric and sc.metric != 'count' %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ sc.metric }}</span>
+              {% endif %}
               {% if sc.action == 'challenge' %}
               <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">challenge</span>
+              {% elif sc.action == 'log_only' %}
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-warning/15 text-warning border border-warning/25">log_only</span>
               {% endif %}
-              <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} {{ 'challenge' if sc.action == 'challenge' else 'ban' }}</span>
+              {% if sc.expires_at %}
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono {{ 'bg-error/15 text-error border border-error/25' if sc.is_expired else 'bg-info/15 text-info border border-info/25' }}">{{ 'expired' if sc.is_expired else 'TTL ' ~ (sc.expires_at|fmt_ttl) }}</span>
+              {% endif %}
+              <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} {{ 'alert' if sc.action == 'log_only' else ('challenge' if sc.action == 'challenge' else 'ban') }}</span>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
@@ -312,16 +323,44 @@
           </div>
         </div>
 
-        {% if sc.include_hosts or sc.exclude_hosts or sc.exclude_paths %}
+        {% set sc_m = sc.match or {} %}
+        {% if sc.methods or sc.include_hosts or sc.exclude_hosts or sc.include_paths or sc.exclude_paths or sc.include_countries or sc.exclude_countries or sc.include_asns or sc.exclude_asns or sc.include_cidrs or sc.exclude_cidrs or sc_m %}
         <div class="flex flex-wrap gap-1.5 text-[10px] font-mono">
+          {% for m in sc.methods %}
+          <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">{{ m }}</span>
+          {% endfor %}
           {% for h in sc.include_hosts %}
           <span class="px-1.5 py-0.5 rounded bg-success/15 text-success border border-success/25">only: {{ h }}</span>
           {% endfor %}
           {% for h in sc.exclude_hosts %}
           <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!host: {{ h }}</span>
           {% endfor %}
+          {% for p in sc.include_paths %}
+          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">path: {{ p }}</span>
+          {% endfor %}
           {% for p in sc.exclude_paths %}
           <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!path: {{ p }}</span>
+          {% endfor %}
+          {% if sc_m.get('statuses') %}
+          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">status:{{ sc_m.get('statuses')|join(',') }}</span>
+          {% endif %}
+          {% if sc_m.get('min_latency_ms') %}
+          <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">&ge;{{ sc_m.get('min_latency_ms') }}ms</span>
+          {% endif %}
+          {% if sc.metric == 'ratio' and sc_m.get('ratio_threshold') %}
+          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">ratio&ge;{{ (sc_m.get('ratio_threshold') * 100)|int }}%</span>
+          {% endif %}
+          {% for cc in sc.include_countries %}
+          <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">geo:{{ cc }}</span>
+          {% endfor %}
+          {% for cc in sc.exclude_countries %}
+          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!geo:{{ cc }}</span>
+          {% endfor %}
+          {% for asn in sc.include_asns %}
+          <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">{{ asn }}</span>
+          {% endfor %}
+          {% for cidr in sc.include_cidrs %}
+          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">{{ cidr }}</span>
           {% endfor %}
         </div>
         {% endif %}

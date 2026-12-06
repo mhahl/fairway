@@ -1,93 +1,157 @@
-version: 1
 # Core cross-node behavioral detection scenarios enabled by default.
 # These aggregate telemetry across your entire Caddy fleet in sliding windows.
-scenarios:
-  - id: http_404_probing
-    name: HTTP 404 Path Probing
-    kind: 404_probing
-    threshold: 20
-    window_sec: 60
-    distinct_paths: true
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: false
-
-  - id: http_auth_bruteforce
-    name: HTTP 401/403 Brute-Force
-    kind: auth_bruteforce
-    threshold: 10
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 7200
-    enabled: true
-    dry_run: false
-
-  - id: http_crawl_non_statics
-    name: Aggressive Non-Static Crawler
-    kind: crawl_non_statics
-    threshold: 120
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 3600
-    enabled: true
-    dry_run: false
-
-  - id: http_rate_flood
-    name: Global Request Flood
-    kind: rate_flood
-    threshold: 300
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: false
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 3600
-    enabled: true
-    dry_run: false
-
-  - id: http_5xx_abuse
-    name: Repeated 5xx Error Triggering
-    kind: 5xx_abuse
-    threshold: 15
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: true
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 3600
-    enabled: true
-    dry_run: false
-
-  - id: http_pow_abuse
-    name: Repeated Compute Challenge Verification Failures
-    kind: pow_abuse
-    threshold: 10
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: false
-    include_hosts: []
-    exclude_hosts: []
-    exclude_paths: []
-    action: ban
-    ban_duration_sec: 3600
-    enabled: true
-    dry_run: false
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-404-probing
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_404_probing
+spec:
+  displayName: HTTP 404 Path Probing
+  kind: 404_probing
+  groupBy: ip
+  metric: distinct_paths
+  threshold: 20
+  windowSec: 60
+  distinctPaths: true
+  ignoreStaticAssets: true
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 14400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-auth-bruteforce
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_auth_bruteforce
+spec:
+  displayName: HTTP 401/403 Brute-Force
+  kind: auth_bruteforce
+  groupBy: ip
+  metric: count
+  threshold: 10
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: true
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 7200
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-crawl-non-statics
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_crawl_non_statics
+spec:
+  displayName: Aggressive Non-Static Crawler
+  kind: crawl_non_statics
+  groupBy: ip
+  metric: count
+  threshold: 120
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: true
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 3600
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-rate-flood
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_rate_flood
+spec:
+  displayName: Global Request Flood
+  kind: rate_flood
+  groupBy: ip
+  metric: count
+  threshold: 300
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: false
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 3600
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-5xx-abuse
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_5xx_abuse
+spec:
+  displayName: Repeated 5xx Error Triggering
+  kind: 5xx_abuse
+  groupBy: ip
+  metric: count
+  threshold: 15
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: true
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 3600
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: http-pow-abuse
+  labels:
+    fairway.io/category: behavioral
+  annotations:
+    fairway.io/id: http_pow_abuse
+spec:
+  displayName: Repeated Compute Challenge Verification Failures
+  kind: pow_abuse
+  groupBy: ip
+  metric: count
+  threshold: 10
+  windowSec: 60
+  distinctPaths: false
+  ignoreStaticAssets: false
+  includeHosts: []
+  excludeHosts: []
+  excludePaths: []
+  action: ban
+  challengeDifficulty: 0
+  banDurationSec: 3600
+  enabled: true
+  dryRun: false

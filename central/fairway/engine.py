@@ -98,6 +98,44 @@ redis.call('EXPIRE', hkey, ttl)
 return {0, count, {}}
 """
 
+# Atomic dual-ZSET ratio sliding window (numerator hits / total hits >= ratio_threshold with >= min_samples).
+# Returns {triggered (0|1), total_count, num_count, recent_members}.
+_LUA_RATIO_WINDOW = """
+local z_total = KEYS[1]
+local z_num = KEYS[2]
+local ts = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local min_samples = tonumber(ARGV[3])
+local ratio_threshold = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+local member = ARGV[6]
+local is_num = tonumber(ARGV[7])
+
+redis.call('ZADD', z_total, ts, member)
+redis.call('ZREMRANGEBYSCORE', z_total, '-inf', '(' .. tostring(cutoff))
+if is_num == 1 then
+    redis.call('ZADD', z_num, ts, member)
+end
+redis.call('ZREMRANGEBYSCORE', z_num, '-inf', '(' .. tostring(cutoff))
+
+local total = redis.call('ZCARD', z_total)
+local num = redis.call('ZCARD', z_num)
+if total >= min_samples and total > 0 and (num / total) >= ratio_threshold then
+    local members = redis.call('ZRANGE', z_num, -100, -1)
+    if #members == 0 then
+        members = redis.call('ZRANGE', z_total, -100, -1)
+    end
+    redis.call('DEL', z_total, z_num)
+    return {1, total, num, members}
+end
+
+redis.call('EXPIRE', z_total, ttl)
+if redis.call('EXISTS', z_num) == 1 then
+    redis.call('EXPIRE', z_num, ttl)
+end
+return {0, total, num, {}}
+"""
+
 # Atomic subnet escalation window (distinct banned IPs in CIDR within window).
 # Returns {triggered (0|1), distinct_ip_count}.
 _LUA_SUBNET_WINDOW = """
@@ -179,6 +217,136 @@ def path_matches_prefixes(path: str, prefixes: list[str]) -> bool:
     return False
 
 
+_ASN_PREFIX_RE = re.compile(r"^(AS[1-9][0-9]*)\b", re.IGNORECASE)
+
+
+def _extract_asn_token(asn_org: str) -> str:
+    m = _ASN_PREFIX_RE.match((asn_org or "").strip())
+    return m.group(1).upper() if m else ""
+
+
+def _ip_to_subnet(ip_str: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        addr = ipaddress.ip_address((ip_str or "").strip())
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    prefix = 24 if addr.version == 4 else 48
+    return ipaddress.ip_network(f"{addr}/{prefix}", strict=False)
+
+
+def _status_matches(status: int, specs: list[Any]) -> bool:
+    if not specs:
+        return True
+    for item in specs:
+        if isinstance(item, int):
+            if status == item:
+                return True
+            continue
+        s = str(item).strip().lower()
+        if not s:
+            continue
+        if s.isdigit():
+            if status == int(s):
+                return True
+        elif len(s) == 3 and s.endswith("xx") and s[0].isdigit():
+            if status // 100 == int(s[0]):
+                return True
+        elif "-" in s:
+            lo_s, hi_s = s.split("-", 1)
+            if lo_s.strip().isdigit() and hi_s.strip().isdigit():
+                if int(lo_s.strip()) <= status <= int(hi_s.strip()):
+                    return True
+    return False
+
+
+def _ua_matches(ua: str, patterns: list[str]) -> bool:
+    low_ua = (ua or "").lower()
+    for raw in patterns:
+        p = str(raw)
+        if p in ("", "<empty>"):
+            if not low_ua:
+                return True
+        elif p.lower() in low_ua:
+            return True
+    return False
+
+
+def _compile_opt_regex(pat: str) -> re.Pattern | None:
+    p = (pat or "").strip()
+    if not p:
+        return None
+    try:
+        return re.compile(p)
+    except re.error:
+        return None
+
+
+def _match_predicate(
+    ev: dict[str, Any],
+    pred: dict[str, Any],
+    *,
+    path_re: re.Pattern | None = None,
+    query_re: re.Pattern | None = None,
+    methods_override: frozenset[str] | None = None,
+) -> bool:
+    if not pred and not methods_override:
+        return True
+
+    method = str(ev.get("method") or "GET").strip().upper()
+    if methods_override is not None:
+        if methods_override and method not in methods_override:
+            return False
+    else:
+        raw_methods = [str(m).strip().upper() for m in (pred.get("methods") or []) if str(m).strip()]
+        if raw_methods and method not in raw_methods:
+            return False
+
+    status = int(ev.get("status") or 200)
+    statuses = pred.get("statuses") or []
+    if statuses and not _status_matches(status, statuses):
+        return False
+
+    path = str(ev.get("path") or "/")
+    query = str(ev.get("query") or "")
+    inc_paths = pred.get("include_paths") or []
+    if inc_paths and not path_matches_prefixes(path, inc_paths):
+        return False
+    exc_paths = pred.get("exclude_paths") or []
+    if exc_paths and path_matches_prefixes(path, exc_paths):
+        return False
+
+    eff_path_re = path_re or _compile_opt_regex(str(pred.get("path_regex") or ""))
+    if eff_path_re is not None and not eff_path_re.search(path):
+        return False
+    eff_query_re = query_re or _compile_opt_regex(str(pred.get("query_regex") or ""))
+    if eff_query_re is not None and not eff_query_re.search(query):
+        return False
+
+    ua = str(ev.get("ua") or "")
+    ua_pats = pred.get("ua_patterns") or []
+    if ua_pats and not _ua_matches(ua, ua_pats):
+        return False
+    exc_ua_pats = pred.get("exclude_ua_patterns") or []
+    if exc_ua_pats and _ua_matches(ua, exc_ua_pats):
+        return False
+
+    min_lat = int(pred.get("min_latency_ms") or 0)
+    if min_lat > 0 and int(ev.get("latency_ms") or 0) < min_lat:
+        return False
+
+    ev_actions = [str(a).strip().lower() for a in (pred.get("event_actions") or []) if str(a).strip()]
+    if ev_actions and str(ev.get("action") or "allow").strip().lower() not in ev_actions:
+        return False
+
+    rule_ids = [str(r).strip() for r in (pred.get("rule_ids") or []) if str(r).strip()]
+    if rule_ids and str(ev.get("rule_id") or "").strip() not in rule_ids:
+        return False
+
+    return True
+
+
 def _decode_str(val: Any) -> str:
     if isinstance(val, bytes):
         return val.decode("utf-8", errors="replace")
@@ -254,6 +422,7 @@ class BehavioralEngine:
         self._notifier = notifier
         self._count_window_script = self._redis.register_script(_LUA_COUNT_WINDOW)
         self._distinct_window_script = self._redis.register_script(_LUA_DISTINCT_PATH_WINDOW)
+        self._ratio_window_script = self._redis.register_script(_LUA_RATIO_WINDOW)
         self._subnet_window_script = self._redis.register_script(_LUA_SUBNET_WINDOW)
 
     def process_batch(self, node_name: str, events: list[dict[str, Any]]) -> None:
@@ -349,44 +518,46 @@ class BehavioralEngine:
                 continue
             static = is_static_asset(path)
             for sc in scenarios:
-                if not sc["enabled"]:
-                    continue
-                if sc["ignore_static_assets"] and static:
-                    continue
-                inc_hosts = sc.get("include_hosts") or []
-                if inc_hosts and not host_matches_patterns(host, inc_hosts):
-                    continue
-                exc_hosts = sc.get("exclude_hosts") or []
-                if exc_hosts and host_matches_patterns(host, exc_hosts):
-                    continue
-                exc_paths = sc.get("exclude_paths") or []
-                if exc_paths and path_matches_prefixes(path, exc_paths):
+                if not self._scenario_matches_scope(sc, ev, server_now=server_now, static=static):
                     continue
 
-                kind = sc["kind"]
-                matched = False
-                if kind == "404_probing":
-                    matched = status == 404 and action != "blocked"
-                elif kind == "auth_bruteforce":
-                    matched = status in (401, 403) and rule_id == "" and action == "allow"
-                elif kind == "crawl_non_statics":
-                    matched = (not static) and action != "challenge_passed"
-                elif kind == "rate_flood":
-                    matched = action != "challenge_passed"
-                elif kind == "5xx_abuse":
-                    matched = 500 <= status <= 599 and action != "blocked"
-                elif kind == "pow_abuse":
-                    matched = action == "challenge_failed"
+                if not self._scenario_matches_event(sc, ev, static=static):
+                    continue
 
-                if not matched:
+                group_info = self._resolve_group_target(
+                    str(sc.get("group_by") or "ip"),
+                    ip=ip,
+                    host=host,
+                    asn_org=str(ev.get("asn_org") or ""),
+                )
+                if group_info is None:
+                    continue
+                group_key, target_val, target_scope = group_info
+
+                cooldown_sec = int(sc.get("cooldown_sec") or 0)
+                if cooldown_sec > 0 and self._is_cooldown_active(sc["id"], target_val):
                     continue
 
                 win_sec = max(1, int(sc["window_sec"]))
                 threshold = max(1, int(sc["threshold"]))
-                zkey = self._redis.key("win", "sc", sc["id"], ip)
+                metric = str(sc.get("metric") or ("distinct_paths" if sc["distinct_paths"] else "count"))
+                zkey = self._redis.key("win", "sc", sc["id"], group_key)
 
-                if sc["distinct_paths"]:
-                    hkey = self._redis.key("win", "scmeta", sc["id"], ip)
+                triggered = False
+                urls: list[str] = []
+                refs: list[str] = []
+                total_hits = 0
+
+                if metric in ("distinct_paths", "distinct_ips", "distinct_uas", "distinct_queries"):
+                    if metric == "distinct_paths":
+                        distinct_token = path
+                    elif metric == "distinct_ips":
+                        distinct_token = ip
+                    elif metric == "distinct_uas":
+                        distinct_token = ua or "(empty)"
+                    else:
+                        distinct_token = f"{path}?{query}" if query else path
+                    hkey = self._redis.key("win", "scmeta", sc["id"], group_key)
                     res = self._distinct_window_script(
                         keys=[zkey, hkey],
                         args=[
@@ -394,7 +565,7 @@ class BehavioralEngine:
                             ts - win_sec,
                             threshold,
                             win_sec + 60,
-                            path,
+                            distinct_token[:512],
                             sample_url,
                             ref_id,
                         ],
@@ -402,6 +573,40 @@ class BehavioralEngine:
                     triggered = int(res[0]) == 1
                     if triggered:
                         urls, refs, total_hits = _extract_distinct_meta(res[2] or [])
+                elif metric == "ratio":
+                    match_cfg = sc.get("match") if isinstance(sc.get("match"), dict) else {}
+                    num_cfg = match_cfg.get("numerator") if isinstance(match_cfg.get("numerator"), dict) else {}
+                    try:
+                        ratio_thr = float(match_cfg.get("ratio_threshold", 0.8))
+                    except (TypeError, ValueError):
+                        ratio_thr = 0.8
+                    ratio_thr = max(0.01, min(1.0, ratio_thr))
+                    is_num = 1 if _match_predicate(
+                        ev,
+                        num_cfg,
+                        path_re=sc.get("_num_path_regex"),
+                        query_re=sc.get("_num_query_regex"),
+                    ) else 0
+                    num_zkey = self._redis.key("win", "scnum", sc["id"], group_key)
+                    member = f"{ts}:{secrets.token_hex(4)}\x1f{sample_url}\x1f{ref_id}"
+                    res = self._ratio_window_script(
+                        keys=[zkey, num_zkey],
+                        args=[
+                            ts,
+                            ts - win_sec,
+                            threshold,
+                            f"{ratio_thr:.4f}",
+                            win_sec + 60,
+                            member,
+                            is_num,
+                        ],
+                    )
+                    triggered = int(res[0]) == 1
+                    if triggered:
+                        total_hits = int(res[1])
+                        urls, refs, _ = _extract_urls_and_refs(
+                            res[3] or [], deduplicate_urls=True
+                        )
                 else:
                     member = f"{ts}:{secrets.token_hex(4)}\x1f{sample_url}\x1f{ref_id}"
                     res = self._count_window_script(
@@ -416,9 +621,12 @@ class BehavioralEngine:
                         )
 
                 if triggered:
-                    if sc["dry_run"]:
+                    if cooldown_sec > 0:
+                        self._set_cooldown(sc["id"], target_val, cooldown_sec)
+                    sc_action = sc.get("action") or "ban"
+                    if sc["dry_run"] or sc_action == "log_only":
                         self._record_dry_run_alert(
-                            ip=ip,
+                            ip=target_val,
                             scenario=sc["id"],
                             node_name=node_name,
                             host=host,
@@ -427,17 +635,19 @@ class BehavioralEngine:
                             ref_ids=refs,
                             now=server_now,
                             events_count=total_hits,
+                            country_override="" if target_scope == "cidr" else None,
+                            asn_override="" if target_scope == "cidr" else None,
                         )
                     else:
-                        sc_action = sc.get("action") or "ban"
                         if sc_action not in ("ban", "challenge"):
                             sc_action = "ban"
                         self._trigger_decision(
-                            ip=ip,
+                            ip=target_val,
                             scenario=sc["id"],
                             reason=sc["name"],
                             source="scenario",
                             decision_action=sc_action,
+                            target_scope=target_scope,
                             base_duration=int(sc["ban_duration_sec"]),
                             node_name=node_name,
                             host=host,
@@ -447,6 +657,154 @@ class BehavioralEngine:
                             now=server_now,
                             events_count=total_hits,
                         )
+
+    def _scenario_matches_scope(
+        self, sc: dict[str, Any], ev: dict[str, Any], *, server_now: int, static: bool
+    ) -> bool:
+        if not sc["enabled"]:
+            return False
+        exp_at = int(sc.get("expires_at") or 0)
+        if exp_at > 0 and exp_at <= server_now:
+            return False
+        if sc["ignore_static_assets"] and static:
+            return False
+
+        method = str(ev.get("method") or "GET").strip().upper()
+        methods_set = sc.get("_methods_set")
+        if methods_set is None:
+            methods_set = frozenset(
+                str(m).strip().upper() for m in (sc.get("methods") or []) if str(m).strip()
+            )
+        if methods_set and method not in methods_set:
+            return False
+
+        host = str(ev.get("host") or "")
+        inc_hosts = sc.get("include_hosts") or []
+        if inc_hosts and not host_matches_patterns(host, inc_hosts):
+            return False
+        exc_hosts = sc.get("exclude_hosts") or []
+        if exc_hosts and host_matches_patterns(host, exc_hosts):
+            return False
+
+        path = str(ev.get("path") or "/")
+        inc_paths = sc.get("include_paths") or []
+        if inc_paths and not path_matches_prefixes(path, inc_paths):
+            return False
+        exc_paths = sc.get("exclude_paths") or []
+        if exc_paths and path_matches_prefixes(path, exc_paths):
+            return False
+
+        country = str(ev.get("country") or "").strip().upper()
+        inc_cc = sc.get("_inc_countries_set")
+        if inc_cc is None:
+            inc_cc = frozenset(str(c).strip().upper() for c in (sc.get("include_countries") or []) if str(c).strip())
+        if inc_cc and country not in inc_cc:
+            return False
+        exc_cc = sc.get("_exc_countries_set")
+        if exc_cc is None:
+            exc_cc = frozenset(str(c).strip().upper() for c in (sc.get("exclude_countries") or []) if str(c).strip())
+        if exc_cc and country in exc_cc:
+            return False
+
+        asn_tok = _extract_asn_token(str(ev.get("asn_org") or ""))
+        inc_asns = sc.get("_inc_asns_set")
+        if inc_asns is None:
+            inc_asns = frozenset(str(a).strip().upper() for a in (sc.get("include_asns") or []) if str(a).strip())
+        if inc_asns and asn_tok not in inc_asns:
+            return False
+        exc_asns = sc.get("_exc_asns_set")
+        if exc_asns is None:
+            exc_asns = frozenset(str(a).strip().upper() for a in (sc.get("exclude_asns") or []) if str(a).strip())
+        if exc_asns and asn_tok in exc_asns:
+            return False
+
+        inc_nets = sc.get("_inc_cidr_nets")
+        exc_nets = sc.get("_exc_cidr_nets")
+        if inc_nets or exc_nets:
+            try:
+                ip_obj = ipaddress.ip_address(str(ev.get("ip") or "").strip())
+            except ValueError:
+                return False
+            if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+                ip_obj = ip_obj.ipv4_mapped
+            if inc_nets and not any(ip_obj.version == net.version and ip_obj in net for net in inc_nets):
+                return False
+            if exc_nets and any(ip_obj.version == net.version and ip_obj in net for net in exc_nets):
+                return False
+
+        return True
+
+    def _scenario_matches_event(self, sc: dict[str, Any], ev: dict[str, Any], *, static: bool) -> bool:
+        kind = sc["kind"]
+        status = int(ev.get("status") or 200)
+        action = str(ev.get("action") or "allow")
+        rule_id = str(ev.get("rule_id") or "")
+        match_cfg = sc.get("match") if isinstance(sc.get("match"), dict) else {}
+
+        if kind == "404_probing":
+            matched = status == 404 and action != "blocked"
+        elif kind == "auth_bruteforce":
+            matched = status in (401, 403) and rule_id == "" and action == "allow"
+        elif kind == "crawl_non_statics":
+            matched = (not static) and action != "challenge_passed"
+        elif kind == "rate_flood":
+            matched = action != "challenge_passed"
+        elif kind == "5xx_abuse":
+            matched = 500 <= status <= 599 and action != "blocked"
+        elif kind == "pow_abuse":
+            matched = action == "challenge_failed"
+        elif kind == "custom":
+            matched = True
+        else:
+            return False
+
+        if not matched:
+            return False
+
+        if match_cfg:
+            return _match_predicate(
+                ev,
+                match_cfg,
+                path_re=sc.get("_path_regex"),
+                query_re=sc.get("_query_regex"),
+                methods_override=sc.get("_methods_set"),
+            )
+        return True
+
+    def _resolve_group_target(
+        self, group_by: str, *, ip: str, host: str, asn_org: str
+    ) -> tuple[str, str, str] | None:
+        gb = (group_by or "ip").strip().lower()
+        if gb == "ip":
+            return (ip, ip, "ip")
+        if gb == "ip_host":
+            norm_h = _normalize_host_str(host) or "_"
+            return (f"{ip}|{norm_h}", ip, "ip")
+        if gb in ("subnet", "subnet_host"):
+            subnet = _ip_to_subnet(ip)
+            if subnet is None or self._cache.subnet_overlaps_allowlist(subnet):
+                return None
+            cidr_str = str(subnet)
+            if gb == "subnet":
+                return (cidr_str, cidr_str, "cidr")
+            norm_h = _normalize_host_str(host) or "_"
+            return (f"{cidr_str}|{norm_h}", cidr_str, "cidr")
+        if gb == "asn":
+            asn_tok = _extract_asn_token(asn_org)
+            if not asn_tok:
+                return None
+            return (asn_tok, ip, "ip")
+        return (ip, ip, "ip")
+
+    def _is_cooldown_active(self, scenario_id: str, target: str) -> bool:
+        key = self._redis.key("cool", "sc", scenario_id, target)
+        return bool(self._redis.client.exists(key))
+
+    def _set_cooldown(self, scenario_id: str, target: str, cooldown_sec: int) -> None:
+        if cooldown_sec <= 0:
+            return
+        key = self._redis.key("cool", "sc", scenario_id, target)
+        self._redis.client.set(key, "1", ex=cooldown_sec)
 
     def _lookup_geo(self, ip: str) -> tuple[str, str]:
         if self._geoip is not None:
@@ -465,8 +823,13 @@ class BehavioralEngine:
         ref_ids: list[str],
         now: int,
         events_count: int,
+        country_override: str | None = None,
+        asn_override: str | None = None,
     ) -> None:
-        country, asn_org = self._lookup_geo(ip)
+        if country_override is not None and asn_override is not None:
+            country, asn_org = country_override, asn_override
+        else:
+            country, asn_org = self._lookup_geo(ip)
         with self._db.fairway_tx() as session:
             session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
@@ -522,6 +885,7 @@ class BehavioralEngine:
         reason: str,
         source: str,
         decision_action: str = "ban",
+        target_scope: str = "ip",
         base_duration: int,
         node_name: str,
         host: str,
@@ -535,7 +899,7 @@ class BehavioralEngine:
         subnet_enabled = (
             self._db.get_setting("subnet_escalation_enabled", "false").lower() == "true"
         )
-        country, asn_org = self._lookup_geo(ip)
+        country, asn_org = ("", "") if target_scope == "cidr" else self._lookup_geo(ip)
 
         offense_count = 1
         final_duration = base_duration
@@ -589,7 +953,7 @@ class BehavioralEngine:
                         )
                     return
 
-            if progressive and base_duration > 0:
+            if progressive and base_duration > 0 and target_scope == "ip":
                 hist = session.get(OffenseHistory, ip)
                 if hist is not None and (now - int(hist.last_ban_at)) <= OFFENSE_WINDOW_SEC:
                     offense_count = int(hist.offense_count) + 1
@@ -615,7 +979,7 @@ class BehavioralEngine:
             expires_at = 0 if final_duration == 0 else (now + final_duration)
             dec_stmt = self._db.upsert(Decision).values(
                 target=ip,
-                scope="ip",
+                scope=target_scope,
                 action=decision_action,
                 reason=reason,
                 scenario=scenario,
@@ -630,7 +994,7 @@ class BehavioralEngine:
                 dec_stmt.on_conflict_do_update(
                     index_elements=[Decision.target],
                     set_={
-                        "scope": "ip",
+                        "scope": target_scope,
                         "action": dec_stmt.excluded.action,
                         "reason": dec_stmt.excluded.reason,
                         "scenario": dec_stmt.excluded.scenario,
@@ -677,7 +1041,7 @@ class BehavioralEngine:
                 asn_org=asn_org,
             )
 
-        if subnet_enabled and decision_action == "ban":
+        if subnet_enabled and decision_action == "ban" and target_scope == "ip":
             self._check_subnet_escalation(ip=ip, node_name=node_name, host=host, now=now)
 
     def _check_subnet_escalation(

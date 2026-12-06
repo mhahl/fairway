@@ -19,7 +19,7 @@ from .config import Config
 from .db import DatabaseManager
 from .feeds import refresh_blocklist, sync_cloudflare_ips
 from .geoip import GeoIPIndex
-from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory, URLRule
+from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory, Scenario, URLRule
 from .notifier import Notifier
 from .redis_store import RedisStore
 from .yaml_io import VALID_CONFIG_SYNC_MODES, sync_config_dirs
@@ -90,7 +90,16 @@ def run_maintenance(
                     )
                     .values(enabled=0)
                 )
-                expired_rules_count = int(rule_res.rowcount or 0)
+                sc_res = session.execute(
+                    update(Scenario)
+                    .where(
+                        Scenario.enabled == 1,
+                        Scenario.expires_at > 0,
+                        Scenario.expires_at <= ts,
+                    )
+                    .values(enabled=0)
+                )
+                expired_rules_count = int(rule_res.rowcount or 0) + int(sc_res.rowcount or 0)
             if expired_count > 0:
                 cache.mark_decisions_dirty()
             if expired_rules_count > 0:

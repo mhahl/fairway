@@ -61,8 +61,11 @@ from .yaml_io import (
     VALID_MATCH_TYPES,
     VALID_RULE_ACTIONS,
     VALID_SCENARIO_ACTIONS,
+    VALID_SCENARIO_GROUP_BYS,
     VALID_SCENARIO_KINDS,
+    VALID_SCENARIO_METRICS,
     VALID_TARGETS,
+    _validate_and_normalize_match_dict,
     default_catalog_path,
     default_presets_dir,
     dump_blocklist_yaml,
@@ -3074,14 +3077,31 @@ def _validate_url_rule_form(form, *, existing_expires_at: int = 0) -> tuple[dict
     }, None
 
 
-def _validate_scenario_form(form) -> tuple[dict[str, Any] | None, str | None]:
+def _parse_status_tokens(raw: str) -> list[int | str]:
+    tokens: list[int | str] = []
+    for tok in _parse_token_list(raw):
+        if tok.isdigit():
+            tokens.append(int(tok))
+        else:
+            tokens.append(tok)
+    return tokens
+
+
+def _validate_scenario_form(
+    form, *, existing_expires_at: int = 0
+) -> tuple[dict[str, Any] | None, str | None]:
     name = form.get("name", "").strip()
+    category = (form.get("category", "behavioral") or "behavioral").strip() or "behavioral"
     kind = form.get("kind", "404_probing").strip()
+    group_by = (form.get("group_by", "ip") or "ip").strip().lower()
+    metric = (form.get("metric", "") or "").strip().lower()
     action = (form.get("action", "ban") or "ban").strip().lower()
     if not name:
         return None, "Scenario name is required"
     if kind not in VALID_SCENARIO_KINDS:
         return None, f"Invalid scenario kind: {kind}"
+    if group_by not in VALID_SCENARIO_GROUP_BYS:
+        return None, f"Invalid group_by: {group_by}"
     if action not in VALID_SCENARIO_ACTIONS:
         return None, f"Invalid scenario action: {action}"
     try:
@@ -3089,68 +3109,215 @@ def _validate_scenario_form(form) -> tuple[dict[str, Any] | None, str | None]:
         window_sec = max(10, int(form.get("window_sec", "60") or "60"))
         ban_duration_sec = max(60, int(form.get("ban_duration_sec", "14400") or "14400"))
         challenge_difficulty = int(form.get("challenge_difficulty", "0") or "0")
+        cooldown_sec = max(0, int(form.get("cooldown_sec", "0") or "0"))
     except ValueError:
-        return None, "Threshold, window, difficulty, and ban duration must be integers"
+        return None, "Threshold, window, difficulty, cooldown, and ban duration must be integers"
 
     if challenge_difficulty < 0 or challenge_difficulty > 8:
         return None, "Challenge difficulty must be between 0 (default) and 8"
 
     distinct_paths = 1 if form.get("distinct_paths", "") in ("1", "true", "on") else 0
+    if not metric:
+        metric = "distinct_paths" if distinct_paths else "count"
+    if metric not in VALID_SCENARIO_METRICS:
+        return None, f"Invalid scenario metric: {metric}"
+    if metric == "distinct_paths":
+        distinct_paths = 1
+    elif metric != "count":
+        distinct_paths = 0
+
     ignore_static_assets = 1 if form.get("ignore_static_assets", "") in ("1", "true", "on") else 0
     dry_run = 1 if form.get("dry_run", "") in ("1", "true", "on") else 0
+
+    methods = _parse_token_list(form.get("methods", ""), upper=True)
+    for m in methods:
+        if m not in VALID_HTTP_METHODS:
+            return None, f"Invalid HTTP method: {m}"
+
     include_hosts = _parse_token_list(form.get("include_hosts", ""), lower=True)
     exclude_hosts = _parse_token_list(form.get("exclude_hosts", ""), lower=True)
+    include_paths = _parse_token_list(form.get("include_paths", ""))
     exclude_paths = _parse_token_list(form.get("exclude_paths", ""))
+
+    try:
+        include_countries = normalize_country_codes(
+            _parse_token_list(form.get("include_countries", ""), upper=True),
+            ctx="include_countries",
+        )
+        exclude_countries = normalize_country_codes(
+            _parse_token_list(form.get("exclude_countries", ""), upper=True),
+            ctx="exclude_countries",
+        )
+        include_asns = normalize_asns(
+            _parse_token_list(form.get("include_asns", ""), upper=True),
+            ctx="include_asns",
+        )
+        exclude_asns = normalize_asns(
+            _parse_token_list(form.get("exclude_asns", ""), upper=True),
+            ctx="exclude_asns",
+        )
+        include_cidrs = normalize_cidrs(
+            _parse_token_list(form.get("include_cidrs", "")),
+            ctx="include_cidrs",
+        )
+        exclude_cidrs = normalize_cidrs(
+            _parse_token_list(form.get("exclude_cidrs", "")),
+            ctx="exclude_cidrs",
+        )
+    except ValueError as exc:
+        return None, str(exc)
+
+    exp_raw = (form.get("expires_in_sec", "") or "").strip().lower()
+    if exp_raw == "keep":
+        expires_at = max(0, int(existing_expires_at or 0))
+    elif exp_raw in ("", "0"):
+        expires_at = 0
+    else:
+        try:
+            exp_delta = max(0, int(exp_raw))
+        except ValueError:
+            return None, "Invalid expiration duration"
+        expires_at = (int(time.time()) + exp_delta) if exp_delta > 0 else 0
+
+    raw_match: dict[str, Any] = {}
+    st_tokens = _parse_status_tokens(form.get("match_statuses", ""))
+    if st_tokens:
+        raw_match["statuses"] = st_tokens
+    if form.get("match_path_regex", "").strip():
+        raw_match["path_regex"] = form.get("match_path_regex", "").strip()
+    if form.get("match_query_regex", "").strip():
+        raw_match["query_regex"] = form.get("match_query_regex", "").strip()
+    ua_pats = _parse_token_list(form.get("match_ua_patterns", ""))
+    if ua_pats:
+        raw_match["ua_patterns"] = ua_pats
+    exc_ua_pats = _parse_token_list(form.get("match_exclude_ua_patterns", ""))
+    if exc_ua_pats:
+        raw_match["exclude_ua_patterns"] = exc_ua_pats
+    raw_lat = (form.get("match_min_latency_ms", "") or "").strip()
+    if raw_lat:
+        try:
+            lat_val = int(raw_lat)
+        except ValueError:
+            return None, "Minimum latency must be an integer"
+        if lat_val > 0:
+            raw_match["min_latency_ms"] = lat_val
+    ev_actions = _parse_token_list(form.get("match_event_actions", ""), lower=True)
+    if ev_actions:
+        raw_match["event_actions"] = ev_actions
+    rule_ids = _parse_token_list(form.get("match_rule_ids", ""))
+    if rule_ids:
+        raw_match["rule_ids"] = rule_ids
+
+    if metric == "ratio":
+        raw_rt = (form.get("match_ratio_threshold", "") or "").strip()
+        if raw_rt:
+            try:
+                raw_match["ratio_threshold"] = float(raw_rt)
+            except ValueError:
+                return None, "Ratio threshold must be a decimal between 0.01 and 1.0"
+        num_dict: dict[str, Any] = {}
+        num_st = _parse_status_tokens(form.get("match_num_statuses", ""))
+        if num_st:
+            num_dict["statuses"] = num_st
+        num_paths = _parse_token_list(form.get("match_num_include_paths", ""))
+        if num_paths:
+            num_dict["include_paths"] = num_paths
+        if num_dict:
+            raw_match["numerator"] = num_dict
+
+    try:
+        norm_match = _validate_and_normalize_match_dict(raw_match, ctx="scenario")
+        if metric == "ratio" and not norm_match.get("numerator"):
+            return None, "Ratio metric requires at least one numerator filter (e.g. Numerator Statuses: 404)"
+    except ValueError as exc:
+        return None, str(exc)
 
     return {
         "name": name,
+        "category": category,
         "kind": kind,
+        "group_by": group_by,
+        "metric": metric,
+        "match": norm_match,
         "action": action,
         "challenge_difficulty": challenge_difficulty,
         "threshold": threshold,
         "window_sec": window_sec,
         "distinct_paths": distinct_paths,
         "ignore_static_assets": ignore_static_assets,
+        "methods": methods,
         "include_hosts": include_hosts,
         "exclude_hosts": exclude_hosts,
+        "include_paths": include_paths,
         "exclude_paths": exclude_paths,
+        "include_countries": include_countries,
+        "exclude_countries": exclude_countries,
+        "include_asns": include_asns,
+        "exclude_asns": exclude_asns,
+        "include_cidrs": include_cidrs,
+        "exclude_cidrs": exclude_cidrs,
         "ban_duration_sec": ban_duration_sec,
+        "cooldown_sec": cooldown_sec,
+        "expires_at": expires_at,
         "dry_run": dry_run,
     }, None
 
 
-STARTER_URL_RULE_YAML = """name: Custom URL Trap
-category: exploit_trap
-target: path
-header_name: ""
-match_type: prefix
-patterns:
-  - /xmlrpc.php
-  - /wp-login.php
-methods: []
-include_hosts: []
-exclude_hosts: []
-action: instant_ban
-count_threshold: 3
-count_window_sec: 300
-ban_duration_sec: 86400
-enabled: true
-dry_run: false
+STARTER_URL_RULE_YAML = """apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: custom-url-trap
+  labels:
+    fairway.io/category: exploit_trap
+spec:
+  displayName: Custom URL Trap
+  target: path
+  matchType: prefix
+  patterns:
+    - /xmlrpc.php
+    - /wp-login.php
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: instant_ban
+  countThreshold: 3
+  countWindowSec: 300
+  banDurationSec: 86400
+  enabled: true
+  dryRun: false
 """
 
-STARTER_SCENARIO_YAML = """name: Custom Scoped 404 Probing
-kind: 404_probing
-threshold: 15
-window_sec: 60
-distinct_paths: true
-ignore_static_assets: true
-include_hosts: []
-exclude_hosts: []
-exclude_paths:
-  - /healthz
-ban_duration_sec: 14400
-enabled: true
-dry_run: true
+STARTER_SCENARIO_YAML = """apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: custom-api-probe-detector
+  labels:
+    fairway.io/category: api_abuse
+spec:
+  displayName: Custom API Probe Detector
+  kind: custom
+  groupBy: subnet
+  metric: distinct_queries
+  threshold: 25
+  windowSec: 120
+  ignoreStaticAssets: true
+  match:
+    methods:
+      - GET
+    includePaths:
+      - /api/
+    statuses:
+      - 400
+      - 404
+  includeHosts: []
+  excludeHosts: []
+  excludePaths:
+    - /healthz
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 3600
+  enabled: true
+  dryRun: true
 """
 
 
@@ -3241,9 +3408,28 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
 
     all_scenarios = []
     for sc in scenario_rows:
+        sc["category"] = sc.get("category") or "behavioral"
+        sc["group_by"] = sc.get("group_by") or "ip"
+        dist_p = bool(sc.get("distinct_paths"))
+        sc_metric = (sc.get("metric") or "count").strip().lower()
+        if dist_p and sc_metric == "count":
+            sc_metric = "distinct_paths"
+        sc["metric"] = sc_metric
+        sc["match"] = json.loads(sc.get("match_json") or "{}")
+        sc["methods"] = json.loads(sc.get("methods_json") or "[]")
         sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
         sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
+        sc["include_paths"] = json.loads(sc.get("include_paths_json") or "[]")
         sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
+        sc["include_countries"] = json.loads(sc.get("include_countries_json") or "[]")
+        sc["exclude_countries"] = json.loads(sc.get("exclude_countries_json") or "[]")
+        sc["include_asns"] = json.loads(sc.get("include_asns_json") or "[]")
+        sc["exclude_asns"] = json.loads(sc.get("exclude_asns_json") or "[]")
+        sc["include_cidrs"] = json.loads(sc.get("include_cidrs_json") or "[]")
+        sc["exclude_cidrs"] = json.loads(sc.get("exclude_cidrs_json") or "[]")
+        sc["cooldown_sec"] = int(sc.get("cooldown_sec") or 0)
+        sc["expires_at"] = int(sc.get("expires_at") or 0)
+        sc["is_expired"] = bool(sc["expires_at"] > 0 and sc["expires_at"] <= now_ts)
         sc["alerts_24h"] = alert_counts_map.get(sc["id"], 0)
         all_scenarios.append(sc)
 
@@ -3291,6 +3477,8 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
 
     scenarios = []
     for sc in all_scenarios:
+        if category_filter and sc["category"] != category_filter:
+            continue
         if not _matches_status(sc):
             continue
         if q_low:
@@ -3298,10 +3486,21 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
                 [
                     sc["id"],
                     sc["name"],
+                    sc["category"],
                     sc["kind"],
+                    sc["group_by"],
+                    sc["metric"],
+                    *sc["methods"],
                     *sc["include_hosts"],
                     *sc["exclude_hosts"],
+                    *sc["include_paths"],
                     *sc["exclude_paths"],
+                    *sc["include_countries"],
+                    *sc["exclude_countries"],
+                    *sc["include_asns"],
+                    *sc["exclude_asns"],
+                    *sc["include_cidrs"],
+                    *sc["exclude_cidrs"],
                 ]
             ).lower()
             if q_low not in hay:
@@ -3786,9 +3985,27 @@ def partial_edit_scenario_modal(scenario_id: str):
     if sc is None:
         return Response("Scenario not found", status=404)
     scenario_yaml = dump_scenario_yaml(sc)
+    sc["category"] = sc.get("category") or "behavioral"
+    sc["group_by"] = sc.get("group_by") or "ip"
+    dist_p = bool(sc.get("distinct_paths"))
+    sc_metric = (sc.get("metric") or "count").strip().lower()
+    if dist_p and sc_metric == "count":
+        sc_metric = "distinct_paths"
+    sc["metric"] = sc_metric
+    sc["match"] = json.loads(sc.get("match_json") or "{}")
+    sc["methods"] = json.loads(sc.get("methods_json") or "[]")
     sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
     sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
+    sc["include_paths"] = json.loads(sc.get("include_paths_json") or "[]")
     sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
+    sc["include_countries"] = json.loads(sc.get("include_countries_json") or "[]")
+    sc["exclude_countries"] = json.loads(sc.get("exclude_countries_json") or "[]")
+    sc["include_asns"] = json.loads(sc.get("include_asns_json") or "[]")
+    sc["exclude_asns"] = json.loads(sc.get("exclude_asns_json") or "[]")
+    sc["include_cidrs"] = json.loads(sc.get("include_cidrs_json") or "[]")
+    sc["exclude_cidrs"] = json.loads(sc.get("exclude_cidrs_json") or "[]")
+    sc["cooldown_sec"] = int(sc.get("cooldown_sec") or 0)
+    sc["expires_at"] = int(sc.get("expires_at") or 0)
     mode = request.args.get("mode", "form")
     if mode not in ("form", "yaml"):
         mode = "form"
@@ -3870,17 +4087,31 @@ def create_scenario():
             Scenario(
                 id=sc_id,
                 name=parsed["name"],
+                category=parsed["category"],
                 kind=parsed["kind"],
+                group_by=parsed["group_by"],
+                metric=parsed["metric"],
+                match_json=json.dumps(parsed["match"]),
                 threshold=parsed["threshold"],
                 window_sec=parsed["window_sec"],
                 distinct_paths=parsed["distinct_paths"],
                 ignore_static_assets=parsed["ignore_static_assets"],
+                methods_json=json.dumps(parsed["methods"]),
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                include_paths_json=json.dumps(parsed["include_paths"]),
                 exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                include_countries_json=json.dumps(parsed["include_countries"]),
+                exclude_countries_json=json.dumps(parsed["exclude_countries"]),
+                include_asns_json=json.dumps(parsed["include_asns"]),
+                exclude_asns_json=json.dumps(parsed["exclude_asns"]),
+                include_cidrs_json=json.dumps(parsed["include_cidrs"]),
+                exclude_cidrs_json=json.dumps(parsed["exclude_cidrs"]),
                 action=parsed["action"],
                 challenge_difficulty=parsed["challenge_difficulty"],
                 ban_duration_sec=parsed["ban_duration_sec"],
+                cooldown_sec=parsed["cooldown_sec"],
+                expires_at=parsed["expires_at"],
                 enabled=1,
                 dry_run=parsed["dry_run"],
             )
@@ -3897,7 +4128,19 @@ def create_scenario():
 @ui_bp.post("/rules/scenarios/<scenario_id>/edit")
 def edit_scenario(scenario_id: str):
     ctx = _ctx()
-    parsed, err = _validate_scenario_form(request.form)
+    with ctx["db"].fairway_session() as session:
+        existing_exp = session.scalar(
+            select(Scenario.expires_at).where(Scenario.id == scenario_id)
+        )
+    if existing_exp is None:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Scenario not found",
+            "error",
+            **_query_rules(tab_override="scenarios"),
+        ), 404
+
+    parsed, err = _validate_scenario_form(request.form, existing_expires_at=int(existing_exp or 0))
     if err or parsed is None:
         return _render_with_toast(
             "partials/rules_content.html",
@@ -3912,17 +4155,31 @@ def edit_scenario(scenario_id: str):
             .where(Scenario.id == scenario_id)
             .values(
                 name=parsed["name"],
+                category=parsed["category"],
                 kind=parsed["kind"],
+                group_by=parsed["group_by"],
+                metric=parsed["metric"],
+                match_json=json.dumps(parsed["match"]),
                 threshold=parsed["threshold"],
                 window_sec=parsed["window_sec"],
                 distinct_paths=parsed["distinct_paths"],
                 ignore_static_assets=parsed["ignore_static_assets"],
+                methods_json=json.dumps(parsed["methods"]),
                 include_hosts_json=json.dumps(parsed["include_hosts"]),
                 exclude_hosts_json=json.dumps(parsed["exclude_hosts"]),
+                include_paths_json=json.dumps(parsed["include_paths"]),
                 exclude_paths_json=json.dumps(parsed["exclude_paths"]),
+                include_countries_json=json.dumps(parsed["include_countries"]),
+                exclude_countries_json=json.dumps(parsed["exclude_countries"]),
+                include_asns_json=json.dumps(parsed["include_asns"]),
+                exclude_asns_json=json.dumps(parsed["exclude_asns"]),
+                include_cidrs_json=json.dumps(parsed["include_cidrs"]),
+                exclude_cidrs_json=json.dumps(parsed["exclude_cidrs"]),
                 action=parsed["action"],
                 challenge_difficulty=parsed["challenge_difficulty"],
                 ban_duration_sec=parsed["ban_duration_sec"],
+                cooldown_sec=parsed["cooldown_sec"],
+                expires_at=parsed["expires_at"],
                 dry_run=parsed["dry_run"],
             )
         )
@@ -3964,17 +4221,31 @@ def clone_scenario(scenario_id: str):
             Scenario(
                 id=new_id,
                 name=copy_name,
+                category=row.get("category") or "behavioral",
                 kind=row["kind"],
+                group_by=row.get("group_by") or "ip",
+                metric=row.get("metric") or "count",
+                match_json=row.get("match_json") or "{}",
                 threshold=row["threshold"],
                 window_sec=row["window_sec"],
                 distinct_paths=row["distinct_paths"],
                 ignore_static_assets=row["ignore_static_assets"],
+                methods_json=row.get("methods_json") or "[]",
                 include_hosts_json=row["include_hosts_json"],
                 exclude_hosts_json=row["exclude_hosts_json"],
+                include_paths_json=row.get("include_paths_json") or "[]",
                 exclude_paths_json=row["exclude_paths_json"],
+                include_countries_json=row.get("include_countries_json") or "[]",
+                exclude_countries_json=row.get("exclude_countries_json") or "[]",
+                include_asns_json=row.get("include_asns_json") or "[]",
+                exclude_asns_json=row.get("exclude_asns_json") or "[]",
+                include_cidrs_json=row.get("include_cidrs_json") or "[]",
+                exclude_cidrs_json=row.get("exclude_cidrs_json") or "[]",
                 action=row["action"] or "ban",
                 challenge_difficulty=int(row["challenge_difficulty"] or 0),
                 ban_duration_sec=row["ban_duration_sec"],
+                cooldown_sec=int(row.get("cooldown_sec") or 0),
+                expires_at=int(row.get("expires_at") or 0),
                 enabled=1,
                 dry_run=1,
             )
@@ -4016,11 +4287,15 @@ def update_scenario(scenario_id: str):
                 )
             )
         elif toggle == "distinct_paths":
-            session.execute(
-                update(Scenario)
-                .where(Scenario.id == scenario_id)
-                .values(distinct_paths=case((Scenario.distinct_paths == 1, 0), else_=1))
-            )
+            cur = session.get(Scenario, scenario_id)
+            if cur is not None:
+                new_dp = 0 if cur.distinct_paths else 1
+                new_metric = "distinct_paths" if new_dp else ("count" if cur.metric == "distinct_paths" else cur.metric)
+                session.execute(
+                    update(Scenario)
+                    .where(Scenario.id == scenario_id)
+                    .values(distinct_paths=new_dp, metric=new_metric)
+                )
         else:
             threshold = _parse_int(request.form.get("threshold"), 10, min_val=1)
             window_sec = _parse_int(request.form.get("window_sec"), 60, min_val=10)

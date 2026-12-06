@@ -133,13 +133,114 @@ url_rules:
     packs_after = list_preset_packs(presets_dir, db=db)
     assert all(p["installed"] for p in packs_after)
 
-    # Round-trip export/import preserves header_name, methods, include_hosts, exclude_paths
+    # Round-trip export/import preserves headerName, methods, includeHosts, excludePaths in CRD format
     exported = export_yaml(db)
-    assert "header_name: Referer" in exported
+    assert "kind: FairwayURLRule" in exported
+    assert "kind: FairwayScenario" in exported
+    assert "headerName: Referer" in exported
     assert "methods:" in exported
-    assert "exclude_paths:" in exported
+    assert "excludePaths:" in exported
     import_yaml(db, exported, cache=cache, replace=True)
     assert export_yaml(db) == exported
+
+
+def test_crd_yaml_formats_and_tier1_scenario_roundtrip(fairway_ctx):
+    from fairway.models import Scenario, URLRule
+    from fairway.yaml_io import (
+        dump_scenario_yaml,
+        dump_url_rule_yaml,
+        export_rules_yaml,
+        upsert_scenario_from_yaml,
+    )
+
+    db = fairway_ctx["db"]
+    cache = fairway_ctx["cache"]
+
+    crd_multi = """
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: crd-test-rule
+  labels:
+    fairway.io/category: custom
+spec:
+  displayName: CRD Test Rule
+  target: path
+  matchType: prefix
+  patterns: ["/crd-trap"]
+  action: instant_ban
+  banDurationSec: 3600
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: crd-custom-detector
+  labels:
+    fairway.io/category: api_abuse
+spec:
+  displayName: CRD Custom Param Fuzzer
+  kind: custom
+  groupBy: subnet
+  metric: distinct_queries
+  threshold: 12
+  windowSec: 120
+  ignoreStaticAssets: true
+  match:
+    methods: ["GET"]
+    includePaths: ["/api/"]
+    statuses: [400, 404, "5xx"]
+    queryRegex: "(?i)page="
+    minLatencyMs: 250
+  includeCountries: ["AU"]
+  excludeAsns: ["AS13335"]
+  action: challenge
+  challengeDifficulty: 5
+  banDurationSec: 3600
+  cooldownSec: 60
+  enabled: true
+  dryRun: true
+"""
+    counts = import_yaml(db, crd_multi, cache=cache, replace=False, sections={"url_rules", "scenarios"})
+    assert counts["url_rules"] == 1
+    assert counts["scenarios"] == 1
+
+    with db.fairway_session() as session:
+        r = session.get(URLRule, "crd-test-rule")
+        assert r is not None and r.name == "CRD Test Rule"
+        sc = session.get(Scenario, "crd-custom-detector")
+        assert sc is not None
+        assert sc.kind == "custom"
+        assert sc.group_by == "subnet"
+        assert sc.metric == "distinct_queries"
+        assert sc.cooldown_sec == 60
+        assert "FairwayURLRule" in dump_url_rule_yaml(r)
+        assert "FairwayScenario" in dump_scenario_yaml(sc)
+
+    rules_yaml = export_rules_yaml(db)
+    assert "kind: FairwayURLRule" in rules_yaml
+    assert "kind: FairwayScenario" in rules_yaml
+    import_yaml(db, rules_yaml, cache=cache, replace=True, sections={"url_rules", "scenarios"})
+    assert export_rules_yaml(db) == rules_yaml
+
+    # Single FairwayScenario CRD with metric=ratio requires match.numerator
+    with pytest.raises(ValueError, match="numerator"):
+        upsert_scenario_from_yaml(
+            db,
+            """
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: bad-ratio
+spec:
+  displayName: Bad Ratio
+  kind: custom
+  metric: ratio
+  threshold: 10
+  windowSec: 60
+""",
+        )
 
 
 def test_blocklist_yaml_formats_geo_and_catalog(fairway_ctx):

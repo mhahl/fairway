@@ -14,6 +14,7 @@ from fairway.models import Allowlist, Blocklist, PowPolicy, Scenario, URLRule
 from fairway.yaml_io import (
     _validate_data,
     discover_seed_files,
+    load_and_validate_yaml,
     seed_if_empty,
     validate_re2_regex,
 )
@@ -207,8 +208,13 @@ def test_deploy_rules_schema_re2_and_unique_ids():
 
     for fpath in files:
         with open(fpath, "r", encoding="utf-8") as fh:
-            parsed = yaml.safe_load(fh.read())
-        data = _validate_data(parsed)
+            raw_text = fh.read()
+        data = load_and_validate_yaml(raw_text)
+        if os.sep + "url_rules" + os.sep in fpath or os.sep + "scenarios" + os.sep in fpath:
+            docs = [d for d in yaml.safe_load_all(raw_text) if d is not None]
+            assert docs and all(d.get("apiVersion") == "fairway.io/v1alpha1" for d in docs), (
+                f"Expected Kubernetes CRD manifests in {fpath}"
+            )
 
         for section in ("url_rules", "scenarios", "blocklists", "pow_policies"):
             for item in data.get(section, []):

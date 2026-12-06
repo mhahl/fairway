@@ -1,163 +1,224 @@
-version: 1
 # HTTP method restrictions, reverse-proxy URL-override bypasses,
 # Host-header poisoning, Range header DoS, and Referer injection rules.
-url_rules:
-  - id: rule_dangerous_http_methods
-    name: Disallowed TRACE / CONNECT Methods
-    category: protocol
-    target: path
-    match_type: prefix
-    patterns:
-      - /
-    methods:
-      - TRACE
-      - CONNECT
-    include_hosts: []
-    exclude_hosts: []
-    action: instant_ban
-    count_threshold: 1
-    count_window_sec: 300
-    ban_duration_sec: 86400
-    enabled: true
-    dry_run: false
-
-  # Example host-scoped rule blocking mutating verbs on read-only static sites.
-  - id: rule_static_site_readonly_methods
-    name: Read-Only Static Site Method Guard (Example)
-    category: protocol
-    target: path
-    match_type: prefix
-    patterns:
-      - /
-    methods:
-      - PUT
-      - DELETE
-      - PATCH
-    include_hosts:
-      - static.example.com
-    exclude_hosts: []
-    action: block_and_count
-    count_threshold: 3
-    count_window_sec: 300
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: true
-
-  - id: rule_x_original_url_bypass
-    name: X-Original-URL ACL Bypass Probe
-    category: protocol
-    target: header
-    header_name: X-Original-URL
-    match_type: prefix
-    patterns:
-      - /admin
-      - /internal
-      - /api/admin
-      - /.env
-      - /wp-admin
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: instant_ban
-    count_threshold: 1
-    count_window_sec: 300
-    ban_duration_sec: 86400
-    enabled: true
-    dry_run: false
-
-  - id: rule_x_rewrite_url_bypass
-    name: X-Rewrite-URL ACL Bypass Probe
-    category: protocol
-    target: header
-    header_name: X-Rewrite-URL
-    match_type: prefix
-    patterns:
-      - /admin
-      - /internal
-      - /api/admin
-      - /.env
-      - /wp-admin
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: instant_ban
-    count_threshold: 1
-    count_window_sec: 300
-    ban_duration_sec: 86400
-    enabled: true
-    dry_run: false
-
-  - id: rule_xfh_host_header_injection
-    name: X-Forwarded-Host Poisoning & SSRF Probe
-    category: protocol
-    target: header
-    header_name: X-Forwarded-Host
-    match_type: regex
-    patterns:
-      - "(?i)(?:@|\\s|://|169\\.254\\.169\\.254|metadata\\.google\\.internal|javascript:)"
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: block_and_count
-    count_threshold: 2
-    count_window_sec: 300
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: false
-
-  - id: rule_range_header_dos
-    name: Excessive Byte-Range Header DoS
-    category: protocol
-    target: header
-    header_name: Range
-    match_type: regex
-    patterns:
-      - "(?:,\\s*\\d*-\\d*){10,}"
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: block_and_count
-    count_threshold: 3
-    count_window_sec: 60
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: false
-
-  - id: rule_method_override_abuse
-    name: X-HTTP-Method-Override Dangerous Verb Probe
-    category: protocol
-    target: header
-    header_name: X-HTTP-Method-Override
-    match_type: contains_ci
-    patterns:
-      - TRACE
-      - CONNECT
-      - DELETE
-      - PUT
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: block_and_count
-    count_threshold: 3
-    count_window_sec: 300
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: true
-
-  - id: rule_referer_injection
-    name: SQLi / XSS Payload in Referer Header
-    category: injection
-    target: header
-    header_name: Referer
-    match_type: regex
-    patterns:
-      - "(?i)(?:<script\\b|\\bunion\\s+(?:all\\s+)?select\\b)"
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: instant_ban
-    count_threshold: 1
-    count_window_sec: 300
-    ban_duration_sec: 86400
-    enabled: true
-    dry_run: false
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-dangerous-http-methods
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_dangerous_http_methods
+spec:
+  displayName: Disallowed TRACE / CONNECT Methods
+  target: path
+  matchType: prefix
+  patterns:
+  - /
+  methods:
+  - TRACE
+  - CONNECT
+  includeHosts: []
+  excludeHosts: []
+  action: instant_ban
+  challengeDifficulty: 0
+  countThreshold: 1
+  countWindowSec: 300
+  banDurationSec: 86400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-static-site-readonly-methods
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_static_site_readonly_methods
+spec:
+  displayName: Read-Only Static Site Method Guard (Example)
+  target: path
+  matchType: prefix
+  patterns:
+  - /
+  methods:
+  - PUT
+  - DELETE
+  - PATCH
+  includeHosts:
+  - static.example.com
+  excludeHosts: []
+  action: block_and_count
+  challengeDifficulty: 0
+  countThreshold: 3
+  countWindowSec: 300
+  banDurationSec: 14400
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-x-original-url-bypass
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_x_original_url_bypass
+spec:
+  displayName: X-Original-URL ACL Bypass Probe
+  target: header
+  headerName: X-Original-URL
+  matchType: prefix
+  patterns:
+  - /admin
+  - /internal
+  - /api/admin
+  - /.env
+  - /wp-admin
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: instant_ban
+  challengeDifficulty: 0
+  countThreshold: 1
+  countWindowSec: 300
+  banDurationSec: 86400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-x-rewrite-url-bypass
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_x_rewrite_url_bypass
+spec:
+  displayName: X-Rewrite-URL ACL Bypass Probe
+  target: header
+  headerName: X-Rewrite-URL
+  matchType: prefix
+  patterns:
+  - /admin
+  - /internal
+  - /api/admin
+  - /.env
+  - /wp-admin
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: instant_ban
+  challengeDifficulty: 0
+  countThreshold: 1
+  countWindowSec: 300
+  banDurationSec: 86400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-xfh-host-header-injection
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_xfh_host_header_injection
+spec:
+  displayName: X-Forwarded-Host Poisoning & SSRF Probe
+  target: header
+  headerName: X-Forwarded-Host
+  matchType: regex
+  patterns:
+  - (?i)(?:@|\s|://|169\.254\.169\.254|metadata\.google\.internal|javascript:)
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: block_and_count
+  challengeDifficulty: 0
+  countThreshold: 2
+  countWindowSec: 300
+  banDurationSec: 14400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-range-header-dos
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_range_header_dos
+spec:
+  displayName: Excessive Byte-Range Header DoS
+  target: header
+  headerName: Range
+  matchType: regex
+  patterns:
+  - (?:,\s*\d*-\d*){10,}
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: block_and_count
+  challengeDifficulty: 0
+  countThreshold: 3
+  countWindowSec: 60
+  banDurationSec: 14400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-method-override-abuse
+  labels:
+    fairway.io/category: protocol
+  annotations:
+    fairway.io/id: rule_method_override_abuse
+spec:
+  displayName: X-HTTP-Method-Override Dangerous Verb Probe
+  target: header
+  headerName: X-HTTP-Method-Override
+  matchType: contains_ci
+  patterns:
+  - TRACE
+  - CONNECT
+  - DELETE
+  - PUT
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: block_and_count
+  challengeDifficulty: 0
+  countThreshold: 3
+  countWindowSec: 300
+  banDurationSec: 14400
+  enabled: true
+  dryRun: true
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayURLRule
+metadata:
+  name: rule-referer-injection
+  labels:
+    fairway.io/category: injection
+  annotations:
+    fairway.io/id: rule_referer_injection
+spec:
+  displayName: SQLi / XSS Payload in Referer Header
+  target: header
+  headerName: Referer
+  matchType: regex
+  patterns:
+  - (?i)(?:<script\b|\bunion\s+(?:all\s+)?select\b)
+  methods: []
+  includeHosts: []
+  excludeHosts: []
+  action: instant_ban
+  challengeDifficulty: 0
+  countThreshold: 1
+  countWindowSec: 300
+  banDurationSec: 86400
+  enabled: true
+  dryRun: false

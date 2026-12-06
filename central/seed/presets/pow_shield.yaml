@@ -1,15 +1,28 @@
-version: 1
-meta:
-  name: Compute Challenge — Scraper & Bot Protection
-  description: Issues browser Compute Challenges to headless browser frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
-  category: bots
-url_rules:
-  - id: preset_pow_headless_scrapers
-    name: Compute Challenge — Headless & Scraper Frameworks
-    category: bots
-    target: user_agent
-    match_type: contains_ci
-    patterns:
+apiVersion: fairway.io/v1alpha1
+kind: FairwayRuleSet
+metadata:
+  name: preset-pow-shield
+  labels:
+    fairway.io/category: bots
+  annotations:
+    fairway.io/display-name: "Compute Challenge \u2014 Scraper & Bot Protection"
+    fairway.io/description: Issues browser Compute Challenges to headless browser
+      frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
+spec:
+  urlRules:
+  - apiVersion: fairway.io/v1alpha1
+    kind: FairwayURLRule
+    metadata:
+      name: preset-pow-headless-scrapers
+      labels:
+        fairway.io/category: bots
+      annotations:
+        fairway.io/id: preset_pow_headless_scrapers
+    spec:
+      displayName: "Compute Challenge \u2014 Headless & Scraper Frameworks"
+      target: user_agent
+      matchType: contains_ci
+      patterns:
       - HeadlessChrome
       - Playwright
       - Puppeteer
@@ -21,25 +34,39 @@ url_rules:
       - GPTBot
       - Bytespider
       - ClaudeBot
-    methods: []
-    include_hosts: []
-    exclude_hosts: []
-    action: challenge
-    challenge_difficulty: 5
-    count_threshold: 3
-    count_window_sec: 300
-    ban_duration_sec: 14400
-    enabled: true
-    dry_run: true
-scenarios:
-  - id: http_pow_abuse
-    name: Repeated Compute Challenge Verification Failures
-    kind: pow_abuse
-    threshold: 10
-    window_sec: 60
-    distinct_paths: false
-    ignore_static_assets: false
-    action: ban
-    ban_duration_sec: 3600
-    enabled: true
-    dry_run: false
+      methods: []
+      includeHosts: []
+      excludeHosts: []
+      action: challenge
+      challengeDifficulty: 5
+      countThreshold: 3
+      countWindowSec: 300
+      banDurationSec: 14400
+      enabled: true
+      dryRun: true
+  scenarios:
+  - apiVersion: fairway.io/v1alpha1
+    kind: FairwayScenario
+    metadata:
+      name: http-pow-abuse
+      labels:
+        fairway.io/category: behavioral
+      annotations:
+        fairway.io/id: http_pow_abuse
+    spec:
+      displayName: Repeated Compute Challenge Verification Failures
+      kind: pow_abuse
+      groupBy: ip
+      metric: count
+      threshold: 10
+      windowSec: 60
+      distinctPaths: false
+      ignoreStaticAssets: false
+      includeHosts: []
+      excludeHosts: []
+      excludePaths: []
+      action: ban
+      challengeDifficulty: 0
+      banDurationSec: 3600
+      enabled: true
+      dryRun: false
