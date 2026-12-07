@@ -14,7 +14,7 @@
         <span class="font-mono text-base-content/80">{{ 'New Scenario' if is_new else sc.name }}</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight">{{ 'New Behavioral Scenario' if is_new else sc.name }}</h1>
+        <h1 class="text-lg font-semibold tracking-tight">{{ 'Create Behavioral Scenario' if is_new else sc.name }}</h1>
         {% if not is_new %}
           {% if sc.origin == 'custom' %}
           <span class="badge badge-xs badge-soft badge-primary">Custom</span>
