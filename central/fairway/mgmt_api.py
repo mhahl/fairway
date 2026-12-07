@@ -2095,7 +2095,7 @@ def api_update_settings():
 @require_api_token("settings:write")
 def api_rebuild_cache():
     cache = _ctx()["cache"]
-    cache.mark_all_dirty()
+    cache.mark_dirty()
     etag = cache.get_etag(rebuild=True)
     return jsonify({"rebuilt": True, "fleet_etag": etag})
 
