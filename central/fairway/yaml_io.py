@@ -23,7 +23,13 @@ from .feeds import (
     parse_auth_header,
     parse_geo_tokens,
 )
-from .models import Allowlist, Blocklist, PowPolicy, Scenario, Setting, URLRule
+from .models import Allowlist, Blocklist, Node, PowPolicy, Scenario, Setting, URLRule
+from .node_config import (
+    dump_node_config_json,
+    get_fleet_engine_config,
+    normalize_node_config,
+    parse_node_config_json,
+)
 
 CRD_API_VERSION = "fairway.io/v1alpha1"
 VALID_CRD_API_VERSIONS = {"fairway.io/v1alpha1", "fairway.io/v1"}
@@ -34,6 +40,7 @@ VALID_CRD_KINDS = {
     "FairwayPowPolicy",
     "FairwayPowConfig",
     "FairwayAllowlist",
+    "FairwayEngineConfig",
     "FairwayRuleSet",
     "List",
 }
@@ -544,6 +551,21 @@ def _crd_item_to_internal(doc: Mapping[str, Any], acc: dict[str, Any]) -> None:
         if "note" not in spec and annotations.get("fairway.io/note"):
             spec["note"] = str(annotations["fairway.io/note"]).strip()
         acc["allowlists"].append(spec)
+    elif kind == "FairwayEngineConfig":
+        node_name = str(spec.get("node_name") or "").strip()
+        meta_name = str(meta.get("name") or "").strip()
+        scope_val = str(spec.get("scope") or "").strip().lower()
+        cfg_obj = spec.get("config") if isinstance(spec.get("config"), Mapping) else spec
+        if scope_val == "fleet" or (not node_name and meta_name in ("", "default", "fleet")):
+            acc["fleet_engine_config"] = dict(cfg_obj)
+        else:
+            acc["node_configs"].append(
+                {
+                    "node_name": node_name or meta_name,
+                    "description": str(spec.get("description") or annotations.get("fairway.io/description") or "").strip(),
+                    "config": dict(cfg_obj),
+                }
+            )
     elif kind == "FairwayRuleSet":
         meta_out: dict[str, Any] = {}
         pack_name = (
@@ -605,6 +627,7 @@ def _empty_internal_doc() -> dict[str, Any]:
         "scenarios": [],
         "pow_policies": [],
         "allowlists": [],
+        "node_configs": [],
     }
 
 
@@ -878,6 +901,24 @@ def _validate_data(data: Any) -> dict:
         ipaddress.ip_network(str(al["cidr"]).strip(), strict=False)
         if al.get("kind", "allow") not in VALID_ALLOWLIST_KINDS:
             raise ValueError(f"Invalid allowlist kind: {al.get('kind')}")
+
+    if "fleet_engine_config" in data and data["fleet_engine_config"] is not None:
+        data["fleet_engine_config"] = normalize_node_config(
+            data["fleet_engine_config"], is_fleet=True
+        )
+
+    validated_node_cfgs: list[dict[str, Any]] = []
+    for nc in data.get("node_configs", []) or []:
+        if not isinstance(nc, dict) or not str(nc.get("node_name") or "").strip():
+            raise ValueError("Each node_configs entry must include node_name")
+        validated_node_cfgs.append(
+            {
+                "node_name": str(nc["node_name"]).strip(),
+                "description": str(nc.get("description") or "").strip()[:255],
+                "config": normalize_node_config(nc.get("config") or {}, is_fleet=False),
+            }
+        )
+    data["node_configs"] = validated_node_cfgs
 
     return data
 
@@ -1278,6 +1319,29 @@ def _apply_validated_data(
         )
         counts["allowlists"] += 1
 
+    if "engine_configs" in active:
+        if "fleet_engine_config" in data and data["fleet_engine_config"] is not None:
+            f_stmt = db.upsert(Setting).values(
+                key="fleet_engine_config",
+                value=dump_node_config_json(data["fleet_engine_config"]),
+            )
+            session.execute(
+                f_stmt.on_conflict_do_update(
+                    index_elements=[Setting.key],
+                    set_={"value": f_stmt.excluded.value},
+                )
+            )
+            counts["engine_configs"] = counts.get("engine_configs", 0) + 1
+        for nc in data.get("node_configs", []):
+            existing_node = session.scalar(
+                select(Node).where(Node.name == nc["node_name"])
+            )
+            if existing_node is not None:
+                existing_node.config_json = dump_node_config_json(nc["config"])
+                if nc.get("description"):
+                    existing_node.description = nc["description"]
+                counts["engine_configs"] = counts.get("engine_configs", 0) + 1
+
 
 def import_yaml(
     db,
@@ -1296,11 +1360,20 @@ def import_yaml(
         "scenarios": 0,
         "allowlists": 0,
         "pow_policies": 0,
+        "engine_configs": 0,
     }
     active = (
         sections
         if sections is not None
-        else {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies", "pow"}
+        else {
+            "blocklists",
+            "url_rules",
+            "scenarios",
+            "allowlists",
+            "pow_policies",
+            "pow",
+            "engine_configs",
+        }
     )
 
     with db.fairway_tx() as session:
@@ -1636,6 +1709,42 @@ def export_rules_yaml(db) -> str:
     return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=False)
 
 
+def export_engine_configs_yaml(db) -> str:
+    """Export fleet engine defaults and per-node overrides as FairwayEngineConfig CRDs."""
+    fleet_cfg = get_fleet_engine_config(db)
+    docs: list[dict[str, Any]] = []
+    if fleet_cfg:
+        docs.append(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayEngineConfig",
+                "metadata": {"name": "default"},
+                "spec": {"scope": "fleet", "config": fleet_cfg},
+            }
+        )
+    with db.fairway_session() as session:
+        nodes = session.scalars(select(Node).order_by(Node.name)).all()
+    for n in nodes:
+        ncfg = parse_node_config_json(n.config_json)
+        desc = (n.description or "").strip()
+        if not ncfg and not desc:
+            continue
+        spec: dict[str, Any] = {"nodeName": n.name, "config": ncfg}
+        if desc:
+            spec["description"] = desc
+        docs.append(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayEngineConfig",
+                "metadata": {"name": _k8s_dns_name(f"node-{n.name}")},
+                "spec": spec,
+            }
+        )
+    if not docs:
+        return ""
+    return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=False)
+
+
 def export_yaml(db, *, include_secrets: bool = False) -> str:
     """Export all config as multi-document Kubernetes CRD YAML (FairwayURLRule, FairwayScenario, etc.)."""
     s = db.get_all_settings()
@@ -1689,6 +1798,34 @@ def export_yaml(db, *, include_secrets: bool = False) -> str:
                 },
             }
         )
+    fleet_cfg = get_fleet_engine_config(db)
+    if fleet_cfg:
+        docs.append(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayEngineConfig",
+                "metadata": {"name": "default"},
+                "spec": {"scope": "fleet", "config": fleet_cfg},
+            }
+        )
+    with db.fairway_session() as session:
+        node_rows = session.scalars(select(Node).order_by(Node.name)).all()
+    for n in node_rows:
+        ncfg = parse_node_config_json(n.config_json)
+        desc = (n.description or "").strip()
+        if not ncfg and not desc:
+            continue
+        spec: dict[str, Any] = {"nodeName": n.name, "config": ncfg}
+        if desc:
+            spec["description"] = desc
+        docs.append(
+            {
+                "apiVersion": CRD_API_VERSION,
+                "kind": "FairwayEngineConfig",
+                "metadata": {"name": _k8s_dns_name(f"node-{n.name}")},
+                "spec": spec,
+            }
+        )
     return yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=False)
 
 
@@ -1704,7 +1841,14 @@ def validate_yaml_diff(
     active = (
         sections
         if sections is not None
-        else {"blocklists", "url_rules", "scenarios", "allowlists", "pow_policies"}
+        else {
+            "blocklists",
+            "url_rules",
+            "scenarios",
+            "allowlists",
+            "pow_policies",
+            "engine_configs",
+        }
     )
 
     summary: dict[str, Any] = {}
@@ -1756,6 +1900,16 @@ def validate_yaml_diff(
                 "added": len(incoming - existing),
                 "updated": len(incoming & existing),
                 "removed": len(existing - incoming) if replace else 0,
+            }
+        if "engine_configs" in active:
+            existing_nodes = set(session.scalars(select(Node.name)).all())
+            incoming_nodes = {str(nc["node_name"]) for nc in data.get("node_configs", [])}
+            has_fleet = int("fleet_engine_config" in data and data["fleet_engine_config"] is not None)
+            summary["engine_configs"] = {
+                "total": len(incoming_nodes) + has_fleet,
+                "fleet_updated": bool(has_fleet),
+                "matched_nodes": len(incoming_nodes & existing_nodes),
+                "unknown_nodes": sorted(incoming_nodes - existing_nodes),
             }
     return summary
 

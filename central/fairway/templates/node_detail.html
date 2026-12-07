@@ -1,0 +1,457 @@
+{% extends 'base.html' %}
+{% from 'partials/_icons.html' import icon %}
+
+{% block content %}
+{% set cfg = node.config or {} %}
+{% set fcfg = fleet_engine_cfg or {} %}
+<div class="space-y-5">
+  <!-- Breadcrumb & Header -->
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="space-y-1.5">
+      <div class="flex items-center gap-1.5 text-xs text-base-content/55">
+        <a href="{{ url_for('ui.nodes') }}" class="hover:text-primary transition-colors">Security Engines</a>
+        <span>/</span>
+        <span class="font-mono text-base-content/80">{{ node.name }}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-lg font-semibold font-mono tracking-tight">{{ node.name }}</h1>
+        {% if node.health == 'online' %}
+          <span class="badge badge-sm badge-soft badge-success gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span> Online
+          </span>
+        {% elif node.health == 'stale' %}
+          <span class="badge badge-sm badge-soft badge-warning">Stale</span>
+        {% elif node.health == 'offline' %}
+          <span class="badge badge-sm badge-soft badge-error">Offline</span>
+        {% elif node.health == 'pending' %}
+          <span class="badge badge-sm badge-soft badge-info">Pending Approval</span>
+        {% else %}
+          <span class="badge badge-sm badge-ghost text-base-content/65">Revoked</span>
+        {% endif %}
+
+        {% if node.sync_state == 'synced' %}
+          <span class="badge badge-xs badge-soft badge-success font-mono" title="Fleet ETag: {{ fleet_etag }}">Rules: Synced</span>
+        {% elif node.sync_state == 'lagging' %}
+          <span class="badge badge-xs badge-soft badge-warning font-mono" title="Node {{ node.synced_etag }} vs Fleet {{ fleet_etag }}">Rules: Lagging</span>
+        {% else %}
+          <span class="badge badge-xs badge-ghost font-mono">Rules: Initial</span>
+        {% endif %}
+
+        {% if node.config_sync_state == 'synced' %}
+          <span class="badge badge-xs badge-soft badge-success font-mono" title="Config ETag: {{ node.config_etag }}">Config: Synced</span>
+        {% elif node.config_sync_state == 'pending' %}
+          <span class="badge badge-xs badge-soft badge-warning font-mono" title="Synced {{ node.synced_config_etag }} vs Target {{ node.config_etag }}">Config: Pending</span>
+        {% else %}
+          <span class="badge badge-xs badge-ghost font-mono" title="Target Config ETag: {{ node.config_etag }}">Config: Initial</span>
+        {% endif %}
+      </div>
+      {% if node.description %}
+      <p class="text-xs text-base-content/65">{{ node.description }}</p>
+      {% endif %}
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1.5">
+        {{ icon('terminal', 'w-3.5 h-3.5') }} Access Logs
+      </a>
+      <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1.5">
+        {{ icon('alert', 'w-3.5 h-3.5') }} Alerts
+      </a>
+
+      {% if node.status in ('pending', 'revoked') %}
+      <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <input type="hidden" name="status" value="active">
+        <button type="submit" class="btn btn-xs btn-success btn-soft">
+          {{ 'Approve Engine' if node.status == 'pending' else 'Re-activate' }}
+        </button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline" onsubmit="return confirm('Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <input type="hidden" name="status" value="revoked">
+        <button type="submit" class="btn btn-xs btn-warning btn-soft">Revoke</button>
+      </form>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="inline" onsubmit="return confirm('Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Rotate Key</button>
+      </form>
+
+      <form method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="inline" onsubmit="return confirm('Reset lifetime telemetry counters for {{ node.name }}?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Reset Counters</button>
+      </form>
+
+      <form method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="inline" onsubmit="return confirm('Permanently delete security engine {{ node.name }}?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <button type="submit" class="btn btn-xs btn-error btn-soft">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Feedback Banner -->
+  {% if error_notice %}
+  <div class="alert alert-error alert-soft text-xs py-2.5">
+    <span>{{ error_notice }}</span>
+  </div>
+  {% elif saved_notice %}
+  <div class="alert alert-success alert-soft text-xs py-2.5">
+    <span>
+      {% if saved_notice == 'config' %}Engine configuration saved — Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
+      {% elif saved_notice == 'reset' %}All per-engine configuration overrides cleared (inheriting Fleet Defaults &amp; node env vars).
+      {% elif saved_notice == 'counters' %}Telemetry counters reset.
+      {% elif saved_notice == 'key_rotated' %}Engine API key invalidated — node will re-enroll on next sync.
+      {% elif saved_notice == 'status_active' %}Engine marked active.
+      {% elif saved_notice == 'status_revoked' %}Engine revoked.
+      {% else %}Saved.{% endif %}
+    </span>
+  </div>
+  {% endif %}
+
+  <!-- Tabs -->
+  <div class="flex items-center justify-between border-b border-base-content/10">
+    <div role="tablist" class="tabs tabs-border">
+      <a
+        role="tab"
+        href="{{ url_for('ui.node_detail', node_id=node.id, tab='overview') }}"
+        class="tab text-xs font-medium {{ 'tab-active text-primary' if active_tab == 'overview' else 'text-base-content/65' }}"
+      >Overview &amp; Telemetry</a>
+      <a
+        role="tab"
+        href="{{ url_for('ui.node_detail', node_id=node.id, tab='config') }}"
+        class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if active_tab == 'config' else 'text-base-content/65' }}"
+      >
+        Configuration
+        {% if node.has_custom_config %}
+        <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+        {% endif %}
+      </a>
+    </div>
+    <a href="{{ url_for('ui.settings') }}#engine-fleet-defaults" class="text-[11px] text-primary hover:underline pb-2">
+      Edit Fleet Defaults &rarr;
+    </a>
+  </div>
+
+  {% if active_tab == 'overview' %}
+  <!-- OVERVIEW TAB -->
+  <div class="space-y-5">
+    <!-- KPI Strip -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/55">24h Requests</div>
+        <div class="mt-1 text-xl font-semibold font-mono tabular-nums">{{ reqs_24h|fmt_num }}</div>
+        <div class="text-[11px] font-mono tabular-nums text-base-content/50 mt-0.5">Lifetime: {{ node.total_requests|fmt_num }}</div>
+      </div>
+      <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/55">24h Blocked</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span class="text-xl font-semibold font-mono tabular-nums text-error">{{ blocked_24h|fmt_num }}</span>
+          <span class="text-xs font-mono tabular-nums text-base-content/55">({{ block_rate_24h }}%)</span>
+        </div>
+        <div class="text-[11px] font-mono tabular-nums text-base-content/50 mt-0.5">Lifetime: {{ node.total_blocked|fmt_num }}</div>
+      </div>
+      <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/55">Challenges Issued</div>
+        <div class="mt-1 text-xl font-semibold font-mono tabular-nums text-info">{{ node.total_challenged|fmt_num }}</div>
+        <div class="text-[11px] text-base-content/50 mt-0.5">Lifetime PoW challenges</div>
+      </div>
+      <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
+        <div class="text-[11px] uppercase tracking-wider text-base-content/55">Dropped Events</div>
+        <div class="mt-1 text-xl font-semibold font-mono tabular-nums {{ 'text-warning' if node.total_dropped > 0 else 'text-base-content/80' }}">{{ node.total_dropped|fmt_num }}</div>
+        <div class="text-[11px] text-base-content/50 mt-0.5">Edge queue overflow</div>
+      </div>
+    </div>
+
+    <!-- 24h Traffic & Block Sparkline -->
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">24h Traffic &amp; Blocks</h2>
+          <p class="text-xs text-base-content/55">Hourly access log volume reported by <code class="font-mono">{{ node.name }}</code>.</p>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-base-content/60">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-primary/45"></span> Total</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-error/80"></span> Blocked</span>
+        </div>
+      </div>
+      <div class="h-28 flex items-end gap-1 pt-2">
+        {% for b in sparkline_buckets %}
+        <div
+          class="flex-1 h-full flex flex-col justify-end relative group"
+          title="{{ b.label }} — {{ b.reqs|fmt_num }} reqs ({{ b.blocked|fmt_num }} blocked)"
+        >
+          <div class="w-full rounded-t bg-primary/35 group-hover:bg-primary/55 transition-colors relative overflow-hidden" style="height: {{ b.req_pct }}%; min-height: {{ '2px' if b.reqs == 0 else '4px' }};">
+            {% if b.blocked > 0 %}
+            <div class="absolute bottom-0 inset-x-0 bg-error/85" style="height: {{ ((b.blocked / b.reqs) * 100)|round if b.reqs > 0 else 0 }}%; min-height: 2px;"></div>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="flex justify-between text-[10px] font-mono text-base-content/45">
+        <span>{{ sparkline_buckets[0].label if sparkline_buckets else '' }}</span>
+        <span>{{ sparkline_buckets[12].label if sparkline_buckets|length > 12 else '' }}</span>
+        <span>{{ sparkline_buckets[-1].label if sparkline_buckets else '' }}</span>
+      </div>
+    </section>
+
+    <!-- Metadata + Top Hosts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+        <h2 class="text-sm font-semibold">Engine Metadata &amp; Sync</h2>
+        <dl class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+          <div>
+            <dt class="text-base-content/50">Node ID</dt>
+            <dd class="font-mono text-base-content/85 mt-0.5 flex items-center gap-1.5">
+              <span class="break-all">{{ node.id }}</span>
+              <button type="button" data-copy="{{ node.id }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-[10px]">Copy</button>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-base-content/50">Versions</dt>
+            <dd class="font-mono mt-0.5">caddy {{ node.caddy_version or '?' }} · fairway {{ node.plugin_version or '?' }}</dd>
+          </div>
+          <div>
+            <dt class="text-base-content/50">Last Heartbeat</dt>
+            <dd class="font-mono mt-0.5" title="{{ node.last_seen|fmt_utc }}">{{ node.last_seen|fmt_ts }}</dd>
+          </div>
+          <div>
+            <dt class="text-base-content/50">Enrolled</dt>
+            <dd class="font-mono mt-0.5" title="{{ node.created_at|fmt_utc }}">{{ node.created_at|fmt_ts }}</dd>
+          </div>
+          <div>
+            <dt class="text-base-content/50">Ruleset ETag</dt>
+            <dd class="font-mono mt-0.5">{{ node.synced_etag or '—' }} <span class="text-base-content/45">(fleet {{ fleet_etag or '—' }})</span></dd>
+          </div>
+          <div>
+            <dt class="text-base-content/50">Config ETag</dt>
+            <dd class="font-mono mt-0.5">{{ node.synced_config_etag or '—' }} <span class="text-base-content/45">(target {{ node.config_etag }})</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold">Top Targeted Hosts (24h)</h2>
+          <a href="{{ url_for('ui.logs', node=node.name) }}" class="text-xs text-primary hover:underline">All logs &rarr;</a>
+        </div>
+        {% if top_hosts %}
+        <div class="overflow-x-auto">
+          <table class="table table-xs w-full">
+            <thead>
+              <tr class="text-[11px] text-base-content/55 border-b border-base-content/10">
+                <th>Host</th>
+                <th class="text-right">Requests</th>
+                <th class="text-right">Blocked</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-base-content/5 font-mono text-xs">
+              {% for h in top_hosts %}
+              <tr>
+                <td class="truncate max-w-[220px]">
+                  <a href="{{ url_for('ui.logs', node=node.name, host=h.host) }}" class="hover:text-primary hover:underline">{{ h.host }}</a>
+                </td>
+                <td class="text-right tabular-nums">{{ h.reqs|fmt_num }}</td>
+                <td class="text-right tabular-nums {{ 'text-error' if h.blocked > 0 else 'text-base-content/45' }}">{{ h.blocked|fmt_num }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-base-content/55 py-6 text-center">No host traffic recorded in the last 24 hours.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <!-- Recent Alerts -->
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Recent Alerts</h2>
+        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="text-xs text-primary hover:underline">View all alerts &rarr;</a>
+      </div>
+      {% if recent_alerts %}
+      <div class="overflow-x-auto">
+        <table class="table table-xs w-full">
+          <thead>
+            <tr class="text-[11px] text-base-content/55 border-b border-base-content/10">
+              <th>Time</th>
+              <th>IP</th>
+              <th>Scenario / Rule</th>
+              <th>Host</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-base-content/5 text-xs">
+            {% for a in recent_alerts %}
+            <tr>
+              <td class="font-mono tabular-nums text-base-content/65 whitespace-nowrap" title="{{ a.created_at|fmt_utc }}">{{ a.created_at|fmt_ts }}</td>
+              <td class="font-mono">{{ a.ip }}{% if a.country %} <span class="text-base-content/50">({{ a.country }})</span>{% endif %}</td>
+              <td class="font-mono">
+                {% if a.scenario_url %}
+                <a href="{{ a.scenario_url }}" class="text-primary hover:underline">{{ a.scenario_title or a.scenario }}</a>
+                {% else %}
+                {{ a.scenario }}
+                {% endif %}
+              </td>
+              <td class="font-mono text-base-content/70">{{ a.host or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-xs text-base-content/55 py-4 text-center">No alerts recorded for this security engine.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% else %}
+  <!-- CONFIGURATION TAB -->
+  <form method="post" action="{{ url_for('ui.save_node_config', node_id=node.id) }}" class="space-y-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <!-- 1. Identity & Enforcement -->
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold">Identity &amp; Enforcement</h2>
+        <p class="text-xs text-base-content/55">Leave any field on <strong>Inherit</strong> to fall back to Fleet Defaults, then the Caddy node's <code class="font-mono">FAIRWAY_*</code> environment variables.</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+        <div class="md:col-span-2 lg:col-span-4">
+          <label for="cfg-description" class="text-base-content/65 font-medium">Engine Description / Notes</label>
+          <input id="cfg-description" type="text" name="description" value="{{ node.description }}" maxlength="255" placeholder="e.g. Production EU edge proxy fronting api.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        </div>
+
+        <div>
+          <label for="cfg-dry-run" class="text-base-content/65 font-medium">Dry Run Mode</label>
+          <select id="cfg-dry-run" name="dry_run" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'dry_run' not in cfg }}>Inherit ({{ ('Fleet: ' ~ ('ON' if fcfg.dry_run else 'OFF')) if 'dry_run' in fcfg else 'Node env' }})</option>
+            <option value="true" {{ 'selected' if cfg.get('dry_run') is sameas true }}>Enabled (log only)</option>
+            <option value="false" {{ 'selected' if cfg.get('dry_run') is sameas false }}>Disabled (enforce)</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="cfg-block-mode" class="text-base-content/65 font-medium">Block Response Mode</label>
+          <select id="cfg-block-mode" name="block_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'block_mode' not in cfg }}>Inherit ({{ ('Fleet: ' ~ fcfg.block_mode) if 'block_mode' in fcfg else 'Node env' }})</option>
+            {% for bm in valid_block_modes %}
+            <option value="{{ bm }}" {{ 'selected' if cfg.get('block_mode') == bm }}>{{ bm }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="cfg-block-status" class="text-base-content/65 font-medium">Block HTTP Status (400–599)</label>
+          <input id="cfg-block-status" type="number" name="block_status" min="400" max="599" value="{{ cfg.block_status if 'block_status' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ fcfg.block_status) if 'block_status' in fcfg else 'Inherit (403)' }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+
+        <div>
+          <label for="cfg-log-static" class="text-base-content/65 font-medium">Log Static Assets</label>
+          <select id="cfg-log-static" name="log_static_assets" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'log_static_assets' not in cfg }}>Inherit ({{ ('Fleet: ' ~ ('ON' if fcfg.log_static_assets else 'OFF')) if 'log_static_assets' in fcfg else 'Node env' }})</option>
+            <option value="true" {{ 'selected' if cfg.get('log_static_assets') is sameas true }}>Enabled</option>
+            <option value="false" {{ 'selected' if cfg.get('log_static_assets') is sameas false }}>Disabled (skip routine static)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Bypass & Ignore URLs -->
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold">Bypass &amp; Ignore URLs</h2>
+          <p class="text-xs text-base-content/55">One pattern per line. Supports exact paths (<code class="font-mono">/healthz</code>) and wildcards (<code class="font-mono">/api/internal/*</code>, <code class="font-mono">*.internal.local</code>). By default, these merge with Fleet Defaults.</p>
+        </div>
+        <label class="label cursor-pointer gap-2 py-0">
+          <input type="checkbox" name="replace_fleet_lists" value="1" class="checkbox checkbox-xs" {{ 'checked' if cfg.get('replace_fleet_lists') }}>
+          <span class="text-xs font-medium">Replace Fleet Default lists (do not merge)</span>
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+        <div class="space-y-1.5">
+          <label for="cfg-bypass-paths" class="font-medium text-base-content/75">Bypass Paths <span class="text-base-content/45 font-normal">(skip enforcement &amp; logging)</span></label>
+          <textarea id="cfg-bypass-paths" name="bypass_paths" rows="5" placeholder="/healthz&#10;/metrics&#10;/webhooks/*" class="textarea textarea-sm w-full bg-base-200 border border-base-content/10 font-mono text-xs">{{ (cfg.get('bypass_paths') or [])|join('\n') }}</textarea>
+          {% if fcfg.get('bypass_paths') and not cfg.get('replace_fleet_lists') %}
+          <p class="text-[11px] text-base-content/50 font-mono">Inherited from Fleet: {{ fcfg.bypass_paths|join(', ') }}</p>
+          {% endif %}
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="cfg-ignore-log-paths" class="font-medium text-base-content/75">Ignore Log Paths <span class="text-base-content/45 font-normal">(enforce, suppress allow logs)</span></label>
+          <textarea id="cfg-ignore-log-paths" name="ignore_log_paths" rows="5" placeholder="/api/ping&#10;/live/heartbeat/*" class="textarea textarea-sm w-full bg-base-200 border border-base-content/10 font-mono text-xs">{{ (cfg.get('ignore_log_paths') or [])|join('\n') }}</textarea>
+          {% if fcfg.get('ignore_log_paths') and not cfg.get('replace_fleet_lists') %}
+          <p class="text-[11px] text-base-content/50 font-mono">Inherited from Fleet: {{ fcfg.ignore_log_paths|join(', ') }}</p>
+          {% endif %}
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="cfg-bypass-hosts" class="font-medium text-base-content/75">Bypass Hosts <span class="text-base-content/45 font-normal">(skip enforcement &amp; logging)</span></label>
+          <textarea id="cfg-bypass-hosts" name="bypass_hosts" rows="5" placeholder="internal.example.com&#10;*.corp.local" class="textarea textarea-sm w-full bg-base-200 border border-base-content/10 font-mono text-xs">{{ (cfg.get('bypass_hosts') or [])|join('\n') }}</textarea>
+          {% if fcfg.get('bypass_hosts') and not cfg.get('replace_fleet_lists') %}
+          <p class="text-[11px] text-base-content/50 font-mono">Inherited from Fleet: {{ fcfg.bypass_hosts|join(', ') }}</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Access Logging & Sync Tuning -->
+    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold">Access Logging &amp; Sync Tuning</h2>
+        <p class="text-xs text-base-content/55">Control routine <code class="font-mono">2xx/3xx allow</code> log sampling and edge batching intervals. Security blocks, challenges, rule matches, and <code class="font-mono">4xx/5xx</code> errors are always logged at 100%.</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+        <div>
+          <label for="cfg-sample-rate" class="text-base-content/65 font-medium">Allow Log Sample Rate (%)</label>
+          <input id="cfg-sample-rate" type="number" name="allow_log_sample_rate" min="0" max="100" step="1" value="{{ (cfg.allow_log_sample_rate * 100)|round(2) if 'allow_log_sample_rate' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ ((fcfg.allow_log_sample_rate * 100)|round(2)) ~ '%') if 'allow_log_sample_rate' in fcfg else 'Inherit (100%)' }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="cfg-sync-int" class="text-base-content/65 font-medium">Sync Interval (5–300s)</label>
+          <input id="cfg-sync-int" type="number" name="sync_interval_sec" min="5" max="300" value="{{ cfg.sync_interval_sec if 'sync_interval_sec' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ fcfg.sync_interval_sec ~ 's') if 'sync_interval_sec' in fcfg else 'Inherit (15s)' }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="cfg-flush-int" class="text-base-content/65 font-medium">Flush Interval (1–60s)</label>
+          <input id="cfg-flush-int" type="number" name="flush_interval_sec" min="1" max="60" value="{{ cfg.flush_interval_sec if 'flush_interval_sec' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ fcfg.flush_interval_sec ~ 's') if 'flush_interval_sec' in fcfg else 'Inherit (5s)' }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="cfg-batch-max" class="text-base-content/65 font-medium">Event Batch Max (50–1000)</label>
+          <input id="cfg-batch-max" type="number" name="event_batch_max" min="50" max="1000" value="{{ cfg.event_batch_max if 'event_batch_max' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ fcfg.event_batch_max) if 'event_batch_max' in fcfg else 'Inherit (250)' }}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-content/10">
+        <button type="submit" class="btn btn-sm btn-primary">Save Engine Configuration</button>
+        <button
+          type="submit"
+          formaction="{{ url_for('ui.reset_node_config', node_id=node.id) }}"
+          onclick="return confirm('Clear all per-engine overrides for {{ node.name }}?');"
+          class="btn btn-sm btn-ghost border border-base-content/15"
+        >Reset All Overrides</button>
+      </div>
+    </section>
+
+    <!-- Effective Config JSON Preview -->
+    <details class="bg-base-100 border border-base-content/10 rounded-xl p-4">
+      <summary class="text-xs font-semibold cursor-pointer flex items-center justify-between">
+        <span>Effective Config Payload (Delivered to Caddy)</span>
+        <span class="font-mono text-[11px] text-base-content/55">ETag: {{ node.config_etag }} · Node synced: {{ node.synced_config_etag or 'none' }}</span>
+      </summary>
+      <pre class="mt-3 p-3 rounded-lg bg-base-200 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code>{{ effective_config_json }}</code></pre>
+    </details>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

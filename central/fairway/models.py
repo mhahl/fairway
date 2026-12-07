@@ -27,6 +27,9 @@ class Node(FairwayBase):
     total_requests: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     total_dropped: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     synced_etag: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    config_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    synced_config_etag: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     offline_notified: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 

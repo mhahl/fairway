@@ -38,6 +38,7 @@ type App struct {
 	creds   *Credentials
 
 	state              atomic.Pointer[MatcherState]
+	runtimeCfg         atomic.Pointer[RuntimeNodeConfig]
 	localBans          *localBanCache
 	rateLimiter        *edgeRateLimiter
 	powReplay          *powReplayCache
@@ -86,8 +87,9 @@ func (a *App) Provision(ctx caddy.Context) error {
 	a.priorityEventsCh = make(chan AccessEvent, priorityEventQueueCapacity)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 
-	// Load last persisted policy snapshot immediately so restarts stay protected even if central is down.
+	// Load last persisted policy snapshot and node config immediately so restarts stay protected even if central is down.
 	a.loadCachedState()
+	a.loadCachedNodeConfig()
 
 	if a.cfg.CentralURL != "" {
 		if err := ValidateCentralURL(a.cfg.CentralURL, a.cfg.AllowInsecureHTTP); err != nil {
@@ -288,6 +290,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	if a.cfg.CentralURL != "" {
 		a.ensureStarted()
 	}
+
+	host := normalizeHost(r.Host)
+	runtimeCfg := a.runtimeCfg.Load()
+	if runtimeCfg != nil && runtimeCfg.ShouldBypass(host, r.URL.Path) {
+		return next.ServeHTTP(w, r)
+	}
+
 	a.requestsDelta.Add(1)
 
 	state := a.state.Load()
@@ -297,13 +306,13 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 		clientIPStr = clientIP.String()
 	}
 
+	effCfg := a.effectiveConfig()
 	allowlisted := state != nil && clientIP.IsValid() && state.IsAllowlisted(clientIP)
-	effectiveDryRun := a.cfg.DryRun || m.DryRun
+	effectiveDryRun := effCfg.DryRun || m.DryRun
 
 	action := "allow"
 	matchedRuleID := ""
 	nowUnix := time.Now().Unix()
-	host := normalizeHost(r.Host)
 	ua := r.UserAgent()
 	evHost := truncateString(host, maxEventHostLen)
 	evPath := truncateString(r.URL.Path, maxEventPathLen)
@@ -320,7 +329,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 			}
 			if !effectiveDryRun {
 				refID := newRefID()
-				writeBlockResponse(w, r, a.cfg.BlockMode, a.cfg.BlockStatus, refID)
+				writeBlockResponse(w, r, effCfg.BlockMode, effCfg.BlockStatus, refID)
 				a.blockedDelta.Add(1)
 				a.enqueueEvent(AccessEvent{
 					Ts:        nowUnix,
@@ -329,7 +338,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 					Method:    r.Method,
 					Path:      evPath,
 					Query:     evQuery,
-					Status:    a.cfg.BlockStatus,
+					Status:    effCfg.BlockStatus,
 					LatencyMs: 0,
 					UA:        evUA,
 					RuleID:    banRuleID,
@@ -375,14 +384,14 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 							a.localBans.Add(clientIP, nowUnix)
 						}
 						refID := newRefID()
-						blockStatus := a.cfg.BlockStatus
+						blockStatus := effCfg.BlockStatus
 						if rule.BlockStatus >= 400 && rule.BlockStatus <= 599 {
 							blockStatus = rule.BlockStatus
 						}
 						if blockStatus < 400 || blockStatus > 599 {
 							blockStatus = http.StatusForbidden
 						}
-						writeBlockResponse(w, r, a.cfg.BlockMode, blockStatus, refID)
+						writeBlockResponse(w, r, effCfg.BlockMode, blockStatus, refID)
 						a.blockedDelta.Add(1)
 						a.enqueueEvent(AccessEvent{
 							Ts:        nowUnix,
@@ -557,11 +566,17 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 		}
 	}
 
-	shouldLog := a.cfg.LogStaticAssets ||
-		action != "allow" ||
-		matchedRuleID != "" ||
-		status >= 400 ||
-		!isStaticAssetPath(r.URL.Path)
+	isRoutineAllow := action == "allow" && matchedRuleID == "" && status < 400
+	shouldLog := true
+	if isRoutineAllow {
+		if runtimeCfg != nil && runtimeCfg.ShouldIgnoreLog(r.URL.Path) {
+			shouldLog = false
+		} else if !effCfg.LogStaticAssets && isStaticAssetPath(r.URL.Path) {
+			shouldLog = false
+		} else if !shouldSampleAllow(effCfg.AllowLogSampleRate) {
+			shouldLog = false
+		}
+	}
 	if shouldLog {
 		a.enqueueEvent(AccessEvent{
 			Ts:        nowUnix,

@@ -171,14 +171,22 @@ func (a *App) enqueueEvent(ev AccessEvent) {
 }
 
 func (a *App) runFlusher(ctx context.Context) {
-	interval := a.cfg.FlushInterval
-	if interval <= 0 {
-		interval = 5 * time.Second
-	}
+	eff := a.effectiveConfig()
+	interval := eff.FlushInterval
+	batchLimit := eff.EventBatchMax
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	batch := make([]AccessEvent, 0, eventBatchMax)
+	refreshLimits := func() {
+		nextEff := a.effectiveConfig()
+		batchLimit = nextEff.EventBatchMax
+		if nextEff.FlushInterval != interval && nextEff.FlushInterval > 0 {
+			interval = nextEff.FlushInterval
+			ticker.Reset(interval)
+		}
+	}
+
+	batch := make([]AccessEvent, 0, batchLimit)
 	flush := func(flushCtx context.Context) error {
 		if len(batch) == 0 {
 			return nil
@@ -214,8 +222,9 @@ func (a *App) runFlusher(ctx context.Context) {
 			select {
 			case ev := <-a.priorityEventsCh:
 				batch = append(batch, ev)
-				if len(batch) >= eventBatchMax {
+				if len(batch) >= batchLimit {
 					_ = flush(ctx)
+					refreshLimits()
 				}
 				continue
 			default:
@@ -237,7 +246,7 @@ func (a *App) runFlusher(ctx context.Context) {
 					break
 				}
 				batch = append(batch, ev)
-				if len(batch) >= eventBatchMax {
+				if len(batch) >= batchLimit {
 					if err := flush(drainCtx); err != nil {
 						return
 					}
@@ -247,16 +256,19 @@ func (a *App) runFlusher(ctx context.Context) {
 			return
 		case ev := <-a.priorityEventsCh:
 			batch = append(batch, ev)
-			if len(batch) >= eventBatchMax {
+			if len(batch) >= batchLimit {
 				_ = flush(ctx)
+				refreshLimits()
 			}
 		case ev := <-a.eventsCh:
 			batch = append(batch, ev)
-			if len(batch) >= eventBatchMax {
+			if len(batch) >= batchLimit {
 				_ = flush(ctx)
+				refreshLimits()
 			}
 		case <-ticker.C:
 			_ = flush(ctx)
+			refreshLimits()
 		}
 	}
 }

@@ -207,6 +207,15 @@ class DatabaseManager:
                 conn, "nodes", "total_challenged", "BIGINT NOT NULL DEFAULT 0"
             )
             self._ensure_column(
+                conn, "nodes", "description", "TEXT NOT NULL DEFAULT ''"
+            )
+            self._ensure_column(
+                conn, "nodes", "config_json", "TEXT NOT NULL DEFAULT '{}'"
+            )
+            self._ensure_column(
+                conn, "nodes", "synced_config_etag", "TEXT NOT NULL DEFAULT ''"
+            )
+            self._ensure_column(
                 conn, "blocklists", "action", "TEXT NOT NULL DEFAULT 'ban'"
             )
             self._ensure_column(
@@ -313,6 +322,7 @@ class DatabaseManager:
                 "alert_retention_days": "30",
                 "cloudflare_auto_sync": "false",
                 "cloudflare_last_synced": "0",
+                "fleet_engine_config": "{}",
                 "notify_on_ban": "false",
                 "notify_on_node_offline": "false",
                 "notify_on_feed_error": "false",

@@ -38,8 +38,17 @@ from .models import (
     Scenario,
     URLRule,
 )
+from .node_config import (
+    compute_config_etag,
+    dump_node_config_json,
+    get_fleet_engine_config,
+    normalize_node_config,
+    parse_node_config_json,
+    resolve_effective_node_config,
+)
 from .yaml_io import (
     export_blocklists_yaml,
+    export_engine_configs_yaml,
     export_pow_yaml,
     export_rules_yaml,
     export_yaml,
@@ -93,6 +102,7 @@ EDITABLE_SETTINGS_ALLOWLIST = frozenset(
         "telegram_chat_id",
         "notify_on_ban",
         "notify_on_node_offline",
+        "fleet_engine_config",
     }
 )
 RANGE_SECONDS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
@@ -474,9 +484,13 @@ def _serialize_node(
     overlay: dict[str, dict[str, Any]],
     fleet_etag: str,
     now: int,
+    fleet_engine_cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     d = _model_dict(r) if isinstance(r, Node) else dict(r)
     d.pop("api_key_hash", None)
+    raw_cfg_json = d.pop("config_json", "{}")
+    d["description"] = str(d.get("description") or "")
+    d["synced_config_etag"] = str(d.get("synced_config_etag") or "")
     ov = overlay.get(d["id"])
     if ov:
         d["last_seen"] = max(int(d.get("last_seen") or 0), int(ov.get("last_seen") or 0))
@@ -486,6 +500,20 @@ def _serialize_node(
         d["total_dropped"] = int(d.get("total_dropped") or 0) + int(ov.get("dropped") or 0)
         if ov.get("synced_etag"):
             d["synced_etag"] = ov["synced_etag"]
+        if ov.get("synced_config_etag"):
+            d["synced_config_etag"] = str(ov["synced_config_etag"])
+    node_cfg = parse_node_config_json(raw_cfg_json)
+    effective_cfg = resolve_effective_node_config(fleet_engine_cfg or {}, node_cfg)
+    cfg_etag = compute_config_etag(effective_cfg)
+    d["config"] = node_cfg
+    d["effective_config"] = effective_cfg
+    d["config_etag"] = cfg_etag
+    if not d["synced_config_etag"]:
+        d["config_sync_state"] = "initial"
+    elif d["synced_config_etag"] == cfg_etag:
+        d["config_sync_state"] = "synced"
+    else:
+        d["config_sync_state"] = "pending"
     age = now - int(d["last_seen"]) if int(d["last_seen"]) > 0 else None
     if d["status"] == "pending":
         health = "pending"
@@ -1760,11 +1788,18 @@ def api_list_nodes():
     fleet_etag = ctx["cache"].get_etag(rebuild=False)
     now = int(time.time())
 
+    fleet_engine_cfg = get_fleet_engine_config(ctx["db"])
     with ctx["db"].fairway_session() as session:
         rows = session.scalars(select(Node).order_by(Node.created_at.desc())).all()
     items = []
     for n in rows:
-        item = _serialize_node(n, overlay=overlay, fleet_etag=fleet_etag, now=now)
+        item = _serialize_node(
+            n,
+            overlay=overlay,
+            fleet_etag=fleet_etag,
+            now=now,
+            fleet_engine_cfg=fleet_engine_cfg,
+        )
         if health_filter and item["health"] != health_filter:
             continue
         if q and q not in f"{item['id']} {item['name']}".lower():
@@ -1785,6 +1820,7 @@ def api_list_nodes():
 @require_api_token("nodes:read")
 def api_get_node(node_id: str):
     ctx = _ctx()
+    fleet_engine_cfg = get_fleet_engine_config(ctx["db"])
     with ctx["db"].fairway_session() as session:
         row = session.get(Node, node_id)
         if row is None:
@@ -1794,6 +1830,7 @@ def api_get_node(node_id: str):
             overlay=ctx["heartbeats"].get_overlay(),
             fleet_etag=ctx["cache"].get_etag(rebuild=False),
             now=int(time.time()),
+            fleet_engine_cfg=fleet_engine_cfg,
         )
     return jsonify({"node": item})
 
@@ -1804,15 +1841,53 @@ def api_update_node(node_id: str):
     body = _json_body()
     if body is None:
         return _err("invalid_json", "JSON object body required", 400)
-    new_status = str(body.get("status") or "").strip().lower()
-    if new_status not in ("active", "revoked"):
-        return _err("invalid_status", "status must be 'active' or 'revoked'", 400)
+    updates: dict[str, Any] = {}
+    if "status" in body:
+        new_status = str(body.get("status") or "").strip().lower()
+        if new_status not in ("active", "revoked"):
+            return _err("invalid_status", "status must be 'active' or 'revoked'", 400)
+        updates["status"] = new_status
+        updates["offline_notified"] = 0
+    if "description" in body:
+        updates["description"] = str(body.get("description") or "").strip()[:255]
+    if "config" in body:
+        try:
+            clean_cfg = normalize_node_config(body.get("config"), is_fleet=False)
+        except ValueError as exc:
+            return _err("validation_error", str(exc), 400)
+        updates["config_json"] = dump_node_config_json(clean_cfg)
+    if not updates:
+        return _err(
+            "validation_error",
+            "Provide at least one of: status, description, config",
+            400,
+        )
     ctx = _ctx()
     with ctx["db"].fairway_tx() as session:
         res = session.execute(
+            update(Node).where(Node.id == node_id).values(**updates)
+        )
+        if (res.rowcount or 0) == 0:
+            return _err("not_found", f"Node '{node_id}' not found", 404)
+    return api_get_node(node_id)
+
+
+@mgmt_api_bp.put("/nodes/<node_id>/config")
+@require_api_token("nodes:write")
+def api_replace_node_config(node_id: str):
+    body = _json_body()
+    if body is None:
+        return _err("invalid_json", "JSON object body required", 400)
+    raw_cfg = body.get("config") if "config" in body and isinstance(body.get("config"), dict) else body
+    try:
+        clean_cfg = normalize_node_config(raw_cfg, is_fleet=False)
+    except ValueError as exc:
+        return _err("validation_error", str(exc), 400)
+    with _ctx()["db"].fairway_tx() as session:
+        res = session.execute(
             update(Node)
             .where(Node.id == node_id)
-            .values(status=new_status, offline_notified=0)
+            .values(config_json=dump_node_config_json(clean_cfg))
         )
         if (res.rowcount or 0) == 0:
             return _err("not_found", f"Node '{node_id}' not found", 404)
@@ -1967,9 +2042,11 @@ def _sections_for_scope(scope: str) -> set[str] | None:
         return {"blocklists"}
     if scope == "pow":
         return {"pow_policies", "pow"}
+    if scope == "nodes":
+        return {"engine_configs"}
     if scope == "full":
         return None
-    raise ValueError("scope must be one of: rules, blocklists, pow, full")
+    raise ValueError("scope must be one of: rules, blocklists, pow, nodes, full")
 
 
 @mgmt_api_bp.get("/config/yaml")
@@ -1983,10 +2060,12 @@ def api_export_yaml():
         text_out = export_blocklists_yaml(db, include_secrets=False)
     elif scope == "pow":
         text_out = export_pow_yaml(db)
+    elif scope == "nodes":
+        text_out = export_engine_configs_yaml(db)
     elif scope == "full":
         text_out = export_yaml(db, include_secrets=False)
     else:
-        return _err("invalid_scope", "scope must be rules, blocklists, pow, or full", 400)
+        return _err("invalid_scope", "scope must be rules, blocklists, pow, nodes, or full", 400)
     return Response(text_out, mimetype="application/x-yaml")
 
 
@@ -2055,6 +2134,7 @@ def api_get_settings():
     return jsonify(
         {
             "settings": safe_settings,
+            "fleet_engine_config": get_fleet_engine_config(db),
             "configured_secrets": configured_secrets,
             "managed_keys": managed,
         }
@@ -2080,7 +2160,13 @@ def api_update_settings():
                 f"Setting '{k}' is managed via environment/ConfigMap",
                 409,
             )
-        if isinstance(v, bool):
+        if k == "fleet_engine_config":
+            try:
+                clean_fleet = normalize_node_config(v, is_fleet=True)
+            except ValueError as exc:
+                return _err("validation_error", str(exc), 400)
+            updates[k] = dump_node_config_json(clean_fleet)
+        elif isinstance(v, bool):
             updates[k] = "true" if v else "false"
         else:
             updates[k] = str(v)

@@ -103,6 +103,9 @@ func (a *App) runSyncLoop(ctx context.Context) {
 	if a.state.Load() == nil {
 		a.loadCachedState()
 	}
+	if a.runtimeCfg.Load() == nil {
+		a.loadCachedNodeConfig()
+	}
 	if a.cfg.CentralURL == "" {
 		if a.logger != nil {
 			a.logger.Warn("fairway running without FAIRWAY_URL; fail-open mode active")
@@ -158,16 +161,15 @@ func (a *App) runSyncLoop(ctx context.Context) {
 			}
 		}
 
-		wait := a.cfg.SyncInterval
-		if wait <= 0 {
-			wait = 15 * time.Second
-		}
-
 		syncStatus, err := a.syncOnce(ctx)
 		if err != nil {
 			if a.logger != nil {
 				a.logger.Warn(fmt.Sprintf("fairway sync error (fail-open): %v", err))
 			}
+		}
+		wait := a.effectiveConfig().SyncInterval
+		if wait <= 0 {
+			wait = 15 * time.Second
 		}
 		switch syncStatus {
 		case http.StatusUnauthorized:
@@ -202,6 +204,12 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	if curState != nil && curState.ETag != "" {
 		req.Header.Set("If-None-Match", `"`+curState.ETag+`"`)
 		req.Header.Set("X-Fairway-ETag", curState.ETag)
+	}
+	curCfg := a.runtimeCfg.Load()
+	curCfgETag := ""
+	if curCfg != nil && curCfg.ETag != "" {
+		curCfgETag = curCfg.ETag
+		req.Header.Set("X-Fairway-Config-ETag", curCfgETag)
 	}
 
 	blockedDelta := a.blockedDelta.Swap(0)
@@ -242,8 +250,18 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	}
 	defer resp.Body.Close()
 
+	maybeFetchConfig := func(remoteCfgETag string) {
+		clean := strings.Trim(strings.TrimSpace(remoteCfgETag), `"`)
+		if clean != "" && clean != curCfgETag {
+			if cerr := a.fetchNodeConfig(ctx); cerr != nil && a.logger != nil {
+				a.logger.Warn(fmt.Sprintf("fairway node config sync error: %v", cerr))
+			}
+		}
+	}
+
 	if resp.StatusCode == http.StatusNotModified {
 		a.nodeBlocked.Store(false)
+		maybeFetchConfig(resp.Header.Get("X-Fairway-Config-ETag"))
 		return http.StatusNotModified, nil
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -312,6 +330,8 @@ func (a *App) syncOnce(ctx context.Context) (int, error) {
 	if err := saveCachedStateAtomic(a.dataDir, gzipToSave); err != nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("failed to persist cached fairway state: %v", err))
 	}
+
+	maybeFetchConfig(resp.Header.Get("X-Fairway-Config-ETag"))
 
 	return http.StatusOK, nil
 }

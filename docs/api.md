@@ -155,6 +155,23 @@ curl -sS -X POST "$FAIRWAY_URL/api/v1/pow/policies" \
 curl -sS -X POST -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   "$FAIRWAY_URL/api/v1/nodes/approve-all"
 
+# Configure per-engine overrides (bypass URLs, ignore logs, sampling, dry-run)
+curl -sS -X PUT "$FAIRWAY_URL/api/v1/nodes/<node_id>/config" \
+  -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "bypass_paths": ["/healthz", "/webhooks/*"],
+    "ignore_log_paths": ["/api/ping"],
+    "allow_log_sample_rate": 0.25,
+    "event_batch_max": 500
+  }'
+
+# Update fleet-wide Security Engine defaults
+curl -sS -X PATCH "$FAIRWAY_URL/api/v1/settings" \
+  -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"fleet_engine_config": {"bypass_paths": ["/healthz"], "log_static_assets": false}}'
+
 # Add an allowlist CIDR
 curl -sS -X POST "$FAIRWAY_URL/api/v1/allowlists" \
   -H "Authorization: Bearer $FAIRWAY_TOKEN" \

@@ -18,6 +18,12 @@ from sqlalchemy.exc import DataError
 
 from .db import scalar_max
 from .models import AccessLog, Node
+from .node_config import (
+    compute_config_etag,
+    get_fleet_engine_config,
+    parse_node_config_json,
+    resolve_effective_node_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +68,7 @@ local challenged = tonumber(ARGV[4])
 local requests = tonumber(ARGV[5])
 local dropped = tonumber(ARGV[6])
 local etag = ARGV[7]
+local cfg_etag = ARGV[8] or ''
 
 local cur_ts = tonumber(redis.call('HGET', hkey, 'last_seen') or '0')
 if ts > cur_ts or cur_ts == 0 then
@@ -75,6 +82,11 @@ if etag ~= '' then
     redis.call('HSET', hkey, 'synced_etag', etag)
 elseif redis.call('HEXISTS', hkey, 'synced_etag') == 0 then
     redis.call('HSET', hkey, 'synced_etag', '')
+end
+if cfg_etag ~= '' then
+    redis.call('HSET', hkey, 'synced_config_etag', cfg_etag)
+elseif redis.call('HEXISTS', hkey, 'synced_config_etag') == 0 then
+    redis.call('HSET', hkey, 'synced_config_etag', '')
 end
 redis.call('SADD', dkey, nid)
 return 1
@@ -90,6 +102,7 @@ local challenged = tonumber(ARGV[4])
 local requests = tonumber(ARGV[5])
 local dropped = tonumber(ARGV[6])
 local etag = ARGV[7]
+local cfg_etag = ARGV[8] or ''
 
 local cur_ts = tonumber(redis.call('HGET', hkey, 'last_seen') or '0')
 if ts > cur_ts or cur_ts == 0 then
@@ -104,6 +117,12 @@ if (not cur_etag or cur_etag == '') and etag ~= '' then
     redis.call('HSET', hkey, 'synced_etag', etag)
 elseif not cur_etag then
     redis.call('HSET', hkey, 'synced_etag', '')
+end
+local cur_cfg_etag = redis.call('HGET', hkey, 'synced_config_etag')
+if (not cur_cfg_etag or cur_cfg_etag == '') and cfg_etag ~= '' then
+    redis.call('HSET', hkey, 'synced_config_etag', cfg_etag)
+elseif not cur_cfg_etag then
+    redis.call('HSET', hkey, 'synced_config_etag', '')
 end
 redis.call('SADD', dkey, nid)
 return 1
@@ -289,6 +308,7 @@ def _parse_hb_hash(raw_map: dict[bytes, bytes] | list[Any]) -> dict[str, Any] | 
         "requests": _safe_int(pairs.get("requests"), 0, min_val=0),
         "dropped": _safe_int(pairs.get("dropped"), 0, min_val=0),
         "synced_etag": pairs.get("synced_etag", ""),
+        "synced_config_etag": pairs.get("synced_config_etag", ""),
     }
 
 
@@ -316,9 +336,11 @@ class HeartbeatTracker:
         challenged_delta: int = 0,
         dropped_delta: int = 0,
         synced_etag: str = "",
+        synced_config_etag: str = "",
     ) -> None:
         ts = int(time.time()) if now is None else int(now)
         etag_clean = synced_etag.strip()[:64]
+        cfg_etag_clean = synced_config_etag.strip()[:64]
         self._record_script(
             keys=[self._node_key(node_id), self._k_dirty],
             args=[
@@ -329,6 +351,7 @@ class HeartbeatTracker:
                 max(0, int(requests_delta)),
                 max(0, int(dropped_delta)),
                 etag_clean,
+                cfg_etag_clean,
             ],
         )
 
@@ -389,6 +412,7 @@ class HeartbeatTracker:
             with db.fairway_tx() as session:
                 for node_id, vals in batch.items():
                     etag_val = vals["synced_etag"]
+                    cfg_etag_val = vals.get("synced_config_etag", "")
                     blocked = max(0, min(int(vals["blocked"]), MAX_HEARTBEAT_DELTA))
                     challenged = max(0, min(int(vals.get("challenged", 0)), MAX_HEARTBEAT_DELTA))
                     requests_n = max(0, min(int(vals["requests"]), MAX_HEARTBEAT_DELTA))
@@ -406,6 +430,10 @@ class HeartbeatTracker:
                                     total_dropped=Node.total_dropped + dropped,
                                     synced_etag=case(
                                         (etag_val != "", etag_val), else_=Node.synced_etag
+                                    ),
+                                    synced_config_etag=case(
+                                        (cfg_etag_val != "", cfg_etag_val),
+                                        else_=Node.synced_config_etag,
                                     ),
                                     offline_notified=0,
                                 )
@@ -434,6 +462,7 @@ class HeartbeatTracker:
                             vals["requests"],
                             vals["dropped"],
                             vals["synced_etag"],
+                            vals.get("synced_config_etag", ""),
                         ],
                     )
                 except Exception:
@@ -475,7 +504,9 @@ def _authenticate_node():
     db = _ctx()["db"]
     with db.fairway_session() as session:
         row = session.execute(
-            select(Node.id, Node.name, Node.status).where(Node.api_key_hash == key_hash)
+            select(Node.id, Node.name, Node.status, Node.config_json).where(
+                Node.api_key_hash == key_hash
+            )
         ).mappings().first()
     if row is None:
         return None, (jsonify({"error": "unauthorized"}), 401)
@@ -612,6 +643,9 @@ def sync_state():
     reported_etag = (
         request.headers.get("X-Fairway-ETag", "").strip().strip('"') or inm_clean
     )
+    reported_config_etag = (
+        request.headers.get("X-Fairway-Config-ETag", "").strip().strip('"')
+    )
     heartbeats.record(
         node["id"],
         blocked_delta,
@@ -619,19 +653,57 @@ def sync_state():
         challenged_delta=challenged_delta,
         dropped_delta=dropped_delta,
         synced_etag=reported_etag,
+        synced_config_etag=reported_config_etag,
     )
+
+    fleet_cfg = get_fleet_engine_config(ctx["db"])
+    node_cfg = parse_node_config_json(node.get("config_json"))
+    effective_cfg = resolve_effective_node_config(fleet_cfg, node_cfg)
+    cfg_etag = compute_config_etag(effective_cfg)
 
     snapshot = ctx["cache"].get_snapshot()
     if inm_clean and inm_clean == snapshot.etag:
         resp = Response(status=304)
         resp.headers["ETag"] = f'"{snapshot.etag}"'
+        resp.headers["X-Fairway-Config-ETag"] = f'"{cfg_etag}"'
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
     resp = Response(snapshot.gzip_bytes, status=200, mimetype="application/json")
     resp.headers["Content-Encoding"] = "gzip"
     resp.headers["ETag"] = f'"{snapshot.etag}"'
+    resp.headers["X-Fairway-Config-ETag"] = f'"{cfg_etag}"'
     resp.headers["Vary"] = "Accept-Encoding"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@api_bp.get("/nodes/me/config")
+def get_my_node_config():
+    node, err = _authenticate_node()
+    if err is not None:
+        return err
+
+    ctx = _ctx()
+    fleet_cfg = get_fleet_engine_config(ctx["db"])
+    node_cfg = parse_node_config_json(node.get("config_json"))
+    effective_cfg = resolve_effective_node_config(fleet_cfg, node_cfg)
+    cfg_etag = compute_config_etag(effective_cfg)
+
+    inm = request.headers.get("If-None-Match", "").strip()
+    if inm.startswith("W/"):
+        inm = inm[2:].strip()
+    inm_clean = inm.strip('"')
+    if inm_clean and inm_clean == cfg_etag:
+        resp = Response(status=304)
+        resp.headers["ETag"] = f'"{cfg_etag}"'
+        resp.headers["X-Fairway-Config-ETag"] = f'"{cfg_etag}"'
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    resp = jsonify({"config_etag": cfg_etag, "config": effective_cfg})
+    resp.headers["ETag"] = f'"{cfg_etag}"'
+    resp.headers["X-Fairway-Config-ETag"] = f'"{cfg_etag}"'
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

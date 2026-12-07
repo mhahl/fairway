@@ -922,20 +922,20 @@ def test_security_engines_filters_drawer_actions_and_enrollment(client, fairway_
     assert "edge-ap-03" in r_q.get_data(as_text=True)
     assert "edge-eu-01" not in r_q.get_data(as_text=True)
 
-    # 3. Node Inspector Slide-Over Drawer renders 24h telemetry, top hosts, and recent alerts
-    r_drawer = client.get("/partials/nodes/nd_on")
-    assert r_drawer.status_code == 200
-    d_html = r_drawer.get_data(as_text=True)
-    assert "Security Engine Inspector" in d_html
+    # 3. Dedicated Security Engine Details page renders 24h telemetry, top hosts, and recent alerts
+    r_detail = client.get("/nodes/nd_on")
+    assert r_detail.status_code == 200
+    d_html = r_detail.get_data(as_text=True)
+    assert "Overview &amp; Telemetry" in d_html
     assert "app.example.com" in d_html
     assert "203.0.113.55" in d_html
     assert "50.0%" in d_html
     assert 'href="/rules?tab=' in d_html
 
-    # Deep-link to /nodes?q=...&inspect=nd_on preloads the inspector drawer URL
+    # Legacy deep-link /nodes?q=...&inspect=nd_on redirects to /nodes/nd_on
     r_nodes_inspect = client.get("/nodes?q=edge-eu-01&inspect=nd_on")
-    assert r_nodes_inspect.status_code == 200
-    assert 'data-inspect-drawer-url="/partials/nodes/nd_on"' in r_nodes_inspect.get_data(as_text=True)
+    assert r_nodes_inspect.status_code == 302
+    assert r_nodes_inspect.headers["Location"].endswith("/nodes/nd_on")
 
     # 4. Approve All Pending approves pending nodes without touching revoked nodes
     r_app_all = client.post("/nodes/approve-all", headers=hdrs)
@@ -1170,7 +1170,7 @@ def test_xss_data_copy_and_ui_template_fixes(client, fairway_ctx):
     for url, expected_attr in (
         (f"/partials/alerts/{alert_id}", 'data-copy="&#39;);alert(1);//"'),
         ("/partials/logs/table", 'data-copy="&#39;);alert(1);//"'),
-        (f"/partials/nodes/{node_xss_id}", 'data-copy="nd_&#39;);alert(1);"'),
+        (f"/nodes/{node_xss_id}", 'data-copy="nd_&#39;);alert(1);"'),
         ("/settings", None),
     ):
         resp = client.get(url)

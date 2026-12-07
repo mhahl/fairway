@@ -231,7 +231,102 @@
     </div>
   </section>
 
-  <!-- 5. Backup & Config -->
+  <!-- 5. Security Engine Fleet Defaults -->
+  {% set fcfg = fleet_engine_cfg or {} %}
+  <section id="engine-fleet-defaults" class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-sm font-semibold">Security Engine Fleet Defaults</h2>
+        <p class="text-xs text-base-content/55">Default runtime settings inherited by all Caddy Security Engines unless overridden on an individual engine's details page.</p>
+      </div>
+      {% if 'fleet_engine_config' in managed_keys %}
+      <span class="badge badge-xs badge-info badge-outline font-mono">Managed via ConfigMap/Secret</span>
+      {% endif %}
+    </div>
+
+    {% if engine_defaults_error %}
+    <div class="alert alert-error alert-soft text-xs py-2">{{ engine_defaults_error }}</div>
+    {% elif engine_defaults_saved %}
+    <div class="alert alert-success alert-soft text-xs py-2">
+      {{ 'Fleet defaults cleared — engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security Engine fleet defaults saved — engines will sync automatically.' }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('ui.update_fleet_engine_defaults') }}" class="space-y-4 text-xs">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label for="fleet-dry-run" class="text-base-content/60">Dry Run Mode</label>
+          <select id="fleet-dry-run" name="dry_run" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'dry_run' not in fcfg }}>Node env default</option>
+            <option value="true" {{ 'selected' if fcfg.get('dry_run') is sameas true }}>Enabled (log only)</option>
+            <option value="false" {{ 'selected' if fcfg.get('dry_run') is sameas false }}>Disabled (enforce)</option>
+          </select>
+        </div>
+        <div>
+          <label for="fleet-block-mode" class="text-base-content/60">Block Response Mode</label>
+          <select id="fleet-block-mode" name="block_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'block_mode' not in fcfg }}>Node env default</option>
+            {% for bm in valid_block_modes %}
+            <option value="{{ bm }}" {{ 'selected' if fcfg.get('block_mode') == bm }}>{{ bm }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="fleet-block-status" class="text-base-content/60">Block Status (400–599)</label>
+          <input id="fleet-block-status" type="number" name="block_status" min="400" max="599" value="{{ fcfg.block_status if 'block_status' in fcfg else '' }}" placeholder="Node env (403)" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="fleet-log-static" class="text-base-content/60">Log Static Assets</label>
+          <select id="fleet-log-static" name="log_static_assets" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+            <option value="" {{ 'selected' if 'log_static_assets' not in fcfg }}>Node env default</option>
+            <option value="true" {{ 'selected' if fcfg.get('log_static_assets') is sameas true }}>Enabled</option>
+            <option value="false" {{ 'selected' if fcfg.get('log_static_assets') is sameas false }}>Disabled</option>
+          </select>
+        </div>
+        <div>
+          <label for="fleet-sample-rate" class="text-base-content/60">Allow Log Sample Rate (%)</label>
+          <input id="fleet-sample-rate" type="number" name="allow_log_sample_rate" min="0" max="100" step="1" value="{{ (fcfg.allow_log_sample_rate * 100)|round(2) if 'allow_log_sample_rate' in fcfg else '' }}" placeholder="100%" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="fleet-sync-int" class="text-base-content/60">Sync Interval (5–300s)</label>
+          <input id="fleet-sync-int" type="number" name="sync_interval_sec" min="5" max="300" value="{{ fcfg.sync_interval_sec if 'sync_interval_sec' in fcfg else '' }}" placeholder="15s" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="fleet-flush-int" class="text-base-content/60">Flush Interval (1–60s)</label>
+          <input id="fleet-flush-int" type="number" name="flush_interval_sec" min="1" max="60" value="{{ fcfg.flush_interval_sec if 'flush_interval_sec' in fcfg else '' }}" placeholder="5s" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+        <div>
+          <label for="fleet-batch-max" class="text-base-content/60">Event Batch Max (50–1000)</label>
+          <input id="fleet-batch-max" type="number" name="event_batch_max" min="50" max="1000" value="{{ fcfg.event_batch_max if 'event_batch_max' in fcfg else '' }}" placeholder="250" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div>
+          <label for="fleet-bypass-paths" class="text-base-content/60">Fleet Bypass Paths <span class="text-base-content/45">(skip enforcement &amp; logging)</span></label>
+          <textarea id="fleet-bypass-paths" name="bypass_paths" rows="3" placeholder="/healthz&#10;/metrics" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('bypass_paths') or [])|join('\n') }}</textarea>
+        </div>
+        <div>
+          <label for="fleet-ignore-log-paths" class="text-base-content/60">Fleet Ignore Log Paths <span class="text-base-content/45">(enforce, skip allow logs)</span></label>
+          <textarea id="fleet-ignore-log-paths" name="ignore_log_paths" rows="3" placeholder="/api/ping" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('ignore_log_paths') or [])|join('\n') }}</textarea>
+        </div>
+        <div>
+          <label for="fleet-bypass-hosts" class="text-base-content/60">Fleet Bypass Hosts</label>
+          <textarea id="fleet-bypass-hosts" name="bypass_hosts" rows="3" placeholder="internal.example.com" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('bypass_hosts') or [])|join('\n') }}</textarea>
+        </div>
+      </div>
+
+      {% if 'fleet_engine_config' not in managed_keys %}
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-content/10">
+        <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save Fleet Defaults</button>
+        <button type="submit" name="action" value="reset" onclick="return confirm('Clear all Security Engine fleet defaults?');" class="btn btn-sm btn-ghost border border-base-content/15">Reset Fleet Defaults</button>
+      </div>
+      {% endif %}
+    </form>
+  </section>
+
+  <!-- 6. Backup & Config -->
   <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
     <div>
       <h2 class="text-sm font-semibold">Backup &amp; Configuration</h2>

@@ -29,6 +29,17 @@ from sqlalchemy.exc import IntegrityError
 
 from .engine import host_matches_patterns
 from .mgmt_api import ALL_API_SCOPES, create_api_token, serialize_api_token
+from .node_config import (
+    VALID_BLOCK_MODES,
+    compute_config_etag,
+    dump_node_config_json,
+    get_fleet_engine_config,
+    normalize_node_config,
+    parse_lines_field,
+    parse_node_config_json,
+    resolve_effective_node_config,
+    set_fleet_engine_config,
+)
 from .models import (
     AccessLog,
     Alert,
@@ -897,7 +908,7 @@ def _resolve_node_link(session, node_name: str, node_id: str = "") -> str | None
     if node_obj is None and clean_name:
         node_obj = session.scalar(select(Node).where(Node.name == clean_name))
     if node_obj is not None:
-        return url_for("ui.nodes", q=node_obj.name, inspect=node_obj.id)
+        return url_for("ui.node_detail", node_id=node_obj.id)
     if clean_name:
         return url_for("ui.nodes", q=clean_name)
     return None
@@ -1881,9 +1892,9 @@ def _query_logs(*, include_hosts: bool = True):
         nid = (row.get("node_id") or "").strip()
         nname = (row.get("node_name") or "").strip()
         if nid and nid in existing_nodes_by_id:
-            row["node_url"] = url_for("ui.nodes", q=existing_nodes_by_id[nid], inspect=nid)
+            row["node_url"] = url_for("ui.node_detail", node_id=nid)
         elif nname and nname in existing_nodes_by_name:
-            row["node_url"] = url_for("ui.nodes", q=nname, inspect=existing_nodes_by_name[nname])
+            row["node_url"] = url_for("ui.node_detail", node_id=existing_nodes_by_name[nname])
         elif nname:
             row["node_url"] = url_for("ui.nodes", q=nname)
         else:
@@ -2096,6 +2107,7 @@ def _enrich_node_row(
     fleet_etag: str,
     now: int,
     alerts_24h_map: dict[str, int] | None = None,
+    fleet_engine_cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     item = dict(row)
     item["total_blocked"] = int(item.get("total_blocked") or 0)
@@ -2103,6 +2115,8 @@ def _enrich_node_row(
     item["total_requests"] = int(item.get("total_requests") or 0)
     item["total_dropped"] = int(item.get("total_dropped") or 0)
     item["synced_etag"] = str(item.get("synced_etag") or "")
+    item["synced_config_etag"] = str(item.get("synced_config_etag") or "")
+    item["description"] = str(item.get("description") or "")
     ov = overlay.get(item["id"])
     if ov:
         item["last_seen"] = max(int(item["last_seen"]), int(ov["last_seen"]))
@@ -2112,6 +2126,22 @@ def _enrich_node_row(
         item["total_dropped"] += int(ov.get("dropped") or 0)
         if ov.get("synced_etag"):
             item["synced_etag"] = str(ov["synced_etag"])
+        if ov.get("synced_config_etag"):
+            item["synced_config_etag"] = str(ov["synced_config_etag"])
+
+    node_cfg = parse_node_config_json(item.get("config_json"))
+    effective_cfg = resolve_effective_node_config(fleet_engine_cfg or {}, node_cfg)
+    cfg_etag = compute_config_etag(effective_cfg)
+    item["config"] = node_cfg
+    item["effective_config"] = effective_cfg
+    item["config_etag"] = cfg_etag
+    item["has_custom_config"] = bool(node_cfg)
+    if not item["synced_config_etag"]:
+        item["config_sync_state"] = "initial"
+    elif item["synced_config_etag"] == cfg_etag:
+        item["config_sync_state"] = "synced"
+    else:
+        item["config_sync_state"] = "pending"
 
     item["block_rate"] = (
         round((item["total_blocked"] / item["total_requests"]) * 100.0, 1)
@@ -2176,6 +2206,7 @@ def _query_nodes():
     active_total = 0
     synced_active = 0
 
+    fleet_engine_cfg = get_fleet_engine_config(db)
     for r in rows:
         item = _enrich_node_row(
             r,
@@ -2183,6 +2214,7 @@ def _query_nodes():
             fleet_etag=fleet_etag,
             now=now,
             alerts_24h_map=alerts_24h_map,
+            fleet_engine_cfg=fleet_engine_cfg,
         )
         counts[item["health"]] += 1
         if item["status"] == "active":
@@ -2212,13 +2244,6 @@ def _query_nodes():
     filtered_total = len(nodes)
     nodes, pg = _paginate_list(nodes, request.values, default_per_page=25)
 
-    inspect_id = (request.args.get("inspect") or "").strip()
-    inspect_drawer_url = (
-        url_for("ui.partial_node_drawer", node_id=inspect_id)
-        if inspect_id and any(item["id"] == inspect_id for item in all_nodes)
-        else ""
-    )
-
     enroll_token = ctx["db"].get_setting("enroll_token", "")
     auto_approve = ctx["db"].get_setting("auto_approve_nodes", "true").lower() == "true"
     return {
@@ -2232,7 +2257,6 @@ def _query_nodes():
         "synced_active": synced_active,
         "health_filter": health_filter,
         "q": q,
-        "inspect_drawer_url": inspect_drawer_url,
         "enroll_token": enroll_token,
         "auto_approve": auto_approve,
         "fleet_etag": fleet_etag,
@@ -2249,6 +2273,11 @@ def _nodes_replace_url(data: dict[str, Any]) -> dict[str, str]:
 
 @ui_bp.get("/nodes")
 def nodes():
+    inspect_id = (request.args.get("inspect") or "").strip()
+    if inspect_id:
+        with _ctx()["db"].fairway_session() as session:
+            if session.get(Node, inspect_id) is not None:
+                return redirect(url_for("ui.node_detail", node_id=inspect_id))
     data = _query_nodes()
     return render_template(
         "nodes.html", page="nodes", page_title="Security Engines", **data
@@ -2263,14 +2292,41 @@ def partial_nodes_table():
     return resp
 
 
-@ui_bp.get("/partials/nodes/<node_id>")
-def partial_node_drawer(node_id: str):
+def _parse_engine_config_form(form, *, is_fleet: bool = False) -> dict[str, Any]:
+    raw: dict[str, Any] = {
+        "dry_run": form.get("dry_run", "").strip(),
+        "block_mode": form.get("block_mode", "").strip(),
+        "block_status": form.get("block_status", "").strip(),
+        "log_static_assets": form.get("log_static_assets", "").strip(),
+        "sync_interval_sec": form.get("sync_interval_sec", "").strip(),
+        "flush_interval_sec": form.get("flush_interval_sec", "").strip(),
+        "event_batch_max": form.get("event_batch_max", "").strip(),
+        "bypass_paths": parse_lines_field(form.get("bypass_paths", "")),
+        "ignore_log_paths": parse_lines_field(form.get("ignore_log_paths", "")),
+        "bypass_hosts": parse_lines_field(form.get("bypass_hosts", "")),
+    }
+    raw_sample = form.get("allow_log_sample_rate", "").strip()
+    if raw_sample != "":
+        try:
+            pct = float(raw_sample)
+        except ValueError as exc:
+            raise ValueError("Allow log sample rate must be a number between 0 and 100") from exc
+        if pct < 0 or pct > 100:
+            raise ValueError("Allow log sample rate must be between 0 and 100%")
+        raw["allow_log_sample_rate"] = round(pct / 100.0, 4)
+    if not is_fleet and form.get("replace_fleet_lists") in ("1", "true", "on", "yes"):
+        raw["replace_fleet_lists"] = True
+    return normalize_node_config(raw, is_fleet=is_fleet)
+
+
+@ui_bp.get("/nodes/<node_id>")
+def node_detail(node_id: str):
     ctx = _ctx()
     db = ctx["db"]
     with db.fairway_session() as session:
         node_obj = session.get(Node, node_id)
         if node_obj is None:
-            return "<div class='p-6 text-sm text-base-content/60'>Node not found.</div>", 404
+            return redirect(url_for("ui.nodes"))
         row = _model_dict(node_obj)
         recent_alerts = [
             dict(r)
@@ -2285,7 +2341,7 @@ def partial_node_drawer(node_id: str):
                 )
                 .where(Alert.node_name == row["name"])
                 .order_by(Alert.created_at.desc(), Alert.id.desc())
-                .limit(5)
+                .limit(10)
             ).mappings().all()
         ]
         sc_links = _resolve_scenario_links(
@@ -2300,9 +2356,18 @@ def partial_node_drawer(node_id: str):
     since_24h = now - 86400
     overlay = ctx["heartbeats"].get_overlay()
     fleet_etag = ctx["cache"].get_etag()
-    node = _enrich_node_row(row, overlay=overlay, fleet_etag=fleet_etag, now=now)
+    fleet_engine_cfg = get_fleet_engine_config(db)
+    node = _enrich_node_row(
+        row,
+        overlay=overlay,
+        fleet_etag=fleet_etag,
+        now=now,
+        fleet_engine_cfg=fleet_engine_cfg,
+    )
 
     node_match = or_(AccessLog.node_id == node["id"], AccessLog.node_name == node["name"])
+    hour_floor = (now // 3600) * 3600
+    start_hour = hour_floor - 23 * 3600
     with db.logs_session() as l_session:
         stats_24h = l_session.execute(
             select(
@@ -2322,31 +2387,116 @@ def partial_node_drawer(node_id: str):
                 .where(AccessLog.ts >= since_24h, node_match, AccessLog.host != "")
                 .group_by(AccessLog.host)
                 .order_by(reqs_col.desc())
-                .limit(5)
+                .limit(8)
             ).mappings().all()
         ]
+        bucket_expr = (cast(AccessLog.ts, BigInteger) / 3600) * 3600
+        hourly_rows = l_session.execute(
+            select(
+                bucket_expr.label("bucket"),
+                func.count().label("reqs"),
+                func.sum(case((AccessLog.action == "blocked", 1), else_=0)).label("blocked"),
+            )
+            .where(AccessLog.ts >= start_hour, node_match)
+            .group_by(bucket_expr)
+        ).mappings().all()
+
+    hourly_map = {
+        int(r["bucket"]): (int(r["reqs"] or 0), int(r["blocked"] or 0))
+        for r in hourly_rows
+    }
+    max_bucket_reqs = max((v[0] for v in hourly_map.values()), default=0)
+    sparkline_buckets = []
+    for i in range(24):
+        b_ts = start_hour + i * 3600
+        b_reqs, b_blk = hourly_map.get(b_ts, (0, 0))
+        dt = datetime.fromtimestamp(b_ts, tz=timezone.utc)
+        req_pct = max(4, round((b_reqs / max_bucket_reqs) * 100)) if b_reqs > 0 and max_bucket_reqs > 0 else 0
+        blk_pct = max(4, round((b_blk / max_bucket_reqs) * 100)) if b_blk > 0 and max_bucket_reqs > 0 else 0
+        sparkline_buckets.append(
+            {
+                "label": dt.strftime("%H:%M UTC"),
+                "reqs": b_reqs,
+                "blocked": b_blk,
+                "req_pct": req_pct,
+                "blk_pct": blk_pct,
+            }
+        )
 
     reqs_24h = int((stats_24h["reqs"] if stats_24h else 0) or 0)
     blocked_24h = int((stats_24h["blocked"] if stats_24h else 0) or 0)
     block_rate_24h = round((blocked_24h / reqs_24h) * 100.0, 1) if reqs_24h > 0 else 0.0
 
+    active_tab = (request.args.get("tab") or "overview").strip().lower()
+    if active_tab not in ("overview", "config"):
+        active_tab = "overview"
+
     return render_template(
-        "partials/node_drawer.html",
+        "node_detail.html",
+        page="nodes",
+        page_title=f"Engine · {node['name']}",
         node=node,
         fleet_etag=fleet_etag,
+        fleet_engine_cfg=fleet_engine_cfg,
+        effective_config_json=json.dumps(node["effective_config"], indent=2, sort_keys=True),
+        valid_block_modes=VALID_BLOCK_MODES,
         reqs_24h=reqs_24h,
         blocked_24h=blocked_24h,
         block_rate_24h=block_rate_24h,
         top_hosts=top_hosts,
         recent_alerts=recent_alerts,
+        sparkline_buckets=sparkline_buckets,
+        active_tab=active_tab,
+        saved_notice=(request.args.get("saved") or "").strip(),
+        error_notice=(request.args.get("error") or "").strip(),
     )
+
+
+@ui_bp.post("/nodes/<node_id>/config")
+def save_node_config(node_id: str):
+    ctx = _ctx()
+    description = (request.form.get("description") or "").strip()[:255]
+    try:
+        clean_cfg = _parse_engine_config_form(request.form, is_fleet=False)
+    except ValueError as exc:
+        return redirect(url_for("ui.node_detail", node_id=node_id, tab="config", error=str(exc)))
+
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Node)
+            .where(Node.id == node_id)
+            .values(
+                description=description,
+                config_json=dump_node_config_json(clean_cfg),
+            )
+        )
+        if (res.rowcount or 0) == 0:
+            return redirect(url_for("ui.nodes"))
+    return redirect(url_for("ui.node_detail", node_id=node_id, tab="config", saved="config"))
+
+
+@ui_bp.post("/nodes/<node_id>/config/reset")
+def reset_node_config(node_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Node)
+            .where(Node.id == node_id)
+            .values(config_json="{}")
+        )
+        if (res.rowcount or 0) == 0:
+            return redirect(url_for("ui.nodes"))
+    return redirect(url_for("ui.node_detail", node_id=node_id, tab="config", saved="reset"))
 
 
 @ui_bp.post("/nodes/<node_id>/status")
 def update_node_status(node_id: str):
     ctx = _ctx()
     new_status = request.form.get("status", "").strip()
+    from_detail = (request.form.get("source") or "").strip() == "detail"
     if new_status not in ("active", "revoked"):
+        if from_detail:
+            return redirect(url_for("ui.node_detail", node_id=node_id, error="Invalid node status"))
         return _render_with_toast(
             "partials/nodes_table.html", "Invalid node status", "error", **_query_nodes()
         ), 400
@@ -2356,6 +2506,8 @@ def update_node_status(node_id: str):
             .where(Node.id == node_id)
             .values(status=new_status, offline_notified=0)
         )
+    if from_detail:
+        return redirect(url_for("ui.node_detail", node_id=node_id, saved=f"status_{new_status}"))
     return _render_with_toast(
         "partials/nodes_table.html",
         f"Node marked {new_status}",
@@ -2390,6 +2542,7 @@ def approve_all_pending_nodes():
 @ui_bp.post("/nodes/<node_id>/reset-counters")
 def reset_node_counters(node_id: str):
     ctx = _ctx()
+    from_detail = (request.form.get("source") or "").strip() == "detail"
     with ctx["db"].fairway_tx() as session:
         session.execute(
             update(Node)
@@ -2402,6 +2555,8 @@ def reset_node_counters(node_id: str):
             )
         )
     ctx["heartbeats"].reset_counters(node_id)
+    if from_detail:
+        return redirect(url_for("ui.node_detail", node_id=node_id, saved="counters"))
     return _render_with_toast(
         "partials/nodes_table.html",
         "Node telemetry counters reset",
@@ -2413,6 +2568,7 @@ def reset_node_counters(node_id: str):
 @ui_bp.post("/nodes/<node_id>/rotate-key")
 def rotate_node_key(node_id: str):
     ctx = _ctx()
+    from_detail = (request.form.get("source") or "").strip() == "detail"
     invalidated_hash = "rot_" + secrets.token_hex(32)
     with ctx["db"].fairway_tx() as session:
         res = session.execute(
@@ -2420,9 +2576,13 @@ def rotate_node_key(node_id: str):
         )
         updated = res.rowcount or 0
     if updated == 0:
+        if from_detail:
+            return redirect(url_for("ui.nodes"))
         return _render_with_toast(
             "partials/nodes_table.html", "Node not found", "error", **_query_nodes()
         ), 404
+    if from_detail:
+        return redirect(url_for("ui.node_detail", node_id=node_id, saved="key_rotated"))
     return _render_with_toast(
         "partials/nodes_table.html",
         "API key invalidated — node will re-enroll on next sync",
@@ -2447,12 +2607,16 @@ def update_nodes_enrollment():
     return redirect(url_for("ui.nodes"))
 
 
-@ui_bp.delete("/nodes/<node_id>")
+@ui_bp.route("/nodes/<node_id>", methods=["DELETE"])
+@ui_bp.post("/nodes/<node_id>/delete")
 def delete_node(node_id: str):
     ctx = _ctx()
+    from_detail = (request.form.get("source") or request.args.get("source") or "").strip() == "detail"
     with ctx["db"].fairway_tx() as session:
         session.execute(delete(Node).where(Node.id == node_id))
     ctx["heartbeats"].discard(node_id)
+    if from_detail:
+        return redirect(url_for("ui.nodes"))
     data = _query_nodes()
     resp = _render_with_toast(
         "partials/nodes_table.html", "Node deleted", "success", **data
@@ -5130,14 +5294,36 @@ def _settings_context() -> dict[str, Any]:
             )
     except Exception:
         logs_size = 0
+    fleet_engine_cfg = get_fleet_engine_config(db)
     return {
         **al_data,
         **tok_data,
         "s": settings,
+        "fleet_engine_cfg": fleet_engine_cfg,
+        "valid_block_modes": VALID_BLOCK_MODES,
+        "engine_defaults_saved": (request.args.get("engine_saved") or "").strip(),
+        "engine_defaults_error": (request.args.get("engine_error") or "").strip(),
         "managed_keys": managed_keys,
         "logs_size": logs_size,
         "db_backend": db.dialect_name,
     }
+
+
+@ui_bp.post("/settings/engine-defaults")
+def update_fleet_engine_defaults():
+    ctx = _ctx()
+    db = ctx["db"]
+    if "fleet_engine_config" in db.managed_setting_keys():
+        return redirect(url_for("ui.settings", engine_error="Managed via ConfigMap/Secret"))
+    if (request.form.get("action") or "").strip() == "reset":
+        set_fleet_engine_config(db, {})
+        return redirect(url_for("ui.settings", engine_saved="reset"))
+    try:
+        clean = _parse_engine_config_form(request.form, is_fleet=True)
+        set_fleet_engine_config(db, clean)
+    except ValueError as exc:
+        return redirect(url_for("ui.settings", engine_error=str(exc)))
+    return redirect(url_for("ui.settings", engine_saved="1"))
 
 
 @ui_bp.get("/settings")

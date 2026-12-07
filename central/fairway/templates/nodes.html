@@ -8,7 +8,6 @@
   data-public-url="{{ public_url }}"
   data-health-filter="{{ health_filter }}"
   data-q="{{ q }}"
-  data-inspect-drawer-url="{{ inspect_drawer_url or '' }}"
   data-logs-url="{{ url_for('ui.logs') }}"
   data-alerts-url="{{ url_for('ui.alerts') }}"
   x-data="fairwayNodesPage($el)"
@@ -136,10 +135,16 @@
         <span class="badge badge-xs badge-ghost font-mono text-[10px]" x-text="nodeMenu.status"></span>
       </li>
       <li>
-        <button type="button" @click="openInspector(nodeMenu.drawerUrl); closeNodeMenu()" class="gap-2">
+        <a :href="nodeMenu.detailUrl" @click="closeNodeMenu()" class="gap-2">
           {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>Inspect Telemetry</span>
-        </button>
+          <span>Engine Details</span>
+        </a>
+      </li>
+      <li>
+        <a :href="nodeMenu.detailUrl + '?tab=config'" @click="closeNodeMenu()" class="gap-2">
+          {{ icon('settings', 'w-3.5 h-3.5 text-base-content/60') }}
+          <span>Configure Engine</span>
+        </a>
       </li>
       <li>
         <a :href="logsUrl + '?node=' + encodeURIComponent(nodeMenu.name)" @click="closeNodeMenu()" class="gap-2">
@@ -330,15 +335,12 @@ function fairwayNodesPage(el) {
       id: '',
       name: '',
       status: '',
-      drawerUrl: '',
+      detailUrl: '',
       statusUrl: '',
       deleteUrl: '',
     },
     init() {
       this.syncLiveFlag();
-      if (el.dataset.inspectDrawerUrl) {
-        this.$nextTick(() => this.openInspector(el.dataset.inspectDrawerUrl));
-      }
     },
     syncLiveFlag() {
       window.__fairwayNodesLive = Boolean(this.livePoll && !this.nodeMenu.open);
@@ -360,10 +362,6 @@ function fairwayNodesPage(el) {
     setHealth(h) {
       this.healthFilter = (this.healthFilter === h) ? '' : h;
       this.$nextTick(() => this.triggerFilter(true));
-    },
-    openInspector(url) {
-      if (!url || !window.htmx) return;
-      window.htmx.ajax('GET', url, { target: '#fairway-slide-drawer' });
     },
     openNodeMenu(evt, btn) {
       var id = btn.dataset.nodeId || '';
@@ -388,7 +386,7 @@ function fairwayNodesPage(el) {
         id: id,
         name: btn.dataset.nodeName || '',
         status: btn.dataset.nodeStatus || '',
-        drawerUrl: btn.dataset.drawerUrl || '',
+        detailUrl: btn.dataset.detailUrl || '',
         statusUrl: btn.dataset.statusUrl || '',
         deleteUrl: btn.dataset.deleteUrl || '',
       };

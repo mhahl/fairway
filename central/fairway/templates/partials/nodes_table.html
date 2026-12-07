@@ -62,7 +62,7 @@
       <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono">{{ fleet_etag }}</code></span>
       {% endif %}
     </div>
-    <span class="font-mono tabular-nums text-[11px] text-base-content/55">Showing {{ pg.start }}–{{ pg.end }} of {{ filtered_total }}{{ ' (' ~ total_nodes ~ ' total)' if filtered_total != total_nodes else '' }} · Click row to inspect</span>
+    <span class="font-mono tabular-nums text-[11px] text-base-content/55">Showing {{ pg.start }}–{{ pg.end }} of {{ filtered_total }}{{ ' (' ~ total_nodes ~ ' total)' if filtered_total != total_nodes else '' }} · Click row for details &amp; settings</span>
   </div>
   {% endif %}
 
@@ -88,10 +88,10 @@
         </thead>
         <tbody class="divide-y divide-base-content/5">
           {% for n in nodes %}
-          {% set drawer_url = url_for('ui.partial_node_drawer', node_id=n.id) %}
+          {% set detail_url = url_for('ui.node_detail', node_id=n.id) %}
           <tr
-            data-drawer-url="{{ drawer_url }}"
-            @click="openInspector($el.dataset.drawerUrl)"
+            data-detail-url="{{ detail_url }}"
+            @click="window.location.href = $el.dataset.detailUrl"
             class="hover:bg-base-200/45 cursor-pointer transition-colors"
           >
             <td class="whitespace-nowrap">
@@ -110,8 +110,13 @@
               {% endif %}
             </td>
             <td>
-              <div class="font-mono text-xs font-semibold text-base-content hover:text-primary transition-colors">{{ n.name }}</div>
-              <div class="font-mono tabular-nums text-[10px] text-base-content/50">{{ n.id }}</div>
+              <div class="flex items-center gap-1.5">
+                <a href="{{ detail_url }}" @click.stop class="font-mono text-xs font-semibold text-base-content hover:text-primary transition-colors">{{ n.name }}</a>
+                {% if n.has_custom_config %}
+                <span class="badge badge-xs badge-soft badge-primary font-mono" title="Has per-engine config overrides">Custom</span>
+                {% endif %}
+              </div>
+              <div class="font-mono tabular-nums text-[10px] text-base-content/50">{{ n.description or n.id }}</div>
             </td>
             <td class="whitespace-nowrap">
               <div class="flex flex-col items-start gap-1 font-mono text-[11px]">
@@ -120,6 +125,7 @@
               </div>
             </td>
             <td class="whitespace-nowrap">
+              <div class="flex flex-col items-start gap-1">
               {% if n.sync_state == 'synced' %}
                 <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums" title="Matches fleet ETag {{ fleet_etag }}">
                   Synced · {{ n.synced_etag }}
@@ -133,6 +139,12 @@
                   Initial
                 </span>
               {% endif %}
+              {% if n.config_sync_state == 'pending' %}
+                <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums" title="Config update pending ({{ n.config_etag }})">
+                  Config Pending
+                </span>
+              {% endif %}
+              </div>
             </td>
             <td class="font-mono tabular-nums text-xs text-base-content/75 whitespace-nowrap" title="{{ n.last_seen|fmt_utc }}">{{ n.last_seen|fmt_ts }}</td>
             <td class="font-mono tabular-nums text-xs whitespace-nowrap">
@@ -185,7 +197,7 @@
                   data-node-id="{{ n.id }}"
                   data-node-name="{{ n.name }}"
                   data-node-status="{{ n.status }}"
-                  data-drawer-url="{{ drawer_url }}"
+                  data-detail-url="{{ detail_url }}"
                   data-status-url="{{ url_for('ui.update_node_status', node_id=n.id) }}"
                   data-delete-url="{{ url_for('ui.delete_node', node_id=n.id) }}"
                   @click="openNodeMenu($event, $el)"
