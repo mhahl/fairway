@@ -47,24 +47,36 @@
           </div>
         </div>
 
-        <!-- Global Quick Search (/) -->
-        <form action="{{ url_for('ui.global_search') }}" method="get" class="hidden md:flex items-center flex-1 max-w-md">
-          <div class="relative w-full">
-            <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">
-              {{ icon('search', 'w-4 h-4') }}
-            </span>
-            <input
-              x-ref="globalSearch"
-              type="text"
-              name="q"
-              value="{{ request.args.get('q', '') }}"
-              aria-label="Global quick search"
-              placeholder="Jump to IP, CIDR, host, or fw-... Ref ID"
-              class="input input-sm w-full pl-9 pr-10 bg-base-100 border border-base-content/10 focus:border-primary/60 focus:outline-none text-xs font-mono"
-            >
-            <kbd class="kbd kbd-xs absolute right-2.5 top-1/2 -translate-y-1/2 bg-base-200 border-base-content/15 text-base-content/50">/</kbd>
-          </div>
-        </form>
+        <!-- Global Quick Search (/) + Command Palette (Cmd+K) -->
+        <div class="hidden md:flex items-center gap-2 flex-1 max-w-lg">
+          <form action="{{ url_for('ui.global_search') }}" method="get" class="flex-1">
+            <div class="relative w-full">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">
+                {{ icon('search', 'w-4 h-4') }}
+              </span>
+              <input
+                x-ref="globalSearch"
+                type="text"
+                name="q"
+                value="{{ request.args.get('q', '') }}"
+                aria-label="Global quick search"
+                placeholder="Jump to IP, CIDR, host, or fw-... Ref ID"
+                class="input input-sm w-full pl-9 pr-10 bg-base-100 border border-base-content/10 focus:border-primary/60 focus:outline-none text-xs font-mono"
+              >
+              <kbd class="kbd kbd-xs absolute right-2.5 top-1/2 -translate-y-1/2 bg-base-200 border-base-content/15 text-base-content/50">/</kbd>
+            </div>
+          </form>
+          <button
+            type="button"
+            @click="openCmdPalette()"
+            class="btn btn-sm btn-ghost border border-base-content/10 bg-base-100 gap-1.5 text-xs text-base-content/70 hover:text-base-content shrink-0"
+            title="Open Command Palette (Cmd+K / Ctrl+K)"
+            aria-label="Open Command Palette"
+          >
+            <span class="hidden xl:inline">Jump</span>
+            <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 font-mono">⌘K</kbd>
+          </button>
+        </div>
 
         <!-- Right Controls -->
         <div class="flex items-center gap-2 shrink-0">
@@ -250,6 +262,40 @@
     </div>
   </div>
 
+  <!-- Global Command Palette Modal (Cmd+K / Ctrl+K) -->
+  <div
+    x-show="cmdOpen"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-16 px-4"
+    @click.self="closeCmdPalette()"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Command palette"
+  >
+    <div class="w-full max-w-xl bg-base-100 border border-base-content/15 rounded-2xl shadow-2xl overflow-hidden">
+      <div class="px-3.5 py-3 border-b border-base-content/10 flex items-center gap-2.5">
+        <span class="text-base-content/45">{{ icon('search', 'w-4 h-4') }}</span>
+        <input
+          id="cmd-palette-input"
+          x-ref="cmdInput"
+          type="text"
+          name="q"
+          autocomplete="off"
+          placeholder="Search rules, scenarios, engines, IPs, or pages..."
+          hx-get="{{ url_for('ui.partial_command_search') }}"
+          hx-trigger="input changed delay:150ms, openCmd"
+          hx-target="#cmd-palette-results"
+          class="flex-1 bg-transparent border-0 outline-none text-sm font-mono placeholder:text-base-content/40"
+        >
+        <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 text-base-content/55">ESC</kbd>
+      </div>
+      <div id="cmd-palette-results" class="max-h-[60vh] overflow-y-auto">
+        <div class="p-6 text-center text-xs text-base-content/50">Type to search Fairway…</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Slide-over Drawer Container (used by Alerts Inspector) -->
   <div id="fairway-slide-drawer"></div>
 
@@ -360,7 +406,21 @@
         mobileOpen: false,
         collapsed: savedCol,
         theme: savedTheme,
+        cmdOpen: false,
         toasts: [],
+        openCmdPalette() {
+          this.cmdOpen = true;
+          this.$nextTick(() => {
+            if (this.$refs.cmdInput) {
+              this.$refs.cmdInput.focus();
+              this.$refs.cmdInput.select();
+              if (window.htmx) window.htmx.trigger(this.$refs.cmdInput, 'openCmd');
+            }
+          });
+        },
+        closeCmdPalette() {
+          this.cmdOpen = false;
+        },
         toggleCollapse() {
           this.collapsed = !this.collapsed;
           try { localStorage.setItem('fairway-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
@@ -372,7 +432,18 @@
           window.dispatchEvent(new CustomEvent('fairway-theme-changed', { detail: { theme: this.theme } }));
         },
         handleShortcut(e) {
-          if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            if (this.cmdOpen) this.closeCmdPalette();
+            else this.openCmdPalette();
+            return;
+          }
+          if (e.key === 'Escape' && this.cmdOpen) {
+            e.preventDefault();
+            this.closeCmdPalette();
+            return;
+          }
+          if (e.key === '/' && !this.cmdOpen && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
             if (this.$refs.globalSearch) {
               e.preventDefault();
               this.$refs.globalSearch.focus();

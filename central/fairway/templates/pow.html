@@ -9,18 +9,20 @@
     cookieTtl: '{{ s.pow_cookie_ttl_sec or 86400 }}'
   }"
 >
-  <!-- Header Actions & Tab Bar (matches Rules & Scenarios / Decisions console layout) -->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
+  <!-- Header Actions & Unified Tab Bar -->
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
+    <div role="tablist" class="tabs tabs-border">
       <a
+        role="tab"
         href="{{ url_for('ui.compute_challenge', tab='policies') }}"
-        class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'policies' else '' }}"
+        class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'policies' else 'text-base-content/65' }}"
       >
-        Challenge Policies <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_policies }})</span>
+        Challenge Policies <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_policies }}</span>
       </a>
       <a
+        role="tab"
         href="{{ url_for('ui.compute_challenge', tab='settings') }}"
-        class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'settings' else '' }}"
+        class="tab text-xs font-medium {{ 'tab-active text-primary' if tab == 'settings' else 'text-base-content/65' }}"
       >
         Settings &amp; Secret
       </a>

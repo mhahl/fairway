@@ -9,14 +9,14 @@
   @keydown.escape.window="handleEscape()"
   @resize.window="closeRuleMenu()"
 >
-  <!-- Header Actions -->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div class="tabs tabs-box bg-base-100 border border-base-content/10 p-1">
-      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'url_rules' else '' }}">
-        URL &amp; Header Rules <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_url_rules }})</span>
+  <!-- Header Actions & Unified Tabs -->
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
+    <div role="tablist" class="tabs tabs-border">
+      <a role="tab" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'url_rules' else 'text-base-content/65' }}">
+        URL &amp; Header Rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
       </a>
-      <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab h-8 text-xs {{ 'bg-primary text-primary-content rounded-md' if tab == 'scenarios' else '' }}">
-        Behavioral Scenarios <span class="ml-1.5 font-mono tabular-nums text-[11px] opacity-80">({{ total_scenarios }})</span>
+      <a role="tab" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'scenarios' else 'text-base-content/65' }}">
+        Behavioral Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
       </a>
     </div>
 
@@ -42,18 +42,16 @@
         {{ icon('package', 'w-3.5 h-3.5') }} Preset Packs
       </button>
       {% if tab == 'scenarios' %}
-      <button
-        type="button"
-        hx-get="{{ url_for('ui.partial_new_scenario_modal') }}"
-        hx-target="#rules-modal-slot"
+      <a
+        href="{{ url_for('ui.new_scenario_page') }}"
         class="btn btn-sm btn-primary gap-1.5"
       >
         {{ icon('plus', 'w-4 h-4') }} Add Scenario
-      </button>
+      </a>
       {% elif tab == 'url_rules' %}
-      <button type="button" @click="addRuleModal = true" class="btn btn-sm btn-primary gap-1.5">
+      <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary gap-1.5">
         {{ icon('plus', 'w-4 h-4') }} Add URL Rule
-      </button>
+      </a>
       {% endif %}
     </div>
   </div>
@@ -150,8 +148,48 @@
   </div>
   {% endif %}
 
-  <!-- Search & Filter Bar -->
+  <!-- Origin Filter Pills + Search & Filter Bar -->
   {% if tab != 'yaml' %}
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      {% for o_val, o_lbl in [('all', 'All'), ('custom', 'Custom'), ('builtin', 'Built-in'), ('modified', 'Modified')] %}
+      {% if o_val != 'modified' or origin_counts.modified > 0 or origin_filter == 'modified' %}
+      <button
+        type="button"
+        @click="setOrigin('{{ o_val }}')"
+        class="px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
+        :class="originFilter === '{{ o_val }}' ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 text-base-content/70 border-base-content/10 hover:border-base-content/25'"
+      >
+        <span>{{ o_lbl }}</span>
+        <span class="font-mono tabular-nums text-[10px] opacity-80">{{ origin_counts[o_val] }}</span>
+      </button>
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div x-show="viewMode === 'grouped'" class="flex items-center gap-1">
+        <button type="button" @click="toggleAllGroups(true)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content">Expand all</button>
+        <span class="text-base-content/25 text-[10px]">·</span>
+        <button type="button" @click="toggleAllGroups(false)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content">Collapse all</button>
+      </div>
+      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-[11px]">
+        <button
+          type="button"
+          @click="setView('grouped')"
+          class="px-2 py-0.5 rounded-md font-medium transition-colors"
+          :class="viewMode === 'grouped' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+        >Grouped</button>
+        <button
+          type="button"
+          @click="setView('flat')"
+          class="px-2 py-0.5 rounded-md font-medium transition-colors"
+          :class="viewMode === 'flat' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+        >Flat</button>
+      </div>
+    </div>
+  </div>
+
   <form
     id="rules-filter-form"
     x-ref="filterForm"
@@ -163,16 +201,18 @@
     class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="origin" :value="originFilter">
+    <input type="hidden" name="view" :value="viewMode">
     <input type="hidden" name="p" value="{{ pg.page if pg else 1 }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page if pg else 25 }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+    <label class="input input-sm flex-1 min-w-[220px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
       <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
         type="text"
         name="q"
         x-model="q"
         aria-label="Filter rules and scenarios"
-        placeholder="{{ 'Search rules by name, pattern, host, method...' if tab == 'url_rules' else 'Search scenarios by name, kind, host, path...' }}"
+        placeholder="{{ 'Search rules by name, pack, pattern, host...' if tab == 'url_rules' else 'Search scenarios by name, pack, kind, host...' }}"
         class="grow min-w-0"
       >
       <button
@@ -185,18 +225,35 @@
       >{{ icon('x', 'w-3 h-3') }}</button>
     </label>
 
-    {% if tab == 'url_rules' %}
     <select name="category" x-model="categoryFilter" aria-label="Filter by category" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       <option value="">All Categories</option>
       {% for cat in categories %}
       <option value="{{ cat }}" {{ 'selected' if category_filter == cat }}>{{ cat }}</option>
       {% endfor %}
     </select>
-    {% endif %}
+
+    <select name="action" x-model="actionFilter" aria-label="Filter by action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+      <option value="">All Actions</option>
+      {% if tab == 'url_rules' %}
+      {% for val, lbl in [('instant_ban', 'Instant Ban'), ('block_and_count', 'Block & Count'), ('block', 'Block'), ('challenge', 'Challenge'), ('allow', 'Allow'), ('log_only', 'Log Only')] %}
+      <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
+      {% endfor %}
+      {% else %}
+      {% for val, lbl in [('ban', 'Ban'), ('challenge', 'Challenge'), ('log_only', 'Log Only')] %}
+      <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
+      {% endfor %}
+      {% endif %}
+    </select>
 
     <select name="status" x-model="statusFilter" aria-label="Filter by status" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
       {% for val, lbl in [('all', 'All Statuses'), ('enabled', 'Enforcing'), ('dry_run', 'Dry-Run'), ('disabled', 'Disabled')] %}
       <option value="{{ val }}" {{ 'selected' if status_filter == val }}>{{ lbl }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="sort" x-model="sortBy" aria-label="Sort order" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+      {% for val, lbl in [('custom_first', 'Sort: Custom First'), ('hits_desc', 'Sort: Most Hits (24h)'), ('category', 'Sort: Category'), ('name', 'Sort: Name A–Z')] %}
+      <option value="{{ val }}" {{ 'selected' if sort_by == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
 
@@ -241,6 +298,12 @@
         <button type="button" @click="editMenuRule()" class="gap-2">
           {{ icon('edit', 'w-3.5 h-3.5 text-base-content/60') }}
           <span>Edit Rule (Form / YAML)</span>
+        </button>
+      </li>
+      <li x-show="ruleMenu.resetUrl">
+        <button type="button" @click="resetMenuRule()" class="gap-2 text-warning hover:bg-warning/15">
+          {{ icon('refresh', 'w-3.5 h-3.5') }}
+          <span>Reset to Default</span>
         </button>
       </li>
       <li>
@@ -575,6 +638,10 @@
     'q': q,
     'categoryFilter': category_filter,
     'statusFilter': status_filter,
+    'originFilter': origin_filter,
+    'actionFilter': action_filter,
+    'sortBy': sort_by,
+    'viewMode': view_mode,
     'bulkUrl': url_for('ui.bulk_url_rules_action'),
     'alertsBaseUrl': url_for('ui.alerts'),
   }|tojson }};
@@ -587,6 +654,10 @@
       q: __fairwayRulesInit.q || '',
       categoryFilter: __fairwayRulesInit.categoryFilter || '',
       statusFilter: __fairwayRulesInit.statusFilter || 'all',
+      originFilter: __fairwayRulesInit.originFilter || 'all',
+      actionFilter: __fairwayRulesInit.actionFilter || '',
+      sortBy: __fairwayRulesInit.sortBy || 'custom_first',
+      viewMode: __fairwayRulesInit.viewMode || 'grouped',
 
       addRuleModal: false,
       addRuleMode: 'form',
@@ -612,6 +683,7 @@
         name: '',
         editUrl: '',
         cloneUrl: '',
+        resetUrl: '',
         deleteUrl: '',
       },
 
@@ -625,7 +697,31 @@
       },
 
       get hasActiveFilters() {
-        return this.q.trim() !== '' || this.categoryFilter !== '' || this.statusFilter !== 'all';
+        return (
+          this.q.trim() !== '' ||
+          this.categoryFilter !== '' ||
+          this.statusFilter !== 'all' ||
+          this.originFilter !== 'all' ||
+          this.actionFilter !== ''
+        );
+      },
+
+      setOrigin(val) {
+        this.originFilter = val;
+        this.$nextTick(() => this.triggerFilter(true));
+      },
+
+      setView(val) {
+        this.viewMode = val;
+        this.$nextTick(() => this.triggerFilter(false));
+      },
+
+      toggleAllGroups(open) {
+        const wrap = document.getElementById('rules-content-wrap');
+        if (!wrap) return;
+        wrap.querySelectorAll('details[data-rule-group]').forEach((d) => {
+          d.open = Boolean(open);
+        });
       },
 
       get selectedRuleCount() {
@@ -678,6 +774,8 @@
         this.q = '';
         this.categoryFilter = '';
         this.statusFilter = 'all';
+        this.originFilter = 'all';
+        this.actionFilter = '';
         this.$nextTick(() => this.triggerFilter(true));
       },
 
@@ -758,6 +856,7 @@
           name: btn.dataset.ruleName || id,
           editUrl: btn.dataset.editUrl || '',
           cloneUrl: btn.dataset.cloneUrl || '',
+          resetUrl: btn.dataset.resetUrl || '',
           deleteUrl: btn.dataset.deleteUrl || '',
         };
       },
@@ -779,8 +878,8 @@
       editMenuRule() {
         const url = this.ruleMenu.editUrl;
         this.closeRuleMenu();
-        if (!url || !window.htmx) return;
-        window.htmx.ajax('GET', url, { target: '#rules-modal-slot' });
+        if (!url) return;
+        window.location.href = url;
       },
 
       _pgValues() {
@@ -792,14 +891,41 @@
         };
       },
 
+      _filterValues() {
+        const pgv = this._pgValues();
+        return {
+          tab: 'url_rules',
+          q: this.q,
+          category: this.categoryFilter,
+          status: this.statusFilter,
+          origin: this.originFilter,
+          action: this.actionFilter,
+          sort: this.sortBy,
+          view: this.viewMode,
+          p: pgv.p,
+          per_page: pgv.per_page,
+        };
+      },
+
       cloneMenuRule() {
         const url = this.ruleMenu.cloneUrl;
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
-        const pgv = this._pgValues();
         window.htmx.ajax('POST', url, {
           target: '#rules-content-wrap',
-          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter, p: pgv.p, per_page: pgv.per_page },
+          values: this._filterValues(),
+        });
+      },
+
+      resetMenuRule() {
+        const url = this.ruleMenu.resetUrl;
+        const name = this.ruleMenu.name;
+        this.closeRuleMenu();
+        if (!url || !window.htmx) return;
+        if (!window.confirm("Reset built-in rule '" + name + "' to its default configuration?")) return;
+        window.htmx.ajax('POST', url, {
+          target: '#rules-content-wrap',
+          values: this._filterValues(),
         });
       },
 
@@ -809,10 +935,9 @@
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
         if (!window.confirm("Delete URL rule '" + name + "'?")) return;
-        const pgv = this._pgValues();
         window.htmx.ajax('DELETE', url, {
           target: '#rules-content-wrap',
-          values: { tab: 'url_rules', q: this.q, category: this.categoryFilter, status: this.statusFilter, p: pgv.p, per_page: pgv.per_page },
+          values: this._filterValues(),
         });
       },
 

@@ -263,6 +263,38 @@
                 </div>
                 {% endif %}
               </div>
+
+              <!-- Quick Rule & Engine Ignore Actions -->
+              <div class="lg:col-span-12 flex flex-wrap items-center gap-2 pt-2 border-t border-base-content/10">
+                <a
+                  href="{{ url_for('ui.new_url_rule_page', path=row.path, host=row.host, method=row.method, ua=row.ua) }}"
+                  class="btn btn-xs btn-ghost border border-base-content/15 gap-1 text-[11px]"
+                >{{ icon('plus', 'w-3 h-3 text-primary') }} Create Rule from Path</a>
+                {% if row.ua %}
+                <a
+                  href="{{ url_for('ui.new_url_rule_page', target='user_agent', ua=row.ua, host=row.host) }}"
+                  class="btn btn-xs btn-ghost border border-base-content/15 gap-1 text-[11px]"
+                >{{ icon('shield', 'w-3 h-3 text-info') }} Rule from User-Agent</a>
+                {% endif %}
+                {% if row.node_id or row.node_name %}
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.quick_ignore_node_path', node_id=(row.node_id or row.node_name)) }}"
+                  hx-vals='{{ {"path": row.path, "mode": "ignore_log"}|tojson }}'
+                  hx-swap="none"
+                  class="btn btn-xs btn-ghost border border-base-content/15 gap-1 text-[11px]"
+                  title="Suppress routine allow logs for {{ row.path }} on {{ row.node_name }} while keeping enforcement active"
+                >Ignore Log Path on {{ row.node_name or 'Engine' }}</button>
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.quick_ignore_node_path', node_id=(row.node_id or row.node_name)) }}"
+                  hx-vals='{{ {"path": row.path, "mode": "bypass"}|tojson }}'
+                  hx-confirm="Completely bypass Fairway enforcement & logging for '{{ row.path }}' on {{ row.node_name or 'this engine' }}?"
+                  hx-swap="none"
+                  class="btn btn-xs btn-ghost border border-base-content/15 gap-1 text-[11px] text-warning"
+                >Bypass Path on Engine</button>
+                {% endif %}
+              </div>
             </div>
           </td>
         </tr>

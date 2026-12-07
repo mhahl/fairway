@@ -1870,7 +1870,7 @@ def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway
     assert "badge-soft" in alerts_html
     assert '?range=1h' not in alerts_html  # duplicate topbar range switcher removed on Alerts
 
-    settings_html = client.get("/settings").get_data(as_text=True)
+    settings_html = client.get("/settings?tab=allowlists").get_data(as_text=True)
     assert 'hx-confirm="Remove 192.0.2.50/32 from allow?"' in settings_html
     assert 'aria-label="Remove 192.0.2.50/32"' in settings_html
     assert 'data-copy="192.0.2.50/32"' in settings_html
@@ -2100,7 +2100,7 @@ def test_pagination_across_all_tables_and_scenarios(client, fairway_ctx):
     total_allowlists = base_allowlists + add_allowlists
     r_al_p2 = client.get("/partials/settings/allowlists?p=2")
     assert r_al_p2.status_code == 200
-    assert r_al_p2.headers.get("HX-Replace-Url") == "/settings?p=2"
+    assert r_al_p2.headers.get("HX-Replace-Url") == "/settings?tab=allowlists&p=2"
     al_p2_html = r_al_p2.get_data(as_text=True)
     assert f"26–{min(50, total_allowlists)}" in al_p2_html
 
@@ -2116,8 +2116,54 @@ def test_pagination_across_all_tables_and_scenarios(client, fairway_ctx):
     for aid in al_p2_ids:
         r_al_del = client.delete(f"/settings/allowlists/{aid}?p=2&per_page=25", headers=hdrs)
         assert r_al_del.status_code == 200
-    assert r_al_del.headers.get("HX-Replace-Url") == "/settings"
+    assert r_al_del.headers.get("HX-Replace-Url") == "/settings?tab=allowlists"
     assert "1–25" in r_al_del.get_data(as_text=True)
+
+
+def test_settings_tabs_and_redirects(client, fairway_ctx):
+    csrf = _extract_csrf(client.get("/settings").get_data(as_text=True))
+    hdrs = {"X-CSRF-Token": csrf}
+
+    # Default / invalid tab renders General tab
+    for url in ("/settings", "/settings?tab=general", "/settings?tab=bogus"):
+        html = client.get(url).get_data(as_text=True)
+        assert "Fleet Enrollment" in html
+        assert "Access Log Retention" in html
+        assert "Automation API Tokens" not in html
+
+    # Each dedicated tab renders only its section
+    al_html = client.get("/settings?tab=allowlists").get_data(as_text=True)
+    assert "Allowlists &amp; Trusted Proxies" in al_html
+    assert "Fleet Enrollment" not in al_html
+
+    eng_html = client.get("/settings?tab=engines").get_data(as_text=True)
+    assert "Security Engine Fleet Defaults" in eng_html
+    assert "Fleet Enrollment" not in eng_html
+
+    notif_html = client.get("/settings?tab=notifications").get_data(as_text=True)
+    assert "Notifications (SMTP &amp; Telegram)" in notif_html
+    assert "Fleet Enrollment" not in notif_html
+
+    tok_html = client.get("/settings?tab=tokens").get_data(as_text=True)
+    assert "Automation API Tokens" in tok_html
+    assert "Fleet Enrollment" not in tok_html
+
+    # POST handlers redirect back to their originating tab
+    r_eng = client.post(
+        "/settings/engine-defaults",
+        data={"csrf_token": csrf, "action": "save", "bypass_paths": "/healthz"},
+        headers=hdrs,
+    )
+    assert r_eng.status_code == 302
+    assert "tab=engines" in r_eng.headers["Location"]
+
+    r_ret = client.post(
+        "/settings/retention",
+        data={"csrf_token": csrf, "action": "save", "log_retention_days": "7"},
+        headers=hdrs,
+    )
+    assert r_ret.status_code == 302
+    assert "tab=general" in r_ret.headers["Location"]
 
 
 def test_logs_lookahead_pagination_and_live_tail_pause(client, fairway_ctx):

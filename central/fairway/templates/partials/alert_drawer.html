@@ -119,7 +119,13 @@
 
     <!-- Offending URLs -->
     <div>
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50 mb-1.5">Captured Offending URLs ({{ alert.sample_urls|length }})</div>
+      <div class="flex items-center justify-between gap-2 mb-1.5">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Captured Offending URLs ({{ alert.sample_urls|length }})</div>
+        <a
+          href="{{ url_for('ui.new_url_rule_page', path=(alert.sample_urls[0].split('?')[0] if alert.sample_urls else ''), host=(alert.host or ''), ua=(alert.user_agent or '')) }}"
+          class="btn btn-xs btn-ghost border border-base-content/15 gap-1 text-[11px]"
+        >Create Rule from Alert</a>
+      </div>
       {% if alert.sample_urls %}
       <div class="rounded-lg bg-base-300 border border-base-content/10 divide-y divide-base-content/5 max-h-60 overflow-y-auto">
         {% for u in alert.sample_urls %}

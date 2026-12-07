@@ -1,0 +1,91 @@
+{% from 'partials/_icons.html' import icon %}
+<div class="divide-y divide-base-content/10 text-xs">
+  {% if ip_shortcuts %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">Direct Lookup · {{ q }}</div>
+    {% for item in ip_shortcuts %}
+    <a href="{{ item.url }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <span class="font-medium">{{ item.label }}</span>
+      <span class="font-mono text-[10px] text-base-content/50">{{ item.hint }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if engines %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">Security Engines</div>
+    {% for n in engines %}
+    <a href="{{ url_for('ui.node_detail', node_id=n.id) }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <div class="min-w-0">
+        <div class="font-mono font-semibold truncate">{{ n.name }}</div>
+        {% if n.description %}<div class="text-[10px] text-base-content/55 truncate">{{ n.description }}</div>{% endif %}
+      </div>
+      <span class="badge badge-xs badge-ghost font-mono">{{ n.status }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if url_rules %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">URL &amp; Header Rules</div>
+    {% for r in url_rules %}
+    <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <div class="min-w-0">
+        <div class="font-medium truncate">{{ r.name }}</div>
+        <div class="font-mono text-[10px] text-base-content/50 truncate">{{ r.id }} · {{ r.category }}</div>
+      </div>
+      <span class="badge badge-xs font-mono {{ 'badge-soft badge-warning' if r.dry_run else ('badge-soft badge-success' if r.enabled else 'badge-ghost') }}">{{ r.action }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if scenarios %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">Behavioral Scenarios</div>
+    {% for sc in scenarios %}
+    <a href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <div class="min-w-0">
+        <div class="font-medium truncate">{{ sc.name }}</div>
+        <div class="font-mono text-[10px] text-base-content/50 truncate">{{ sc.kind }} · {{ sc.threshold }}/{{ sc.window_sec }}s</div>
+      </div>
+      <span class="badge badge-xs badge-ghost font-mono">{{ sc.action }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if blocklists %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">Blocklist Feeds</div>
+    {% for bl in blocklists %}
+    <a href="{{ url_for('ui.blocklists') }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <span class="font-medium truncate">{{ bl.name }}</span>
+      <span class="badge badge-xs badge-ghost font-mono">{{ bl.kind }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if nav_items %}
+  <div class="p-2">
+    <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-base-content/50">Quick Jump</div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
+      {% for item in nav_items %}
+      <a href="{{ item.url }}" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+        <span class="font-medium truncate">{{ item.label }}</span>
+        <span class="text-[10px] text-base-content/45 shrink-0">{{ item.group }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not ip_shortcuts and not engines and not url_rules and not scenarios and not blocklists and not nav_items %}
+  <div class="p-8 text-center text-xs text-base-content/50">
+    No matching engines, rules, scenarios, or pages for <code class="font-mono">{{ q }}</code>.
+  </div>
+  {% endif %}
+</div>

@@ -41,8 +41,8 @@ def test_api_token_auth_scopes_isolation_and_ui_lifecycle(client, fairway_ctx):
     assert m_tok is not None, "Expected one-time plaintext fwt_* token in UI response"
     ui_token = m_tok.group(1)
 
-    # Subsequent GET /settings never reveals plaintext again
-    settings_html = client.get("/settings").get_data(as_text=True)
+    # Subsequent GET /settings?tab=tokens never reveals plaintext again
+    settings_html = client.get("/settings?tab=tokens").get_data(as_text=True)
     assert "ui-automation" in settings_html
     assert ui_token[:12] in settings_html
     assert ui_token not in settings_html

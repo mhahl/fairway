@@ -46,6 +46,11 @@ from .node_config import (
     parse_node_config_json,
     resolve_effective_node_config,
 )
+from .rule_catalog import (
+    classify_scenario,
+    classify_url_rule,
+    get_builtin_catalog,
+)
 from .yaml_io import (
     export_blocklists_yaml,
     export_engine_configs_yaml,
@@ -1139,20 +1144,29 @@ def api_overview_timeline():
 @mgmt_api_bp.get("/rules")
 @require_api_token("rules:read")
 def api_list_rules():
-    db = _ctx()["db"]
+    ctx = _ctx()
+    db = ctx["db"]
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
     page, per_page = _parse_paging(default_per_page=25)
     q = (request.args.get("q") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
     status = (request.args.get("status") or "all").strip().lower()
+    origin = (request.args.get("origin") or "all").strip().lower()
 
     with db.fairway_session() as session:
         all_rows = [
-            _serialize_url_rule(r)
+            classify_url_rule(_serialize_url_rule(r), catalog)
             for r in session.scalars(select(URLRule).order_by(URLRule.category, URLRule.id))
         ]
     filtered = []
     for item in all_rows:
         if category and item["category"] != category:
+            continue
+        if origin == "custom" and item["origin"] != "custom":
+            continue
+        if origin == "builtin" and item["origin"] != "builtin":
+            continue
+        if origin == "modified" and not item["is_modified"]:
             continue
         if status == "enabled" and (not item["enabled"] or item["dry_run"]):
             continue
@@ -1162,7 +1176,15 @@ def api_list_rules():
             continue
         if q:
             hay = " ".join(
-                [item["id"], item["name"], item["category"], item["target"], *item["patterns"]]
+                [
+                    item["id"],
+                    item["name"],
+                    item["category"],
+                    item.get("pack_label") or "",
+                    item.get("summary") or "",
+                    item["target"],
+                    *item["patterns"],
+                ]
             ).lower()
             if q not in hay:
                 continue
@@ -1176,11 +1198,13 @@ def api_list_rules():
 @mgmt_api_bp.get("/rules/<rule_id>")
 @require_api_token("rules:read")
 def api_get_rule(rule_id: str):
-    with _ctx()["db"].fairway_session() as session:
+    ctx = _ctx()
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
+    with ctx["db"].fairway_session() as session:
         row = session.get(URLRule, rule_id)
         if row is None:
             return _err("not_found", f"URL rule '{rule_id}' not found", 404)
-        return jsonify({"rule": _serialize_url_rule(row)})
+        return jsonify({"rule": classify_url_rule(_serialize_url_rule(row), catalog)})
 
 
 @mgmt_api_bp.post("/rules")
@@ -1355,20 +1379,29 @@ def api_test_rules():
 @mgmt_api_bp.get("/scenarios")
 @require_api_token("scenarios:read")
 def api_list_scenarios():
-    db = _ctx()["db"]
+    ctx = _ctx()
+    db = ctx["db"]
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
     page, per_page = _parse_paging(default_per_page=25)
     q = (request.args.get("q") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
     status = (request.args.get("status") or "all").strip().lower()
+    origin = (request.args.get("origin") or "all").strip().lower()
 
     with db.fairway_session() as session:
         all_rows = [
-            _serialize_scenario(r)
+            classify_scenario(_serialize_scenario(r), catalog)
             for r in session.scalars(select(Scenario).order_by(Scenario.id))
         ]
     filtered = []
     for sc in all_rows:
         if category and sc["category"] != category:
+            continue
+        if origin == "custom" and sc["origin"] != "custom":
+            continue
+        if origin == "builtin" and sc["origin"] != "builtin":
+            continue
+        if origin == "modified" and not sc["is_modified"]:
             continue
         if status == "enabled" and (not sc["enabled"] or sc["dry_run"]):
             continue
@@ -1376,7 +1409,11 @@ def api_list_scenarios():
             continue
         if status == "disabled" and sc["enabled"]:
             continue
-        if q and q not in f"{sc['id']} {sc['name']} {sc['kind']} {sc['category']}".lower():
+        if (
+            q
+            and q
+            not in f"{sc['id']} {sc['name']} {sc['kind']} {sc['category']} {sc.get('pack_label') or ''} {sc.get('summary') or ''}".lower()
+        ):
             continue
         filtered.append(sc)
     pg = _exact_pagination(page, per_page, len(filtered))
@@ -1387,11 +1424,13 @@ def api_list_scenarios():
 @mgmt_api_bp.get("/scenarios/<scenario_id>")
 @require_api_token("scenarios:read")
 def api_get_scenario(scenario_id: str):
-    with _ctx()["db"].fairway_session() as session:
+    ctx = _ctx()
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
+    with ctx["db"].fairway_session() as session:
         row = session.get(Scenario, scenario_id)
         if row is None:
             return _err("not_found", f"Scenario '{scenario_id}' not found", 404)
-        return jsonify({"scenario": _serialize_scenario(row)})
+        return jsonify({"scenario": classify_scenario(_serialize_scenario(row), catalog)})
 
 
 @mgmt_api_bp.post("/scenarios")

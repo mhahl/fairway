@@ -1,9 +1,415 @@
 {% from 'partials/_icons.html' import icon %}
 {% from 'partials/_pagination.html' import render_pagination %}
+
+{% macro render_url_rule_row(r) %}
+<tr
+  data-rule-row
+  data-rule-id="{{ r.id }}"
+  class="transition-colors hover:bg-base-200/45 {{ 'opacity-60' if not r.enabled }}"
+  :class="isSelected($el.dataset.ruleId) ? 'bg-primary/10 opacity-100' : ''"
+>
+  <td class="w-8 pr-1">
+    <input
+      type="checkbox"
+      data-rule-id="{{ r.id }}"
+      aria-label="Select URL rule {{ r.name }}"
+      class="checkbox checkbox-xs"
+      :checked="isSelected($el.dataset.ruleId)"
+      @click="toggleRule($el.dataset.ruleId, $event)"
+    >
+  </td>
+  <td class="max-w-[300px]">
+    <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}" class="font-medium text-xs hover:text-primary hover:underline transition-colors">{{ r.name }}</a>
+    {% if r.summary %}
+    <div class="text-[11px] text-base-content/60 mt-0.5 leading-snug">{{ r.summary }}</div>
+    {% endif %}
+    <div class="flex flex-wrap items-center gap-1 mt-1">
+      {% if r.origin == 'custom' %}
+      <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+      {% else %}
+      <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in · {{ r.pack_label }}</span>
+      {% if r.is_modified %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono">Modified</span>
+      {% endif %}
+      {% endif %}
+      <span class="badge badge-xs badge-soft badge-info">{{ r.category }}</span>
+      <span class="font-mono tabular-nums text-[10px] text-base-content/45">{{ r.id }}</span>
+    </div>
+  </td>
+  <td class="max-w-[340px]">
+    <div class="flex flex-wrap gap-1 mb-1">
+      {% if r.negate %}
+      <span class="badge badge-xs badge-soft badge-error font-mono" title="Negated pattern match">NOT</span>
+      {% endif %}
+      {% if r.match_type == 'missing' and not r.patterns %}
+      <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px]">(missing)</code>
+      {% endif %}
+      {% for p in r.patterns[:4] %}
+      <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[180px]" title="{{ p }}">{{ p }}</code>
+      {% endfor %}
+      {% if r.patterns|length > 4 %}
+      <span class="badge badge-xs badge-ghost font-mono text-[10px]">+{{ r.patterns|length - 4 }}</span>
+      {% endif %}
+    </div>
+    <div class="flex flex-wrap items-center gap-1 text-[10px]">
+      <span class="badge badge-xs badge-ghost font-mono">
+        {{ r.target }}{% if r.target in ('header', 'cookie') and r.header_name %}:{{ r.header_name }}{% endif %}
+      </span>
+      <span class="badge badge-xs badge-soft badge-primary font-mono">{{ r.match_type }}</span>
+      {% for m in r.methods %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono">{{ m }}</span>
+      {% endfor %}
+      {% for h in r.include_hosts %}
+      <span class="badge badge-xs badge-soft badge-success font-mono" title="Included host">{{ h }}</span>
+      {% endfor %}
+      {% for h in r.exclude_hosts %}
+      <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded host">!{{ h }}</span>
+      {% endfor %}
+      {% for ipath in r.include_paths %}
+      <span class="badge badge-xs badge-soft badge-info font-mono" title="Included path prefix">{{ ipath }}</span>
+      {% endfor %}
+      {% for epath in r.exclude_paths %}
+      <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded path prefix">!{{ epath }}</span>
+      {% endfor %}
+      {% for cc in r.include_countries %}
+      <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included country">geo:{{ cc }}</span>
+      {% endfor %}
+      {% for cc in r.exclude_countries %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono" title="Allowed/excluded country">!geo:{{ cc }}</span>
+      {% endfor %}
+      {% for asn in r.include_asns %}
+      <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included ASN">{{ asn }}</span>
+      {% endfor %}
+      {% for asn in r.exclude_asns %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded ASN">!{{ asn }}</span>
+      {% endfor %}
+      {% for cidr in r.include_cidrs %}
+      <span class="badge badge-xs badge-soft badge-info font-mono" title="Included source CIDR">{{ cidr }}</span>
+      {% endfor %}
+      {% for cidr in r.exclude_cidrs %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded source CIDR">!{{ cidr }}</span>
+      {% endfor %}
+      {% if r.rate_limit_requests and r.rate_limit_window_sec %}
+      <span class="badge badge-xs badge-soft badge-warning font-mono" title="Instant edge rate limit">{{ r.rate_limit_requests }}/{{ r.rate_limit_window_sec|fmt_dur }}</span>
+      {% endif %}
+      {% if r.expires_at %}
+      <span class="badge badge-xs badge-soft {{ 'badge-error' if r.is_expired else 'badge-info' }} font-mono" title="Temporary rule expiration">{{ 'expired' if r.is_expired else 'TTL ' ~ (r.expires_at|fmt_ttl) }}</span>
+      {% endif %}
+    </div>
+  </td>
+  <td>
+    <select
+      hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+      hx-include="#rules-filter-form"
+      hx-target="#rules-content-wrap"
+      name="action"
+      aria-label="Action for {{ r.name }}"
+      class="select select-xs bg-base-200 border border-base-content/10 font-mono"
+    >
+      {% for act in ('allow', 'block', 'instant_ban', 'block_and_count', 'challenge', 'log_only') %}
+      <option value="{{ act }}" {{ 'selected' if r.action == act }}>{{ act }}</option>
+      {% endfor %}
+    </select>
+    <div class="mt-1 font-mono tabular-nums text-[10px] text-base-content/60">
+      {% if r.action == 'allow' %}
+        <span class="text-success">bypass rules &amp; challenge</span>
+      {% elif r.action == 'block' %}
+        <span class="text-error">reject {{ r.block_status or 403 }} (no ban)</span>
+      {% elif r.action == 'block_and_count' %}
+        {{ r.count_threshold }}/{{ r.count_window_sec|fmt_dur }} &rarr; ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
+      {% elif r.action == 'instant_ban' %}
+        ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
+      {% elif r.action == 'challenge' %}
+        <span class="text-info">Challenge {{ 'D' ~ r.challenge_difficulty if r.challenge_difficulty else '(default D)' }}</span>
+      {% else %}
+        log only
+      {% endif %}
+    </div>
+  </td>
+  <td class="whitespace-nowrap">
+    <a
+      href="{{ url_for('ui.alerts', q=r.id) }}"
+      class="badge badge-xs font-mono tabular-nums {% if r.hits_24h > 0 %} badge-soft badge-error {% else %} badge-ghost text-base-content/55 {% endif %}"
+      title="{{ r.hits_24h }} edge hits · {{ r.alerts_24h }} alerts in 24h"
+    >{{ r.hits_24h|fmt_num }}</a>
+  </td>
+  <td>
+    <input
+      type="checkbox"
+      aria-label="Dry-run mode for {{ r.name }}"
+      hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+      hx-include="#rules-filter-form"
+      hx-vals='{"toggle":"dry_run"}'
+      hx-target="#rules-content-wrap"
+      class="toggle toggle-xs toggle-warning"
+      {{ 'checked' if r.dry_run }}
+    >
+  </td>
+  <td>
+    <input
+      type="checkbox"
+      aria-label="Enable {{ r.name }}"
+      hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
+      hx-include="#rules-filter-form"
+      hx-vals='{"toggle":"enabled"}'
+      hx-target="#rules-content-wrap"
+      class="toggle toggle-xs"
+      {{ 'checked' if r.enabled }}
+    >
+  </td>
+  <td class="text-right whitespace-nowrap">
+    <div class="inline-flex items-center gap-0.5">
+      <a
+        href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}"
+        class="btn btn-ghost btn-xs btn-square text-base-content/65 hover:text-primary"
+        aria-label="Edit rule {{ r.name }}"
+        title="Edit rule (Builder / YAML)"
+      >{{ icon('edit', 'w-3.5 h-3.5') }}</a>
+      <button
+        type="button"
+        data-rule-id="{{ r.id }}"
+        data-rule-name="{{ r.name }}"
+        data-edit-url="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}"
+        data-clone-url="{{ url_for('ui.clone_url_rule', rule_id=r.id) }}"
+        data-reset-url="{{ url_for('ui.reset_url_rule_default', rule_id=r.id) if r.is_modified else '' }}"
+        data-delete-url="{{ url_for('ui.delete_url_rule', rule_id=r.id) }}"
+        @click="openRuleMenu($event, $el)"
+        class="btn btn-ghost btn-xs btn-square text-base-content/65 hover:text-base-content"
+        :class="ruleMenu.open && ruleMenu.id === $el.dataset.ruleId ? 'bg-base-200 text-primary' : ''"
+        aria-label="More actions for {{ r.name }}"
+        aria-haspopup="menu"
+        :aria-expanded="ruleMenu.open && ruleMenu.id === $el.dataset.ruleId"
+        title="More actions"
+      >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
+    </div>
+  </td>
+</tr>
+{% endmacro %}
+
+{% macro render_url_rule_thead() %}
+<thead>
+  <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+    <th class="w-8 pr-1">
+      <input
+        type="checkbox"
+        aria-label="Select all visible URL rules"
+        class="checkbox checkbox-xs"
+        :checked="isAllSelected()"
+        x-effect="$el.indeterminate = isSomeSelected()"
+        @change="toggleSelectAll($el.checked)"
+      >
+    </th>
+    <th>Rule</th>
+    <th>Patterns &amp; Scope</th>
+    <th>Action &amp; TTL</th>
+    <th>24h Hits</th>
+    <th>Dry-Run</th>
+    <th>Enabled</th>
+    <th class="text-right">Actions</th>
+  </tr>
+</thead>
+{% endmacro %}
+
+{% macro render_scenario_card(sc) %}
+<div class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4 {{ 'opacity-65' if not sc.enabled }}">
+  <div class="flex items-start justify-between gap-3">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}" class="text-sm font-semibold truncate hover:text-primary hover:underline">{{ sc.name }}</a>
+        <a
+          href="{{ url_for('ui.alerts', q=sc.id) }}"
+          class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full border {{ 'bg-warning/15 text-warning border-warning/25' if sc.alerts_24h > 0 else 'bg-base-200 text-base-content/50 border-base-content/10' }}"
+          title="Alerts triggered in last 24h"
+        >{{ sc.alerts_24h|fmt_num }} / 24h</a>
+      </div>
+      {% if sc.summary %}
+      <p class="text-[11px] text-base-content/65 mt-1 leading-snug">{{ sc.summary }}</p>
+      {% endif %}
+      <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+        {% if sc.origin == 'custom' %}
+        <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+        {% else %}
+        <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in · {{ sc.pack_label }}</span>
+        {% if sc.is_modified %}
+        <span class="badge badge-xs badge-soft badge-warning font-mono">Modified</span>
+        {% endif %}
+        {% endif %}
+        <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25">{{ sc.kind }}</span>
+        {% if sc.group_by and sc.group_by != 'ip' %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-secondary/15 text-secondary border border-secondary/25">by:{{ sc.group_by }}</span>
+        {% endif %}
+        {% if sc.metric and sc.metric != 'count' %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ sc.metric }}</span>
+        {% endif %}
+        {% if sc.action == 'challenge' %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">challenge</span>
+        {% elif sc.action == 'log_only' %}
+        <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-warning/15 text-warning border border-warning/25">log_only</span>
+        {% endif %}
+        {% if sc.expires_at %}
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-mono {{ 'bg-error/15 text-error border border-error/25' if sc.is_expired else 'bg-info/15 text-info border border-info/25' }}">{{ 'expired' if sc.is_expired else 'TTL ' ~ (sc.expires_at|fmt_ttl) }}</span>
+        {% endif %}
+        <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} {{ 'alert' if sc.action == 'log_only' else ('challenge' if sc.action == 'challenge' else 'ban') }}</span>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <label class="label cursor-pointer gap-1.5 py-0">
+        <span class="text-[11px] text-warning">Dry-Run</span>
+        <input
+          type="checkbox"
+          hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-vals='{"toggle":"dry_run"}'
+          hx-target="#rules-content-wrap"
+          class="toggle toggle-xs toggle-warning"
+          {{ 'checked' if sc.dry_run }}
+        >
+      </label>
+      <input
+        type="checkbox"
+        aria-label="Enable {{ sc.name }}"
+        hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+        hx-include="#rules-filter-form"
+        hx-vals='{"toggle":"enabled"}'
+        hx-target="#rules-content-wrap"
+        class="toggle toggle-sm"
+        {{ 'checked' if sc.enabled }}
+      >
+    </div>
+  </div>
+
+  {% set sc_m = sc.match or {} %}
+  {% if sc.methods or sc.include_hosts or sc.exclude_hosts or sc.include_paths or sc.exclude_paths or sc.include_countries or sc.exclude_countries or sc.include_asns or sc.exclude_asns or sc.include_cidrs or sc.exclude_cidrs or sc_m %}
+  <div class="flex flex-wrap gap-1.5 text-[10px] font-mono">
+    {% for m in sc.methods %}
+    <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">{{ m }}</span>
+    {% endfor %}
+    {% for h in sc.include_hosts %}
+    <span class="px-1.5 py-0.5 rounded bg-success/15 text-success border border-success/25">only: {{ h }}</span>
+    {% endfor %}
+    {% for h in sc.exclude_hosts %}
+    <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!host: {{ h }}</span>
+    {% endfor %}
+    {% for p in sc.include_paths %}
+    <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">path: {{ p }}</span>
+    {% endfor %}
+    {% for p in sc.exclude_paths %}
+    <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!path: {{ p }}</span>
+    {% endfor %}
+    {% if sc_m.get('statuses') %}
+    <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">status:{{ sc_m.get('statuses')|join(',') }}</span>
+    {% endif %}
+    {% if sc_m.get('min_latency_ms') %}
+    <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">&ge;{{ sc_m.get('min_latency_ms') }}ms</span>
+    {% endif %}
+    {% if sc.metric == 'ratio' and sc_m.get('ratio_threshold') %}
+    <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">ratio&ge;{{ (sc_m.get('ratio_threshold') * 100)|int }}%</span>
+    {% endif %}
+    {% for cc in sc.include_countries %}
+    <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">geo:{{ cc }}</span>
+    {% endfor %}
+    {% for cc in sc.exclude_countries %}
+    <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!geo:{{ cc }}</span>
+    {% endfor %}
+    {% for asn in sc.include_asns %}
+    <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">{{ asn }}</span>
+    {% endfor %}
+    {% for cidr in sc.include_cidrs %}
+    <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">{{ cidr }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <form
+    hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+    hx-include="#rules-filter-form"
+    hx-target="#rules-content-wrap"
+    class="grid grid-cols-3 gap-2.5 items-end text-xs"
+  >
+    <div>
+      <label for="sc-threshold-{{ sc.id }}" class="text-[11px] text-base-content/55">Threshold</label>
+      <input id="sc-threshold-{{ sc.id }}" type="number" name="threshold" value="{{ sc.threshold }}" min="1" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+    </div>
+    <div>
+      <label for="sc-window-{{ sc.id }}" class="text-[11px] text-base-content/55">Window ({{ sc.window_sec|fmt_dur }})</label>
+      <input id="sc-window-{{ sc.id }}" type="number" name="window_sec" value="{{ sc.window_sec }}" min="10" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+    </div>
+    <div>
+      <label for="sc-ban-{{ sc.id }}" class="text-[11px] text-base-content/55">Ban ({{ sc.ban_duration_sec|fmt_dur }})</label>
+      <input id="sc-ban-{{ sc.id }}" type="number" name="ban_duration_sec" value="{{ sc.ban_duration_sec }}" min="60" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+    </div>
+    <div class="col-span-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-content/10">
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="label cursor-pointer gap-1.5 py-0">
+          <input
+            type="checkbox"
+            hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+            hx-include="#rules-filter-form"
+            hx-vals='{"toggle":"ignore_static_assets"}'
+            hx-target="#rules-content-wrap"
+            class="checkbox checkbox-xs"
+            {{ 'checked' if sc.ignore_static_assets }}
+          >
+          <span class="text-[11px] text-base-content/70">Ignore statics</span>
+        </label>
+        <label class="label cursor-pointer gap-1.5 py-0">
+          <input
+            type="checkbox"
+            hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+            hx-include="#rules-filter-form"
+            hx-vals='{"toggle":"distinct_paths"}'
+            hx-target="#rules-content-wrap"
+            class="checkbox checkbox-xs"
+            {{ 'checked' if sc.distinct_paths }}
+          >
+          <span class="text-[11px] text-base-content/70">Distinct paths</span>
+        </label>
+      </div>
+      <div class="flex items-center gap-1">
+        {% if sc.is_modified %}
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          hx-confirm="Reset built-in scenario '{{ sc.name }}' to its default?"
+          class="btn btn-xs btn-ghost text-warning hover:bg-warning/15"
+          title="Reset to built-in default"
+        >{{ icon('refresh', 'w-3.5 h-3.5') }}</button>
+        {% endif %}
+        <a
+          href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}"
+          class="btn btn-xs btn-ghost text-base-content/65 hover:text-primary"
+          title="Edit scenario (Builder / YAML)"
+        >{{ icon('edit', 'w-3.5 h-3.5') }}</a>
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.clone_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          class="btn btn-xs btn-ghost text-base-content/65 hover:text-primary"
+          title="Clone scenario (Dry-Run)"
+        >{{ icon('copy', 'w-3.5 h-3.5') }}</button>
+        <button
+          type="button"
+          hx-delete="{{ url_for('ui.delete_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          hx-confirm="Delete scenario '{{ sc.name }}'?"
+          class="btn btn-xs btn-ghost text-base-content/50 hover:text-error"
+          title="Delete scenario"
+        >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+        <button type="submit" class="btn btn-xs btn-primary">Save</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endmacro %}
+
 {% if tab == 'url_rules' %}
-  <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
-    {% if url_rules %}
-    <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+  {% if url_rules %}
+  <div class="space-y-3">
+    <div class="px-3.5 py-2 rounded-xl border border-base-content/10 bg-base-100 flex flex-wrap items-center justify-between gap-2 text-xs">
       <span class="font-mono tabular-nums text-base-content/75">
         Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'URL rule' if pg.total == 1 else 'URL rules' }}
       </span>
@@ -12,210 +418,85 @@
       </span>
     </div>
 
-    <div
-      class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto"
-      @scroll.passive="closeRuleMenu()"
-    >
-      <table class="table table-sm table-pin-rows w-full">
-        <thead>
-          <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
-            <th class="w-8 pr-1">
-              <input
-                type="checkbox"
-                aria-label="Select all visible URL rules"
-                class="checkbox checkbox-xs"
-                :checked="isAllSelected()"
-                x-effect="$el.indeterminate = isSomeSelected()"
-                @change="toggleSelectAll($el.checked)"
-              >
-            </th>
-            <th>Rule</th>
-            <th>Patterns &amp; Scope</th>
-            <th>Action &amp; TTL</th>
-            <th>24h Hits</th>
-            <th>Dry-Run</th>
-            <th>Enabled</th>
-            <th class="text-right">Actions</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-base-content/5">
-          {% for r in url_rules %}
-          <tr
-            data-rule-row
-            data-rule-id="{{ r.id }}"
-            class="transition-colors hover:bg-base-200/45 {{ 'opacity-60' if not r.enabled }}"
-            :class="isSelected($el.dataset.ruleId) ? 'bg-primary/10 opacity-100' : ''"
-          >
-            <td class="w-8 pr-1">
-              <input
-                type="checkbox"
-                data-rule-id="{{ r.id }}"
-                aria-label="Select URL rule {{ r.name }}"
-                class="checkbox checkbox-xs"
-                :checked="isSelected($el.dataset.ruleId)"
-                @click="toggleRule($el.dataset.ruleId, $event)"
-              >
-            </td>
-            <td>
-              <div class="font-medium text-xs">{{ r.name }}</div>
-              <div class="flex flex-wrap items-center gap-1.5 mt-1">
-                <span class="badge badge-xs badge-soft badge-info">{{ r.category }}</span>
-                <span class="font-mono tabular-nums text-[10px] text-base-content/50">{{ r.id }}</span>
-              </div>
-            </td>
-            <td class="max-w-[380px]">
-              <div class="flex flex-wrap gap-1 mb-1">
-                {% if r.negate %}
-                <span class="badge badge-xs badge-soft badge-error font-mono" title="Negated pattern match">NOT</span>
-                {% endif %}
-                {% if r.match_type == 'missing' and not r.patterns %}
-                <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px]">(missing)</code>
-                {% endif %}
-                {% for p in r.patterns[:4] %}
-                <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[190px]" title="{{ p }}">{{ p }}</code>
-                {% endfor %}
-                {% if r.patterns|length > 4 %}
-                <span class="badge badge-xs badge-ghost font-mono text-[10px]">+{{ r.patterns|length - 4 }}</span>
-                {% endif %}
-              </div>
-              <div class="flex flex-wrap items-center gap-1 text-[10px]">
-                <span class="badge badge-xs badge-ghost font-mono">
-                  {{ r.target }}{% if r.target in ('header', 'cookie') and r.header_name %}:{{ r.header_name }}{% endif %}
-                </span>
-                <span class="badge badge-xs badge-soft badge-primary font-mono">{{ r.match_type }}</span>
-                {% for m in r.methods %}
-                <span class="badge badge-xs badge-soft badge-warning font-mono">{{ m }}</span>
-                {% endfor %}
-                {% for h in r.include_hosts %}
-                <span class="badge badge-xs badge-soft badge-success font-mono" title="Included host">{{ h }}</span>
-                {% endfor %}
-                {% for h in r.exclude_hosts %}
-                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded host">!{{ h }}</span>
-                {% endfor %}
-                {% for ipath in r.include_paths %}
-                <span class="badge badge-xs badge-soft badge-info font-mono" title="Included path prefix">{{ ipath }}</span>
-                {% endfor %}
-                {% for epath in r.exclude_paths %}
-                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded path prefix">!{{ epath }}</span>
-                {% endfor %}
-                {% for cc in r.include_countries %}
-                <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included country">geo:{{ cc }}</span>
-                {% endfor %}
-                {% for cc in r.exclude_countries %}
-                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Allowed/excluded country">!geo:{{ cc }}</span>
-                {% endfor %}
-                {% for asn in r.include_asns %}
-                <span class="badge badge-xs badge-soft badge-secondary font-mono" title="Included ASN">{{ asn }}</span>
-                {% endfor %}
-                {% for asn in r.exclude_asns %}
-                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded ASN">!{{ asn }}</span>
-                {% endfor %}
-                {% for cidr in r.include_cidrs %}
-                <span class="badge badge-xs badge-soft badge-info font-mono" title="Included source CIDR">{{ cidr }}</span>
-                {% endfor %}
-                {% for cidr in r.exclude_cidrs %}
-                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Excluded source CIDR">!{{ cidr }}</span>
-                {% endfor %}
-                {% if r.rate_limit_requests and r.rate_limit_window_sec %}
-                <span class="badge badge-xs badge-soft badge-warning font-mono" title="Instant edge rate limit">{{ r.rate_limit_requests }}/{{ r.rate_limit_window_sec|fmt_dur }}</span>
-                {% endif %}
-                {% if r.expires_at %}
-                <span class="badge badge-xs badge-soft {{ 'badge-error' if r.is_expired else 'badge-info' }} font-mono" title="Temporary rule expiration">{{ 'expired' if r.is_expired else 'TTL ' ~ (r.expires_at|fmt_ttl) }}</span>
-                {% endif %}
-              </div>
-            </td>
-            <td>
-              <select
-                hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
-                hx-include="#rules-filter-form"
-                hx-target="#rules-content-wrap"
-                name="action"
-                aria-label="Action for {{ r.name }}"
-                class="select select-xs bg-base-200 border border-base-content/10 font-mono"
-              >
-                {% for act in ('allow', 'block', 'instant_ban', 'block_and_count', 'challenge', 'log_only') %}
-                <option value="{{ act }}" {{ 'selected' if r.action == act }}>{{ act }}</option>
-                {% endfor %}
-              </select>
-              <div class="mt-1 font-mono tabular-nums text-[10px] text-base-content/60">
-                {% if r.action == 'allow' %}
-                  <span class="text-success">bypass rules &amp; challenge</span>
-                {% elif r.action == 'block' %}
-                  <span class="text-error">reject {{ r.block_status or 403 }} (no ban)</span>
-                {% elif r.action == 'block_and_count' %}
-                  {{ r.count_threshold }}/{{ r.count_window_sec|fmt_dur }} &rarr; ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
-                {% elif r.action == 'instant_ban' %}
-                  ban {{ r.ban_duration_sec|fmt_dur }}{% if r.block_status %} ({{ r.block_status }}){% endif %}
-                {% elif r.action == 'challenge' %}
-                  <span class="text-info">Challenge {{ 'D' ~ r.challenge_difficulty if r.challenge_difficulty else '(default D)' }}</span>
-                {% else %}
-                  log only
-                {% endif %}
-              </div>
-            </td>
-            <td class="whitespace-nowrap">
-              <a
-                href="{{ url_for('ui.alerts', q=r.id) }}"
-                class="badge badge-xs font-mono tabular-nums {% if r.hits_24h > 0 %} badge-soft badge-error {% else %} badge-ghost text-base-content/55 {% endif %}"
-                title="{{ r.hits_24h }} edge hits · {{ r.alerts_24h }} alerts in 24h"
-              >{{ r.hits_24h|fmt_num }}</a>
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                aria-label="Dry-run mode for {{ r.name }}"
-                hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
-                hx-include="#rules-filter-form"
-                hx-vals='{"toggle":"dry_run"}'
-                hx-target="#rules-content-wrap"
-                class="toggle toggle-xs toggle-warning"
-                {{ 'checked' if r.dry_run }}
-              >
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                aria-label="Enable {{ r.name }}"
-                hx-post="{{ url_for('ui.update_url_rule', rule_id=r.id) }}"
-                hx-include="#rules-filter-form"
-                hx-vals='{"toggle":"enabled"}'
-                hx-target="#rules-content-wrap"
-                class="toggle toggle-xs"
-                {{ 'checked' if r.enabled }}
-              >
-            </td>
-            <td class="text-right whitespace-nowrap">
-              <div class="inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  hx-get="{{ url_for('ui.partial_edit_url_rule_modal', rule_id=r.id) }}"
-                  hx-target="#rules-modal-slot"
-                  class="btn btn-ghost btn-xs btn-square text-base-content/65 hover:text-primary"
-                  aria-label="Edit rule {{ r.name }}"
-                  title="Edit rule (Form / YAML)"
-                >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
-                <button
-                  type="button"
-                  data-rule-id="{{ r.id }}"
-                  data-rule-name="{{ r.name }}"
-                  data-edit-url="{{ url_for('ui.partial_edit_url_rule_modal', rule_id=r.id) }}"
-                  data-clone-url="{{ url_for('ui.clone_url_rule', rule_id=r.id) }}"
-                  data-delete-url="{{ url_for('ui.delete_url_rule', rule_id=r.id) }}"
-                  @click="openRuleMenu($event, $el)"
-                  class="btn btn-ghost btn-xs btn-square text-base-content/65 hover:text-base-content"
-                  :class="ruleMenu.open && ruleMenu.id === $el.dataset.ruleId ? 'bg-base-200 text-primary' : ''"
-                  aria-label="More actions for {{ r.name }}"
-                  aria-haspopup="menu"
-                  :aria-expanded="ruleMenu.open && ruleMenu.id === $el.dataset.ruleId"
-                  title="More actions"
-                >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
-              </div>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {% if view_mode == 'grouped' %}
+      {% for grp in url_rule_groups %}
+      <details
+        data-rule-group
+        data-group-key="{{ grp.key }}"
+        class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden group"
+        {{ 'open' if grp.default_open }}
+      >
+        <summary class="px-4 py-3 bg-base-200/45 hover:bg-base-200/70 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-base-content/50 transition-transform group-open:rotate-90 text-[10px]">&#9654;</span>
+            {% if grp.origin == 'custom' %}
+            <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+            {% else %}
+            <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in Pack</span>
+            {% endif %}
+            <span class="text-xs font-semibold">{{ grp.label }}</span>
+            <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ grp.enabled_count }}/{{ grp.total }} enabled</span>
+            {% if grp.hits_24h > 0 %}
+            <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums">{{ grp.hits_24h|fmt_num }} hits / 24h</span>
+            {% endif %}
+            {% if grp.modified_count > 0 %}
+            <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ grp.modified_count }} modified</span>
+            {% endif %}
+          </div>
+          <div class="flex items-center gap-1.5" @click.stop>
+            {% if grp.enabled_count < grp.total %}
+            <button
+              type="button"
+              hx-post="{{ url_for('ui.bulk_url_rules_action') }}"
+              hx-include="#rules-filter-form"
+              hx-vals='{{ {"op": "enable", "ids": grp.ids_csv}|tojson }}'
+              hx-target="#rules-content-wrap"
+              class="btn btn-xs btn-ghost border border-base-content/15 text-[11px]"
+            >Enable All</button>
+            {% endif %}
+            {% if grp.enabled_count > 0 %}
+            <button
+              type="button"
+              hx-post="{{ url_for('ui.bulk_url_rules_action') }}"
+              hx-include="#rules-filter-form"
+              hx-vals='{{ {"op": "disable", "ids": grp.ids_csv}|tojson }}'
+              hx-target="#rules-content-wrap"
+              hx-confirm="Disable all {{ grp.total }} rules in '{{ grp.label }}'?"
+              class="btn btn-xs btn-ghost border border-base-content/15 text-[11px] text-warning"
+            >Disable All</button>
+            {% endif %}
+          </div>
+        </summary>
+        <div class="overflow-x-auto border-t border-base-content/10" @scroll.passive="closeRuleMenu()">
+          <table class="table table-sm table-pin-rows w-full">
+            {{ render_url_rule_thead() }}
+            <tbody class="divide-y divide-base-content/5">
+              {% for r in grp.items %}
+              {{ render_url_rule_row(r) }}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endfor %}
+    {% else %}
+      <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+        <div
+          class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto"
+          @scroll.passive="closeRuleMenu()"
+        >
+          <table class="table table-sm table-pin-rows w-full">
+            {{ render_url_rule_thead() }}
+            <tbody class="divide-y divide-base-content/5">
+              {% for r in url_rules %}
+              {{ render_url_rule_row(r) }}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endif %}
+
     {{ render_pagination(
       pg,
       'ui.partial_rules_content',
@@ -225,20 +506,25 @@
         'q': q,
         'category': category_filter,
         'status': status_filter,
+        'origin': origin_filter,
+        'action': action_filter,
+        'sort': sort_by,
+        'view': view_mode,
       },
-      form_id='rules-filter-form'
+      form_id='rules-filter-form',
+      card=True
     ) }}
-    {% else %}
-    <div class="py-16 text-center space-y-3">
-      <h3 class="text-sm font-semibold">No URL rules match your filter</h3>
-      <p class="text-xs text-base-content/60">Add a custom URL/header rule or install a curated preset pack.</p>
-      <div class="flex justify-center gap-2">
-        <button type="button" @click="addRuleModal = true" class="btn btn-sm btn-primary">Add URL Rule</button>
-        <button type="button" hx-get="{{ url_for('ui.partial_presets_modal') }}" hx-target="#rules-modal-slot" class="btn btn-sm btn-ghost border border-base-content/15">Preset Packs</button>
-      </div>
-    </div>
-    {% endif %}
   </div>
+  {% else %}
+  <div class="bg-base-100 border border-base-content/10 rounded-xl py-16 text-center space-y-3">
+    <h3 class="text-sm font-semibold">No URL rules match your filter</h3>
+    <p class="text-xs text-base-content/60">Add a custom URL/header rule or install a curated preset pack.</p>
+    <div class="flex justify-center gap-2">
+      <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary">Add URL Rule</a>
+      <button type="button" hx-get="{{ url_for('ui.partial_presets_modal') }}" hx-target="#rules-modal-slot" class="btn btn-sm btn-ghost border border-base-content/15">Preset Packs</button>
+    </div>
+  </div>
+  {% endif %}
 {% elif tab == 'scenarios' %}
   <div class="space-y-4">
     <!-- Escalation Policy Banner -->
@@ -276,201 +562,94 @@
       </label>
     </div>
 
-    <!-- Scenarios Grid -->
     {% if scenarios %}
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      {% for sc in scenarios %}
-      <div class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <h3 class="text-sm font-semibold truncate">{{ sc.name }}</h3>
-              <a
-                href="{{ url_for('ui.alerts', q=sc.id) }}"
-                class="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-full border {{ 'bg-warning/15 text-warning border-warning/25' if sc.alerts_24h > 0 else 'bg-base-200 text-base-content/50 border-base-content/10' }}"
-                title="Alerts triggered in last 24h"
-              >{{ sc.alerts_24h|fmt_num }} / 24h</a>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5 mt-1">
-              <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-primary/15 text-primary border border-primary/25">{{ sc.kind }}</span>
-              {% if sc.group_by and sc.group_by != 'ip' %}
-              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-secondary/15 text-secondary border border-secondary/25">by:{{ sc.group_by }}</span>
-              {% endif %}
-              {% if sc.metric and sc.metric != 'count' %}
-              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-base-200 border border-base-content/10">{{ sc.metric }}</span>
-              {% endif %}
-              {% if sc.action == 'challenge' %}
-              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-info/15 text-info border border-info/25">challenge</span>
-              {% elif sc.action == 'log_only' %}
-              <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-warning/15 text-warning border border-warning/25">log_only</span>
-              {% endif %}
-              {% if sc.expires_at %}
-              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono {{ 'bg-error/15 text-error border border-error/25' if sc.is_expired else 'bg-info/15 text-info border border-info/25' }}">{{ 'expired' if sc.is_expired else 'TTL ' ~ (sc.expires_at|fmt_ttl) }}</span>
-              {% endif %}
-              <span class="font-mono text-[10px] text-base-content/45">{{ sc.window_sec|fmt_dur }} window &middot; {{ sc.ban_duration_sec|fmt_dur }} {{ 'alert' if sc.action == 'log_only' else ('challenge' if sc.action == 'challenge' else 'ban') }}</span>
-            </div>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <label class="label cursor-pointer gap-1.5 py-0">
-              <span class="text-[11px] text-warning">Dry-Run</span>
-              <input
-                type="checkbox"
-                hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-                hx-include="#rules-filter-form"
-                hx-vals='{"toggle":"dry_run"}'
-                hx-target="#rules-content-wrap"
-                class="toggle toggle-xs toggle-warning"
-                {{ 'checked' if sc.dry_run }}
-              >
-            </label>
-            <input
-              type="checkbox"
-              aria-label="Enable {{ sc.name }}"
-              hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-              hx-include="#rules-filter-form"
-              hx-vals='{"toggle":"enabled"}'
-              hx-target="#rules-content-wrap"
-              class="toggle toggle-sm"
-              {{ 'checked' if sc.enabled }}
-            >
-          </div>
-        </div>
-
-        {% set sc_m = sc.match or {} %}
-        {% if sc.methods or sc.include_hosts or sc.exclude_hosts or sc.include_paths or sc.exclude_paths or sc.include_countries or sc.exclude_countries or sc.include_asns or sc.exclude_asns or sc.include_cidrs or sc.exclude_cidrs or sc_m %}
-        <div class="flex flex-wrap gap-1.5 text-[10px] font-mono">
-          {% for m in sc.methods %}
-          <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">{{ m }}</span>
-          {% endfor %}
-          {% for h in sc.include_hosts %}
-          <span class="px-1.5 py-0.5 rounded bg-success/15 text-success border border-success/25">only: {{ h }}</span>
-          {% endfor %}
-          {% for h in sc.exclude_hosts %}
-          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!host: {{ h }}</span>
-          {% endfor %}
-          {% for p in sc.include_paths %}
-          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">path: {{ p }}</span>
-          {% endfor %}
-          {% for p in sc.exclude_paths %}
-          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!path: {{ p }}</span>
-          {% endfor %}
-          {% if sc_m.get('statuses') %}
-          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">status:{{ sc_m.get('statuses')|join(',') }}</span>
-          {% endif %}
-          {% if sc_m.get('min_latency_ms') %}
-          <span class="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/25">&ge;{{ sc_m.get('min_latency_ms') }}ms</span>
-          {% endif %}
-          {% if sc.metric == 'ratio' and sc_m.get('ratio_threshold') %}
-          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">ratio&ge;{{ (sc_m.get('ratio_threshold') * 100)|int }}%</span>
-          {% endif %}
-          {% for cc in sc.include_countries %}
-          <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">geo:{{ cc }}</span>
-          {% endfor %}
-          {% for cc in sc.exclude_countries %}
-          <span class="px-1.5 py-0.5 rounded bg-base-200 border border-base-content/10">!geo:{{ cc }}</span>
-          {% endfor %}
-          {% for asn in sc.include_asns %}
-          <span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary border border-secondary/25">{{ asn }}</span>
-          {% endfor %}
-          {% for cidr in sc.include_cidrs %}
-          <span class="px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/25">{{ cidr }}</span>
-          {% endfor %}
-        </div>
-        {% endif %}
-
-        <form
-          hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-          hx-include="#rules-filter-form"
-          hx-target="#rules-content-wrap"
-          class="grid grid-cols-3 gap-2.5 items-end text-xs"
+      {% if view_mode == 'grouped' %}
+      <div class="space-y-3">
+        {% for grp in scenario_groups %}
+        <details
+          data-rule-group
+          data-group-key="{{ grp.key }}"
+          class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden group"
+          {{ 'open' if grp.default_open }}
         >
-          <div>
-            <label for="sc-threshold-{{ sc.id }}" class="text-[11px] text-base-content/55">Threshold</label>
-            <input id="sc-threshold-{{ sc.id }}" type="number" name="threshold" value="{{ sc.threshold }}" min="1" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="sc-window-{{ sc.id }}" class="text-[11px] text-base-content/55">Window ({{ sc.window_sec|fmt_dur }})</label>
-            <input id="sc-window-{{ sc.id }}" type="number" name="window_sec" value="{{ sc.window_sec }}" min="10" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="sc-ban-{{ sc.id }}" class="text-[11px] text-base-content/55">Ban ({{ sc.ban_duration_sec|fmt_dur }})</label>
-            <input id="sc-ban-{{ sc.id }}" type="number" name="ban_duration_sec" value="{{ sc.ban_duration_sec }}" min="60" class="input input-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <div class="col-span-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-content/10">
-            <div class="flex flex-wrap items-center gap-3">
-              <label class="label cursor-pointer gap-1.5 py-0">
-                <input
-                  type="checkbox"
-                  hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-                  hx-include="#rules-filter-form"
-                  hx-vals='{"toggle":"ignore_static_assets"}'
-                  hx-target="#rules-content-wrap"
-                  class="checkbox checkbox-xs"
-                  {{ 'checked' if sc.ignore_static_assets }}
-                >
-                <span class="text-[11px] text-base-content/70">Ignore statics</span>
-              </label>
-              <label class="label cursor-pointer gap-1.5 py-0">
-                <input
-                  type="checkbox"
-                  hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-                  hx-include="#rules-filter-form"
-                  hx-vals='{"toggle":"distinct_paths"}'
-                  hx-target="#rules-content-wrap"
-                  class="checkbox checkbox-xs"
-                  {{ 'checked' if sc.distinct_paths }}
-                >
-                <span class="text-[11px] text-base-content/70">Distinct paths</span>
-              </label>
+          <summary class="px-4 py-3 bg-base-200/45 hover:bg-base-200/70 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-base-content/50 transition-transform group-open:rotate-90 text-[10px]">&#9654;</span>
+              {% if grp.origin == 'custom' %}
+              <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+              {% else %}
+              <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in Pack</span>
+              {% endif %}
+              <span class="text-xs font-semibold">{{ grp.label }}</span>
+              <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ grp.enabled_count }}/{{ grp.total }} enabled</span>
+              {% if grp.hits_24h > 0 %}
+              <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ grp.hits_24h|fmt_num }} alerts / 24h</span>
+              {% endif %}
+              {% if grp.modified_count > 0 %}
+              <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ grp.modified_count }} modified</span>
+              {% endif %}
             </div>
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1.5" @click.stop>
+              {% if grp.enabled_count < grp.total %}
               <button
                 type="button"
-                hx-get="{{ url_for('ui.partial_edit_scenario_modal', scenario_id=sc.id) }}"
-                hx-target="#rules-modal-slot"
-                class="btn btn-xs btn-ghost text-base-content/65 hover:text-primary"
-                title="Edit scenario (Form / YAML)"
-              >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
-              <button
-                type="button"
-                hx-post="{{ url_for('ui.clone_scenario', scenario_id=sc.id) }}"
+                hx-post="{{ url_for('ui.bulk_scenarios_action') }}"
                 hx-include="#rules-filter-form"
+                hx-vals='{{ {"op": "enable", "ids": grp.ids_csv}|tojson }}'
                 hx-target="#rules-content-wrap"
-                class="btn btn-xs btn-ghost text-base-content/65 hover:text-primary"
-                title="Clone scenario (Dry-Run)"
-              >{{ icon('copy', 'w-3.5 h-3.5') }}</button>
+                class="btn btn-xs btn-ghost border border-base-content/15 text-[11px]"
+              >Enable All</button>
+              {% endif %}
+              {% if grp.enabled_count > 0 %}
               <button
                 type="button"
-                hx-delete="{{ url_for('ui.delete_scenario', scenario_id=sc.id) }}"
+                hx-post="{{ url_for('ui.bulk_scenarios_action') }}"
                 hx-include="#rules-filter-form"
+                hx-vals='{{ {"op": "disable", "ids": grp.ids_csv}|tojson }}'
                 hx-target="#rules-content-wrap"
-                hx-confirm="Delete scenario '{{ sc.name }}'?"
-                class="btn btn-xs btn-ghost text-base-content/50 hover:text-error"
-                title="Delete scenario"
-              >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
-              <button type="submit" class="btn btn-xs btn-primary">Save</button>
+                hx-confirm="Disable all {{ grp.total }} scenarios in '{{ grp.label }}'?"
+                class="btn btn-xs btn-ghost border border-base-content/15 text-[11px] text-warning"
+              >Disable All</button>
+              {% endif %}
             </div>
+          </summary>
+          <div class="p-4 border-t border-base-content/10 grid grid-cols-1 md:grid-cols-2 gap-4 bg-base-200/20">
+            {% for sc in grp.items %}
+            {{ render_scenario_card(sc) }}
+            {% endfor %}
           </div>
-        </form>
+        </details>
+        {% endfor %}
       </div>
-      {% endfor %}
-    </div>
-    {{ render_pagination(
-      pg,
-      'ui.partial_rules_content',
-      '#rules-content-wrap',
-      params={
-        'tab': 'scenarios',
-        'q': q,
-        'status': status_filter,
-      },
-      form_id='rules-filter-form',
-      card=True
-    ) }}
+      {% else %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for sc in scenarios %}
+        {{ render_scenario_card(sc) }}
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {{ render_pagination(
+        pg,
+        'ui.partial_rules_content',
+        '#rules-content-wrap',
+        params={
+          'tab': 'scenarios',
+          'q': q,
+          'category': category_filter,
+          'status': status_filter,
+          'origin': origin_filter,
+          'action': action_filter,
+          'sort': sort_by,
+          'view': view_mode,
+        },
+        form_id='rules-filter-form',
+        card=True
+      ) }}
     {% else %}
     <div class="bg-base-100 border border-base-content/10 rounded-xl py-16 text-center space-y-3">
       <h3 class="text-sm font-semibold">No behavioral scenarios match your filter</h3>
-      <button type="button" hx-get="{{ url_for('ui.partial_new_scenario_modal') }}" hx-target="#rules-modal-slot" class="btn btn-sm btn-primary">Add Scenario</button>
+      <a href="{{ url_for('ui.new_scenario_page') }}" class="btn btn-sm btn-primary">Add Scenario</a>
     </div>
     {% endif %}
   </div>

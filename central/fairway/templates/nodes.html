@@ -302,7 +302,7 @@
       </div>
 
       <div class="flex items-center justify-between pt-2 border-t border-base-content/10 text-xs">
-        <a href="{{ url_for('ui.settings') }}" class="text-primary hover:underline">Rotate enrollment token in Settings &rarr;</a>
+        <a href="{{ url_for('ui.settings', tab='general') }}" class="text-primary hover:underline">Rotate enrollment token in Settings &rarr;</a>
         <button type="button" @click="enrollModal = false" class="btn btn-sm btn-ghost">Close</button>
       </div>
     </div>

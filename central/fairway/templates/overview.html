@@ -17,6 +17,48 @@
     {% include 'partials/overview_kpis.html' %}
   </div>
 
+  <!-- Actionable Fleet Attention Cards (shown when attention is needed) -->
+  {% if pending_nodes > 0 or offline_nodes > 0 or config_pending_nodes > 0 or feed_errors_count > 0 %}
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    {% if pending_nodes > 0 %}
+    <a href="{{ url_for('ui.nodes', health='pending') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-info/10 border border-info/25 hover:border-info/55 transition-colors">
+      <div>
+        <div class="text-[11px] uppercase tracking-wider text-info font-semibold">Pending Approval</div>
+        <div class="text-xs text-base-content/75 mt-0.5">{{ pending_nodes }} engine{{ 's' if pending_nodes != 1 else '' }} waiting to join</div>
+      </div>
+      <span class="badge badge-sm badge-info font-mono tabular-nums">{{ pending_nodes }}</span>
+    </a>
+    {% endif %}
+    {% if offline_nodes > 0 %}
+    <a href="{{ url_for('ui.nodes', health='offline') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-error/10 border border-error/25 hover:border-error/55 transition-colors">
+      <div>
+        <div class="text-[11px] uppercase tracking-wider text-error font-semibold">Offline Engines</div>
+        <div class="text-xs text-base-content/75 mt-0.5">{{ offline_nodes }} engine{{ 's' if offline_nodes != 1 else '' }} missed heartbeats</div>
+      </div>
+      <span class="badge badge-sm badge-error font-mono tabular-nums">{{ offline_nodes }}</span>
+    </a>
+    {% endif %}
+    {% if config_pending_nodes > 0 %}
+    <a href="{{ url_for('ui.nodes') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-warning/10 border border-warning/25 hover:border-warning/55 transition-colors">
+      <div>
+        <div class="text-[11px] uppercase tracking-wider text-warning font-semibold">Config Sync Pending</div>
+        <div class="text-xs text-base-content/75 mt-0.5">{{ config_pending_nodes }} engine{{ 's' if config_pending_nodes != 1 else '' }} updating config</div>
+      </div>
+      <span class="badge badge-sm badge-warning font-mono tabular-nums">{{ config_pending_nodes }}</span>
+    </a>
+    {% endif %}
+    {% if feed_errors_count > 0 %}
+    <a href="{{ url_for('ui.blocklists') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-error/10 border border-error/25 hover:border-error/55 transition-colors">
+      <div>
+        <div class="text-[11px] uppercase tracking-wider text-error font-semibold">Blocklist Sync Errors</div>
+        <div class="text-xs text-base-content/75 mt-0.5">{{ feed_errors_count }} feed{{ 's' if feed_errors_count != 1 else '' }} failed last sync</div>
+      </div>
+      <span class="badge badge-sm badge-error font-mono tabular-nums">{{ feed_errors_count }}</span>
+    </a>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <!-- Traffic & Threat Timeline -->
   <section class="bg-base-100 border border-base-content/10 rounded-xl p-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -36,8 +78,8 @@
     </div>
   </section>
 
-  <!-- 3-Column Intelligence Strip -->
-  <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+  <!-- 4-Column Intelligence Strip -->
+  <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
     <!-- Top Attacker IPs -->
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
       <div class="flex items-center justify-between mb-4">
@@ -113,6 +155,29 @@
       </div>
       {% else %}
       <div class="py-8 text-center text-xs text-base-content/50">Waiting for access telemetry from edge nodes.</div>
+      {% endif %}
+    </div>
+
+    <!-- Top Firing Rules -->
+    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Firing Rules ({{ range_key }})</h3>
+        <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="text-xs text-primary hover:underline">Rules</a>
+      </div>
+      {% if top_firing_rules %}
+      <div class="space-y-2.5">
+        {% for r in top_firing_rules %}
+        <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+          <div class="min-w-0">
+            <div class="text-xs font-medium truncate">{{ r.name }}</div>
+            <div class="font-mono text-[10px] text-base-content/50 truncate">{{ r.id }}</div>
+          </div>
+          <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded-full bg-error/15 text-error border border-error/25 shrink-0">{{ r.hits|fmt_num }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="py-8 text-center text-xs text-base-content/50">No URL rule matches in this window.</div>
       {% endif %}
     </div>
   </section>

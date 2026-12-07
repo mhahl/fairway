@@ -154,7 +154,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-sm font-semibold">Cloudflare Trusted Proxies</h2>
           <span class="px-2 py-0.5 rounded-full text-[11px] bg-info/15 text-info border border-info/25 font-mono tabular-nums">{{ cf_count }} ranges</span>
-          <a href="{{ url_for('ui.settings') }}" class="text-[11px] text-primary hover:underline">Manage allowlists &rarr;</a>
+          <a href="{{ url_for('ui.settings', tab='allowlists') }}" class="text-[11px] text-primary hover:underline">Manage allowlists &rarr;</a>
         </div>
         <p class="text-xs text-base-content/55 mt-0.5">Automatically trusts <code class="font-mono">CF-Connecting-IP</code> from official Cloudflare edge CIDRs. Last synced: <span class="font-mono tabular-nums">{{ cf_last|fmt_ts }}</span></p>
       </div>

@@ -40,6 +40,13 @@ from .node_config import (
     resolve_effective_node_config,
     set_fleet_engine_config,
 )
+from .rule_catalog import (
+    classify_scenario,
+    classify_url_rule,
+    get_builtin_catalog,
+    reset_scenario_to_default,
+    reset_url_rule_to_default,
+)
 from .models import (
     AccessLog,
     Alert,
@@ -447,6 +454,96 @@ def global_search():
     return redirect(url_for("ui.logs", q=q))
 
 
+@ui_bp.get("/partials/command-search")
+def partial_command_search():
+    q = (request.args.get("q") or "").strip()
+    q_low = q.lower()
+    ctx = _ctx()
+    db = ctx["db"]
+
+    all_nav = [
+        {"label": "Overview Dashboard", "group": "Page", "url": url_for("ui.overview")},
+        {"label": "Active Decisions & Bans", "group": "Page", "url": url_for("ui.decisions")},
+        {"label": "Security Alerts", "group": "Page", "url": url_for("ui.alerts")},
+        {"label": "Access Log Explorer", "group": "Page", "url": url_for("ui.logs")},
+        {"label": "URL & Header Rules", "group": "Rules", "url": url_for("ui.rules", tab="url_rules")},
+        {"label": "Behavioral Scenarios", "group": "Rules", "url": url_for("ui.rules", tab="scenarios")},
+        {"label": "New URL Rule Wizard", "group": "Create", "url": url_for("ui.new_url_rule_page")},
+        {"label": "New Behavioral Scenario", "group": "Create", "url": url_for("ui.new_scenario_page")},
+        {"label": "Security Engines (Nodes)", "group": "Fleet", "url": url_for("ui.nodes")},
+        {"label": "Threat Blocklists", "group": "Page", "url": url_for("ui.blocklists")},
+        {"label": "Compute Challenge (PoW)", "group": "Page", "url": url_for("ui.compute_challenge")},
+        {"label": "Settings · General", "group": "Settings", "url": url_for("ui.settings", tab="general")},
+        {"label": "Settings · Allowlists", "group": "Settings", "url": url_for("ui.settings", tab="allowlists")},
+        {"label": "Settings · Engine Defaults", "group": "Settings", "url": url_for("ui.settings", tab="engines")},
+        {"label": "Settings · Notifications", "group": "Settings", "url": url_for("ui.settings", tab="notifications")},
+        {"label": "Settings · API Tokens", "group": "Settings", "url": url_for("ui.settings", tab="tokens")},
+    ]
+
+    nav_items = [
+        n
+        for n in all_nav
+        if not q_low or q_low in f"{n['label']} {n['group']}".lower()
+    ][:8]
+
+    ip_shortcuts: list[dict[str, str]] = []
+    if q:
+        is_ip_like = False
+        if q.startswith("fw-"):
+            is_ip_like = True
+        else:
+            try:
+                ipaddress.ip_network(q, strict=False)
+                is_ip_like = True
+            except ValueError:
+                is_ip_like = False
+        if is_ip_like:
+            ip_shortcuts = [
+                {"label": f"Search Access Logs for {q}", "hint": "Logs", "url": url_for("ui.logs", q=q)},
+                {"label": f"Search Decisions for {q}", "hint": "Decisions", "url": url_for("ui.decisions", q=q)},
+                {"label": f"Search Alerts for {q}", "hint": "Alerts", "url": url_for("ui.alerts", q=q)},
+            ]
+
+    engines: list[dict[str, Any]] = []
+    url_rules: list[dict[str, Any]] = []
+    scenarios: list[dict[str, Any]] = []
+    blocklists: list[dict[str, Any]] = []
+
+    if q_low:
+        with db.fairway_session() as session:
+            for n in session.scalars(select(Node).order_by(Node.name)).all():
+                if q_low in f"{n.id} {n.name} {n.description or ''}".lower():
+                    engines.append(_model_dict(n))
+                    if len(engines) >= 5:
+                        break
+            for r in session.scalars(select(URLRule).order_by(URLRule.name)).all():
+                if q_low in f"{r.id} {r.name} {r.category} {r.patterns_json}".lower():
+                    url_rules.append(_model_dict(r))
+                    if len(url_rules) >= 6:
+                        break
+            for sc in session.scalars(select(Scenario).order_by(Scenario.name)).all():
+                if q_low in f"{sc.id} {sc.name} {sc.kind} {sc.category}".lower():
+                    scenarios.append(_model_dict(sc))
+                    if len(scenarios) >= 5:
+                        break
+            for bl in session.scalars(select(Blocklist).order_by(Blocklist.name)).all():
+                if q_low in f"{bl.id} {bl.name} {bl.kind}".lower():
+                    blocklists.append(_model_dict(bl))
+                    if len(blocklists) >= 4:
+                        break
+
+    return render_template(
+        "partials/command_palette_results.html",
+        q=q,
+        ip_shortcuts=ip_shortcuts,
+        engines=engines,
+        url_rules=url_rules,
+        scenarios=scenarios,
+        blocklists=blocklists,
+        nav_items=nav_items,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. Overview Dashboard
 # ---------------------------------------------------------------------------
@@ -497,8 +594,26 @@ def _overview_data(range_key: str) -> dict[str, Any]:
             or 0
         )
         node_rows = session.execute(
-            select(Node.id, Node.status, Node.last_seen)
+            select(
+                Node.id,
+                Node.status,
+                Node.last_seen,
+                Node.config_json,
+                Node.synced_config_etag,
+            )
         ).mappings().all()
+        feed_errors_count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(Blocklist)
+                .where(Blocklist.enabled == 1, Blocklist.last_error != "")
+            )
+            or 0
+        )
+        rule_name_map = {
+            r["id"]: r["name"]
+            for r in session.execute(select(URLRule.id, URLRule.name)).mappings().all()
+        }
         sc_count = func.count().label("count")
         top_scenarios = [
             dict(r)
@@ -562,6 +677,14 @@ def _overview_data(range_key: str) -> dict[str, Any]:
                 .limit(6)
             ).mappings().all()
         ]
+        rule_hits_col = func.count().label("hits")
+        top_firing_rules_raw = l_session.execute(
+            select(AccessLog.rule_id, rule_hits_col)
+            .where(AccessLog.ts >= since, AccessLog.rule_id != "")
+            .group_by(AccessLog.rule_id)
+            .order_by(rule_hits_col.desc())
+            .limit(6)
+        ).mappings().all()
 
     total_reqs = int((log_stats["total"] if log_stats else 0) or 0)
     blocked_reqs = int((log_stats["blocked"] if log_stats else 0) or 0)
@@ -569,19 +692,47 @@ def _overview_data(range_key: str) -> dict[str, Any]:
     challenged_passed = int((log_stats["challenged_passed"] if log_stats else 0) or 0)
     block_rate = round((blocked_reqs / total_reqs) * 100, 1) if total_reqs > 0 else 0.0
 
-    # Nodes online ratio (using live heartbeat overlay)
+    # Nodes online ratio + actionable fleet health (using live heartbeat overlay)
     overlay = ctx["heartbeats"].get_overlay()
+    fleet_engine_cfg = get_fleet_engine_config(db)
     active_nodes = 0
     online_nodes = 0
+    pending_nodes = 0
+    offline_nodes = 0
+    config_pending_nodes = 0
     for nr in node_rows:
+        if nr["status"] == "pending":
+            pending_nodes += 1
+            continue
         if nr["status"] != "active":
             continue
         active_nodes += 1
         ls = int(nr["last_seen"])
+        synced_cfg_etag = str(nr.get("synced_config_etag") or "")
         if nr["id"] in overlay:
             ls = max(ls, overlay[nr["id"]]["last_seen"])
+            if overlay[nr["id"]].get("synced_config_etag"):
+                synced_cfg_etag = str(overlay[nr["id"]]["synced_config_etag"])
         if ls > 0 and (now - ls) < 60:
             online_nodes += 1
+        elif ls <= 0 or (now - ls) >= 120:
+            offline_nodes += 1
+        eff_cfg = resolve_effective_node_config(
+            fleet_engine_cfg, parse_node_config_json(nr.get("config_json"))
+        )
+        target_cfg_etag = compute_config_etag(eff_cfg)
+        if synced_cfg_etag and synced_cfg_etag != target_cfg_etag:
+            config_pending_nodes += 1
+
+    top_firing_rules = [
+        {
+            "id": r["rule_id"],
+            "name": rule_name_map.get(r["rule_id"], r["rule_id"]),
+            "is_url_rule": r["rule_id"] in rule_name_map,
+            "hits": int(r["hits"] or 0),
+        }
+        for r in top_firing_rules_raw
+    ]
 
     geoip = ctx.get("geoip")
     max_ip_hits = max((r["hits"] for r in top_ips), default=1)
@@ -607,6 +758,11 @@ def _overview_data(range_key: str) -> dict[str, Any]:
         "block_rate": block_rate,
         "online_nodes": online_nodes,
         "active_nodes": active_nodes,
+        "pending_nodes": pending_nodes,
+        "offline_nodes": offline_nodes,
+        "config_pending_nodes": config_pending_nodes,
+        "feed_errors_count": feed_errors_count,
+        "top_firing_rules": top_firing_rules,
         "top_ips": top_ips,
         "top_scenarios": top_scenarios,
         "top_hosts": top_hosts,
@@ -2489,6 +2645,50 @@ def reset_node_config(node_id: str):
     return redirect(url_for("ui.node_detail", node_id=node_id, tab="config", saved="reset"))
 
 
+@ui_bp.post("/nodes/<node_id>/ignore-path")
+def quick_ignore_node_path(node_id: str):
+    """Append a path to a Security Engine's ignore_log_paths or bypass_paths (one-click from Logs)."""
+    ctx = _ctx()
+    raw_path = (request.form.get("path") or "").strip()
+    mode = (request.form.get("mode") or "ignore_log").strip().lower()
+    field = "bypass_paths" if mode == "bypass" else "ignore_log_paths"
+    if not raw_path:
+        resp = Response("", status=400)
+        resp.headers.update(_toast_headers("Path is required", "error"))
+        return resp
+    if not raw_path.startswith("/"):
+        raw_path = "/" + raw_path
+
+    with ctx["db"].fairway_tx() as session:
+        node_obj = session.get(Node, node_id)
+        if node_obj is None:
+            node_obj = session.scalar(select(Node).where(Node.name == node_id))
+        if node_obj is None:
+            resp = Response("", status=404)
+            resp.headers.update(_toast_headers("Security engine not found", "error"))
+            return resp
+        cfg = parse_node_config_json(node_obj.config_json)
+        paths = list(cfg.get(field) or [])
+        if raw_path not in paths:
+            paths.append(raw_path)
+        try:
+            cfg[field] = paths
+            clean = normalize_node_config(cfg, is_fleet=False)
+        except ValueError as exc:
+            resp = Response("", status=400)
+            resp.headers.update(_toast_headers(str(exc), "error"))
+            return resp
+        node_obj.config_json = dump_node_config_json(clean)
+        node_name = node_obj.name
+
+    label = "Bypass Paths" if field == "bypass_paths" else "Ignore Log Paths"
+    resp = Response("", status=200)
+    resp.headers.update(
+        _toast_headers(f"Added '{raw_path}' to {label} on {node_name}", "success")
+    )
+    return resp
+
+
 @ui_bp.post("/nodes/<node_id>/status")
 def update_node_status(node_id: str):
     ctx = _ctx()
@@ -3789,6 +3989,32 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
         or (request.form.get("status") if read_form_filters else "")
         or "all"
     ).strip()
+    origin_filter = (
+        request.args.get("origin")
+        or (request.form.get("origin") if read_form_filters else "")
+        or "all"
+    ).strip().lower()
+    if origin_filter not in ("all", "custom", "builtin", "modified"):
+        origin_filter = "all"
+    action_filter = (
+        request.args.get("action")
+        or (request.form.get("action") if read_form_filters else "")
+        or ""
+    ).strip().lower()
+    sort_by = (
+        request.args.get("sort")
+        or (request.form.get("sort") if read_form_filters else "")
+        or "custom_first"
+    ).strip().lower()
+    if sort_by not in ("custom_first", "hits_desc", "category", "name"):
+        sort_by = "custom_first"
+    view_mode = (
+        request.args.get("view")
+        or (request.form.get("view") if read_form_filters else "")
+        or "grouped"
+    ).strip().lower()
+    if view_mode not in ("grouped", "flat"):
+        view_mode = "grouped"
     since_24h = int(time.time()) - 86400
 
     with db.logs_session() as l_session:
@@ -3822,8 +4048,10 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
         ]
 
     now_ts = int(time.time())
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
     all_url_rules = []
     categories_set: set[str] = set()
+    url_origin_counts = {"all": 0, "custom": 0, "builtin": 0, "modified": 0}
     for item in url_rule_rows:
         item["header_name"] = item.get("header_name") or ""
         item["negate"] = bool(item.get("negate"))
@@ -3846,10 +4074,17 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
         item["is_expired"] = bool(item["expires_at"] > 0 and item["expires_at"] <= now_ts)
         item["hits_24h"] = rule_hits_map.get(item["id"], 0)
         item["alerts_24h"] = alert_counts_map.get(item["id"], 0)
+        classify_url_rule(item, catalog)
+        url_origin_counts["all"] += 1
+        url_origin_counts[item["origin"]] += 1
+        if item["is_modified"]:
+            url_origin_counts["modified"] += 1
         categories_set.add(item["category"])
         all_url_rules.append(item)
 
     all_scenarios = []
+    scenario_categories_set: set[str] = set()
+    scenario_origin_counts = {"all": 0, "custom": 0, "builtin": 0, "modified": 0}
     for sc in scenario_rows:
         sc["category"] = sc.get("category") or "behavioral"
         sc["group_by"] = sc.get("group_by") or "ip"
@@ -3874,6 +4109,12 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
         sc["expires_at"] = int(sc.get("expires_at") or 0)
         sc["is_expired"] = bool(sc["expires_at"] > 0 and sc["expires_at"] <= now_ts)
         sc["alerts_24h"] = alert_counts_map.get(sc["id"], 0)
+        classify_scenario(sc, catalog)
+        scenario_origin_counts["all"] += 1
+        scenario_origin_counts[sc["origin"]] += 1
+        if sc["is_modified"]:
+            scenario_origin_counts["modified"] += 1
+        scenario_categories_set.add(sc["category"])
         all_scenarios.append(sc)
 
     def _matches_status(obj: dict) -> bool:
@@ -3885,10 +4126,23 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
             return not bool(obj["enabled"])
         return True
 
+    def _matches_origin(obj: dict) -> bool:
+        if origin_filter == "custom":
+            return obj.get("origin") == "custom"
+        if origin_filter == "builtin":
+            return obj.get("origin") == "builtin"
+        if origin_filter == "modified":
+            return bool(obj.get("is_modified"))
+        return True
+
     q_low = q.lower()
     url_rules = []
     for item in all_url_rules:
         if category_filter and item["category"] != category_filter:
+            continue
+        if action_filter and str(item.get("action") or "").lower() != action_filter:
+            continue
+        if not _matches_origin(item):
             continue
         if not _matches_status(item):
             continue
@@ -3898,6 +4152,8 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
                     item["id"],
                     item["name"],
                     item["category"],
+                    item.get("pack_label") or "",
+                    item.get("summary") or "",
                     item["target"],
                     item["header_name"],
                     *item["patterns"],
@@ -3922,6 +4178,10 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
     for sc in all_scenarios:
         if category_filter and sc["category"] != category_filter:
             continue
+        if action_filter and str(sc.get("action") or "").lower() != action_filter:
+            continue
+        if not _matches_origin(sc):
+            continue
         if not _matches_status(sc):
             continue
         if q_low:
@@ -3930,6 +4190,8 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
                     sc["id"],
                     sc["name"],
                     sc["category"],
+                    sc.get("pack_label") or "",
+                    sc.get("summary") or "",
                     sc["kind"],
                     sc["group_by"],
                     sc["metric"],
@@ -3949,6 +4211,78 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
             if q_low not in hay:
                 continue
         scenarios.append(sc)
+
+    def _sort_items(items: list[dict[str, Any]], *, hits_key: str) -> None:
+        if sort_by == "hits_desc":
+            items.sort(
+                key=lambda x: (
+                    -int(x.get(hits_key) or 0),
+                    0 if x.get("origin") == "custom" else 1,
+                    str(x.get("name") or "").lower(),
+                )
+            )
+        elif sort_by == "category":
+            items.sort(
+                key=lambda x: (
+                    str(x.get("category") or "").lower(),
+                    str(x.get("name") or "").lower(),
+                )
+            )
+        elif sort_by == "name":
+            items.sort(
+                key=lambda x: (str(x.get("name") or "").lower(), str(x.get("id") or ""))
+            )
+        else:
+            items.sort(
+                key=lambda x: (
+                    0 if x.get("origin") == "custom" else 1,
+                    int(x.get("pack_order", 999)),
+                    str(x.get("category") or "").lower(),
+                    str(x.get("name") or "").lower(),
+                )
+            )
+
+    _sort_items(url_rules, hits_key="hits_24h")
+    _sort_items(scenarios, hits_key="alerts_24h")
+
+    has_active_filter = bool(
+        q_low
+        or category_filter
+        or action_filter
+        or status_filter != "all"
+        or origin_filter != "all"
+    )
+
+    def _build_groups(items: list[dict[str, Any]], *, hits_key: str) -> list[dict[str, Any]]:
+        buckets: dict[str, dict[str, Any]] = {}
+        for it in items:
+            gkey = str(it.get("pack_key") or "custom")
+            grp = buckets.get(gkey)
+            if grp is None:
+                origin = str(it.get("origin") or "custom")
+                grp = {
+                    "key": gkey,
+                    "label": str(it.get("pack_label") or "Custom"),
+                    "origin": origin,
+                    "order": -1 if origin == "custom" else int(it.get("pack_order", 999)),
+                    "items": [],
+                    "enabled_count": 0,
+                    "modified_count": 0,
+                    "hits_24h": 0,
+                    "default_open": bool(origin == "custom" or has_active_filter),
+                }
+                buckets[gkey] = grp
+            grp["items"].append(it)
+            if it.get("enabled"):
+                grp["enabled_count"] += 1
+            if it.get("is_modified"):
+                grp["modified_count"] += 1
+            grp["hits_24h"] += int(it.get(hits_key) or 0)
+        ordered = sorted(buckets.values(), key=lambda g: (g["order"], g["label"].lower()))
+        for grp in ordered:
+            grp["total"] = len(grp["items"])
+            grp["ids_csv"] = ",".join(str(x["id"]) for x in grp["items"])
+        return ordered
 
     progressive = ctx["db"].get_setting("progressive_bans", "true").lower() == "true"
     subnet_esc = (
@@ -3971,20 +4305,39 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
     elif tab == "scenarios":
         scenarios, pg = _paginate_list(scenarios, pg_src, default_per_page=25)
 
+    url_rule_groups = _build_groups(url_rules, hits_key="hits_24h")
+    scenario_groups = _build_groups(scenarios, hits_key="alerts_24h")
+    origin_counts = (
+        scenario_origin_counts if tab == "scenarios" else url_origin_counts
+    )
+    active_categories = (
+        sorted(scenario_categories_set)
+        if tab == "scenarios"
+        else sorted(categories_set)
+    )
+
     return {
         "tab": tab,
         "url_rules": url_rules,
         "scenarios": scenarios,
+        "url_rule_groups": url_rule_groups,
+        "scenario_groups": scenario_groups,
         "total_url_rules": len(all_url_rules),
         "total_scenarios": len(all_scenarios),
         "filtered_url_rules": filtered_url_rules,
         "filtered_scenarios": filtered_scenarios,
+        "origin_counts": origin_counts,
         "pg": pg,
         "per_page": pg["per_page"] if pg else 25,
-        "categories": sorted(categories_set),
+        "categories": active_categories,
         "q": q,
         "category_filter": category_filter,
         "status_filter": status_filter,
+        "origin_filter": origin_filter,
+        "action_filter": action_filter,
+        "sort_by": sort_by,
+        "view_mode": view_mode,
+        "has_active_filter": has_active_filter,
         "progressive_bans": progressive,
         "subnet_escalation_enabled": subnet_esc,
         "yaml_scope": yaml_scope,
@@ -4000,6 +4353,10 @@ def _rules_replace_url(data: dict[str, Any]) -> dict[str, str]:
         "q": data["q"],
         "category": data["category_filter"],
         "status": data["status_filter"],
+        "origin": data["origin_filter"],
+        "action": data["action_filter"],
+        "sort": data["sort_by"],
+        "view": data["view_mode"],
     }
     if data["tab"] == "yaml":
         params["scope"] = data["yaml_scope"]
@@ -4014,6 +4371,10 @@ def _rules_replace_url(data: dict[str, Any]) -> dict[str, str]:
         defaults={
             "tab": "url_rules",
             "status": "all",
+            "origin": "all",
+            "action": "",
+            "sort": "custom_first",
+            "view": "grouped",
             "scope": "rules",
             "from": "url_rules",
         },
@@ -4034,6 +4395,309 @@ def partial_rules_content():
     resp = make_response(render_template("partials/rules_content.html", **data))
     resp.headers.update(_rules_replace_url(data))
     return resp
+
+
+def _hydrate_url_rule_dict(row: dict[str, Any], catalog: dict[str, Any]) -> dict[str, Any]:
+    r = dict(row)
+    r["header_name"] = r.get("header_name") or ""
+    r["negate"] = bool(r.get("negate"))
+    r["patterns"] = json.loads(r.get("patterns_json") or "[]")
+    r["methods"] = json.loads(r.get("methods_json") or "[]")
+    r["include_hosts"] = json.loads(r.get("include_hosts_json") or "[]")
+    r["exclude_hosts"] = json.loads(r.get("exclude_hosts_json") or "[]")
+    r["include_paths"] = json.loads(r.get("include_paths_json") or "[]")
+    r["exclude_paths"] = json.loads(r.get("exclude_paths_json") or "[]")
+    r["include_countries"] = json.loads(r.get("include_countries_json") or "[]")
+    r["exclude_countries"] = json.loads(r.get("exclude_countries_json") or "[]")
+    r["include_asns"] = json.loads(r.get("include_asns_json") or "[]")
+    r["exclude_asns"] = json.loads(r.get("exclude_asns_json") or "[]")
+    r["include_cidrs"] = json.loads(r.get("include_cidrs_json") or "[]")
+    r["exclude_cidrs"] = json.loads(r.get("exclude_cidrs_json") or "[]")
+    r["block_status"] = int(r.get("block_status") or 0)
+    r["challenge_difficulty"] = int(r.get("challenge_difficulty") or 0)
+    r["rate_limit_requests"] = int(r.get("rate_limit_requests") or 0)
+    r["rate_limit_window_sec"] = int(r.get("rate_limit_window_sec") or 0)
+    r["count_threshold"] = int(r.get("count_threshold") or 3)
+    r["count_window_sec"] = int(r.get("count_window_sec") or 300)
+    r["ban_duration_sec"] = int(r.get("ban_duration_sec") or 86400)
+    r["expires_at"] = int(r.get("expires_at") or 0)
+    r["enabled"] = bool(r.get("enabled", True))
+    r["dry_run"] = bool(r.get("dry_run", False))
+    classify_url_rule(r, catalog)
+    return r
+
+
+def _hydrate_scenario_dict(row: dict[str, Any], catalog: dict[str, Any]) -> dict[str, Any]:
+    sc = dict(row)
+    sc["category"] = sc.get("category") or "behavioral"
+    sc["group_by"] = sc.get("group_by") or "ip"
+    sc["distinct_paths"] = bool(sc.get("distinct_paths"))
+    sc["ignore_static_assets"] = bool(sc.get("ignore_static_assets", True))
+    sc["metric"] = (sc.get("metric") or ("distinct_paths" if sc["distinct_paths"] else "count")).strip().lower()
+    sc["match"] = json.loads(sc.get("match_json") or "{}")
+    sc["methods"] = json.loads(sc.get("methods_json") or "[]")
+    sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
+    sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
+    sc["include_paths"] = json.loads(sc.get("include_paths_json") or "[]")
+    sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
+    sc["include_countries"] = json.loads(sc.get("include_countries_json") or "[]")
+    sc["exclude_countries"] = json.loads(sc.get("exclude_countries_json") or "[]")
+    sc["include_asns"] = json.loads(sc.get("include_asns_json") or "[]")
+    sc["exclude_asns"] = json.loads(sc.get("exclude_asns_json") or "[]")
+    sc["include_cidrs"] = json.loads(sc.get("include_cidrs_json") or "[]")
+    sc["exclude_cidrs"] = json.loads(sc.get("exclude_cidrs_json") or "[]")
+    sc["threshold"] = int(sc.get("threshold") or 10)
+    sc["window_sec"] = int(sc.get("window_sec") or 60)
+    sc["ban_duration_sec"] = int(sc.get("ban_duration_sec") or 14400)
+    sc["challenge_difficulty"] = int(sc.get("challenge_difficulty") or 0)
+    sc["cooldown_sec"] = int(sc.get("cooldown_sec") or 0)
+    sc["expires_at"] = int(sc.get("expires_at") or 0)
+    sc["enabled"] = bool(sc.get("enabled", True))
+    sc["dry_run"] = bool(sc.get("dry_run", False))
+    classify_scenario(sc, catalog)
+    return sc
+
+
+@ui_bp.get("/rules/url/new")
+def new_url_rule_page():
+    prefill_path = (request.args.get("path") or "").strip()
+    prefill_host = (request.args.get("host") or "").strip()
+    prefill_method = (request.args.get("method") or "").strip().upper()
+    prefill_ua = (request.args.get("ua") or "").strip()
+    prefill_target = (request.args.get("target") or "path").strip().lower()
+    if prefill_target not in ("path", "query", "path_and_query", "user_agent", "header", "cookie", "http_version", "content_length"):
+        prefill_target = "path"
+    prefill_action = (request.args.get("action") or "instant_ban").strip().lower()
+    if prefill_action not in ("allow", "block", "instant_ban", "block_and_count", "challenge", "log_only"):
+        prefill_action = "instant_ban"
+    prefill_name = (request.args.get("name") or "").strip()
+    if not prefill_name and prefill_path:
+        prefill_name = f"Rule for {prefill_path[:48]}"
+
+    patterns = [prefill_ua] if (prefill_target == "user_agent" and prefill_ua) else ([prefill_path] if prefill_path else [])
+    rule = {
+        "id": "",
+        "name": prefill_name,
+        "category": "custom",
+        "target": prefill_target,
+        "header_name": "",
+        "match_type": "prefix",
+        "negate": False,
+        "patterns": patterns,
+        "methods": [prefill_method] if prefill_method else [],
+        "include_hosts": [prefill_host] if prefill_host else [],
+        "exclude_hosts": [],
+        "include_paths": [],
+        "exclude_paths": [],
+        "include_countries": [],
+        "exclude_countries": [],
+        "include_asns": [],
+        "exclude_asns": [],
+        "include_cidrs": [],
+        "exclude_cidrs": [],
+        "action": prefill_action,
+        "block_status": 0,
+        "challenge_difficulty": 0,
+        "count_threshold": 3,
+        "count_window_sec": 300,
+        "ban_duration_sec": 86400,
+        "rate_limit_requests": 0,
+        "rate_limit_window_sec": 0,
+        "expires_at": 0,
+        "enabled": True,
+        "dry_run": bool(prefill_path),
+        "origin": "custom",
+        "pack_label": "Custom Rules",
+        "is_modified": False,
+    }
+    return render_template(
+        "url_rule_editor.html",
+        page="rules",
+        page_title="New URL Rule",
+        is_new=True,
+        rule=rule,
+        rule_yaml=STARTER_URL_RULE_YAML,
+        editor_mode=(request.args.get("mode") or "form").strip().lower(),
+        has_scope=bool(prefill_host),
+        prefill_host=prefill_host,
+        prefill_url=prefill_path,
+        prefill_ua=prefill_ua,
+        hits_24h=0,
+        alerts_24h=0,
+        recent_alerts=[],
+        saved_notice="",
+        error_notice=(request.args.get("error") or "").strip(),
+    )
+
+
+@ui_bp.get("/rules/url/<rule_id>")
+def edit_url_rule_page(rule_id: str):
+    ctx = _ctx()
+    db = ctx["db"]
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
+    since_24h = int(time.time()) - 86400
+    with db.fairway_session() as session:
+        row_obj = session.get(URLRule, rule_id)
+        if row_obj is None:
+            return redirect(url_for("ui.rules", tab="url_rules"))
+        raw = _model_dict(row_obj)
+        recent_alerts = [
+            dict(a)
+            for a in session.execute(
+                select(Alert.id, Alert.ip, Alert.host, Alert.created_at)
+                .where(Alert.scenario == rule_id)
+                .order_by(Alert.created_at.desc(), Alert.id.desc())
+                .limit(8)
+            ).mappings().all()
+        ]
+        alerts_24h = int(
+            session.scalar(
+                select(func.count()).select_from(Alert).where(
+                    Alert.scenario == rule_id, Alert.created_at >= since_24h
+                )
+            ) or 0
+        )
+    with db.logs_session() as l_sess:
+        hits_24h = int(
+            l_sess.scalar(
+                select(func.count()).select_from(AccessLog).where(
+                    AccessLog.rule_id == rule_id, AccessLog.ts >= since_24h
+                )
+            ) or 0
+        )
+    rule = _hydrate_url_rule_dict(raw, catalog)
+    has_scope = any(
+        rule.get(k)
+        for k in (
+            "include_hosts", "exclude_hosts", "include_paths", "exclude_paths",
+            "include_countries", "exclude_countries", "include_asns", "exclude_asns",
+            "include_cidrs", "exclude_cidrs",
+        )
+    )
+    return render_template(
+        "url_rule_editor.html",
+        page="rules",
+        page_title=f"Rule · {rule['name']}",
+        is_new=False,
+        rule=rule,
+        rule_yaml=dump_url_rule_yaml(raw),
+        editor_mode=(request.args.get("mode") or "form").strip().lower(),
+        has_scope=has_scope,
+        prefill_host=(rule["include_hosts"][0] if rule["include_hosts"] else ""),
+        prefill_url=(rule["patterns"][0] if rule["target"] == "path" and rule["patterns"] else ""),
+        prefill_ua=(rule["patterns"][0] if rule["target"] == "user_agent" and rule["patterns"] else ""),
+        hits_24h=hits_24h,
+        alerts_24h=alerts_24h,
+        recent_alerts=recent_alerts,
+        saved_notice=(request.args.get("saved") or "").strip(),
+        error_notice=(request.args.get("error") or "").strip(),
+    )
+
+
+@ui_bp.get("/rules/scenarios/new")
+def new_scenario_page():
+    prefill_host = (request.args.get("host") or "").strip()
+    prefill_path = (request.args.get("path") or "").strip()
+    sc = {
+        "id": "",
+        "name": "",
+        "category": "behavioral",
+        "kind": (request.args.get("kind") or "404_probing").strip(),
+        "group_by": "ip",
+        "metric": "distinct_paths",
+        "match": {},
+        "threshold": 20,
+        "window_sec": 60,
+        "distinct_paths": True,
+        "ignore_static_assets": True,
+        "methods": [],
+        "include_hosts": [prefill_host] if prefill_host else [],
+        "exclude_hosts": [],
+        "include_paths": [prefill_path] if prefill_path else [],
+        "exclude_paths": [],
+        "include_countries": [],
+        "exclude_countries": [],
+        "include_asns": [],
+        "exclude_asns": [],
+        "include_cidrs": [],
+        "exclude_cidrs": [],
+        "action": "ban",
+        "challenge_difficulty": 0,
+        "ban_duration_sec": 14400,
+        "cooldown_sec": 0,
+        "expires_at": 0,
+        "enabled": True,
+        "dry_run": False,
+        "origin": "custom",
+        "pack_label": "Custom Scenarios",
+        "is_modified": False,
+    }
+    return render_template(
+        "scenario_editor.html",
+        page="rules",
+        page_title="New Behavioral Scenario",
+        is_new=True,
+        scenario=sc,
+        scenario_yaml=STARTER_SCENARIO_YAML,
+        editor_mode=(request.args.get("mode") or "form").strip().lower(),
+        has_scope=bool(prefill_host or prefill_path),
+        alerts_24h=0,
+        recent_alerts=[],
+        saved_notice="",
+        error_notice=(request.args.get("error") or "").strip(),
+    )
+
+
+@ui_bp.get("/rules/scenarios/<scenario_id>")
+def edit_scenario_page(scenario_id: str):
+    ctx = _ctx()
+    db = ctx["db"]
+    catalog = get_builtin_catalog(ctx["config"].seed_dir)
+    since_24h = int(time.time()) - 86400
+    with db.fairway_session() as session:
+        row_obj = session.get(Scenario, scenario_id)
+        if row_obj is None:
+            return redirect(url_for("ui.rules", tab="scenarios"))
+        raw = _model_dict(row_obj)
+        recent_alerts = [
+            dict(a)
+            for a in session.execute(
+                select(Alert.id, Alert.ip, Alert.host, Alert.created_at)
+                .where(Alert.scenario == scenario_id)
+                .order_by(Alert.created_at.desc(), Alert.id.desc())
+                .limit(8)
+            ).mappings().all()
+        ]
+        alerts_24h = int(
+            session.scalar(
+                select(func.count()).select_from(Alert).where(
+                    Alert.scenario == scenario_id, Alert.created_at >= since_24h
+                )
+            ) or 0
+        )
+    sc = _hydrate_scenario_dict(raw, catalog)
+    has_scope = any(
+        sc.get(k)
+        for k in (
+            "methods", "include_hosts", "exclude_hosts", "include_paths", "exclude_paths",
+            "include_countries", "exclude_countries", "include_asns", "exclude_asns",
+            "include_cidrs", "exclude_cidrs",
+        )
+    )
+    return render_template(
+        "scenario_editor.html",
+        page="rules",
+        page_title=f"Scenario · {sc['name']}",
+        is_new=False,
+        scenario=sc,
+        scenario_yaml=dump_scenario_yaml(raw),
+        editor_mode=(request.args.get("mode") or "form").strip().lower(),
+        has_scope=has_scope,
+        alerts_24h=alerts_24h,
+        recent_alerts=recent_alerts,
+        saved_notice=(request.args.get("saved") or "").strip(),
+        error_notice=(request.args.get("error") or "").strip(),
+    )
 
 
 @ui_bp.get("/partials/rules/url/<rule_id>/edit")
@@ -4078,8 +4742,11 @@ def partial_edit_url_rule_modal(rule_id: str):
 def create_url_rule_yaml():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
+    from_page = (request.form.get("source") or "").strip() == "page"
     try:
         names = upsert_url_rule_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+        if from_page:
+            return redirect(url_for("ui.rules", tab="url_rules"))
         label = names[0] if len(names) == 1 else f"{len(names)} rules"
         return _render_with_toast(
             "partials/rules_content.html",
@@ -4088,6 +4755,8 @@ def create_url_rule_yaml():
             **_query_rules(tab_override="url_rules"),
         )
     except Exception as exc:
+        if from_page:
+            return redirect(url_for("ui.new_url_rule_page", mode="yaml", error=str(exc)))
         return _render_yaml_error(
             exc, toast_prefix="Invalid rule YAML: ", retarget="#add-rule-yaml-error"
         )
@@ -4096,15 +4765,18 @@ def create_url_rule_yaml():
 @ui_bp.post("/rules/url/<rule_id>/edit-yaml")
 def edit_url_rule_yaml(rule_id: str):
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     with ctx["db"].fairway_session() as session:
         exists = session.scalar(select(URLRule.id).where(URLRule.id == rule_id))
     if exists is None:
-        return Response("Rule not found", status=404)
+        return redirect(url_for("ui.rules", tab="url_rules")) if from_page else Response("Rule not found", status=404)
     yaml_text = request.form.get("yaml_text", "")
     try:
         names = upsert_url_rule_from_yaml(
             ctx["db"], yaml_text, expected_id=rule_id, cache=ctx["cache"]
         )
+        if from_page:
+            return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, mode="yaml", saved="1"))
         return _render_with_toast(
             "partials/rules_content.html",
             f"Saved YAML for '{names[0]}'",
@@ -4112,6 +4784,8 @@ def edit_url_rule_yaml(rule_id: str):
             **_query_rules(tab_override="url_rules"),
         )
     except Exception as exc:
+        if from_page:
+            return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, mode="yaml", error=str(exc)))
         return _render_yaml_error(
             exc, toast_prefix="Invalid rule YAML: ", retarget="#edit-rule-yaml-error"
         )
@@ -4120,8 +4794,11 @@ def edit_url_rule_yaml(rule_id: str):
 @ui_bp.post("/rules/url")
 def create_url_rule():
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     parsed, err = _validate_url_rule_form(request.form)
     if err or parsed is None:
+        if from_page:
+            return redirect(url_for("ui.new_url_rule_page", error=err or "Invalid URL rule"))
         return _render_with_toast(
             "partials/rules_content.html",
             err or "Invalid URL rule",
@@ -4167,6 +4844,8 @@ def create_url_rule():
             )
         )
     ctx["cache"].mark_rules_dirty()
+    if from_page:
+        return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, saved="1"))
     return _render_with_toast(
         "partials/rules_content.html",
         f"Created rule '{parsed['name']}'",
@@ -4178,12 +4857,15 @@ def create_url_rule():
 @ui_bp.post("/rules/url/<rule_id>/edit")
 def edit_url_rule(rule_id: str):
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     with ctx["db"].fairway_session() as session:
         existing_exp = int(
             session.scalar(select(URLRule.expires_at).where(URLRule.id == rule_id)) or 0
         )
     parsed, err = _validate_url_rule_form(request.form, existing_expires_at=existing_exp)
     if err or parsed is None:
+        if from_page:
+            return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, error=err or "Invalid URL rule"))
         return _render_with_toast(
             "partials/rules_content.html",
             err or "Invalid URL rule",
@@ -4234,6 +4916,8 @@ def edit_url_rule(rule_id: str):
                 **_query_rules(tab_override="url_rules"),
             ), 404
     ctx["cache"].mark_rules_dirty()
+    if from_page:
+        return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, saved="1"))
     return _render_with_toast(
         "partials/rules_content.html",
         f"Saved changes to '{parsed['name']}'",
@@ -4346,6 +5030,112 @@ def delete_url_rule(rule_id: str):
         "success",
         **_query_rules(tab_override="url_rules", read_form_filters=True),
     )
+
+
+@ui_bp.post("/rules/url/<rule_id>/delete")
+def delete_url_rule_page(rule_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(URLRule).where(URLRule.id == rule_id))
+    ctx["cache"].mark_rules_dirty()
+    return redirect(url_for("ui.rules", tab="url_rules"))
+
+
+@ui_bp.post("/rules/url/<rule_id>/reset")
+def reset_url_rule_default(rule_id: str):
+    ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
+    ok = reset_url_rule_to_default(
+        ctx["db"], ctx["cache"], rule_id, ctx["config"].seed_dir
+    )
+    if from_page:
+        if not ok:
+            return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, error="Rule is not a built-in default"))
+        return redirect(url_for("ui.edit_url_rule_page", rule_id=rule_id, saved="reset"))
+    data = _query_rules(tab_override="url_rules", read_form_filters=True)
+    if not ok:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Rule is not a built-in default",
+            "error",
+            **data,
+        ), 404
+    resp = _render_with_toast(
+        "partials/rules_content.html",
+        f"Reset '{rule_id}' to built-in default",
+        "success",
+        **data,
+    )
+    resp.headers.update(_rules_replace_url(data))
+    return resp
+
+
+@ui_bp.post("/rules/scenarios/<sc_id>/reset")
+def reset_scenario_default(sc_id: str):
+    ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
+    ok = reset_scenario_to_default(
+        ctx["db"], ctx["cache"], sc_id, ctx["config"].seed_dir
+    )
+    if from_page:
+        if not ok:
+            return redirect(url_for("ui.edit_scenario_page", scenario_id=sc_id, error="Scenario is not a built-in default"))
+        return redirect(url_for("ui.edit_scenario_page", scenario_id=sc_id, saved="reset"))
+    data = _query_rules(tab_override="scenarios", read_form_filters=True)
+    if not ok:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Scenario is not a built-in default",
+            "error",
+            **data,
+        ), 404
+    resp = _render_with_toast(
+        "partials/rules_content.html",
+        f"Reset '{sc_id}' to built-in default",
+        "success",
+        **data,
+    )
+    resp.headers.update(_rules_replace_url(data))
+    return resp
+
+
+@ui_bp.post("/rules/scenarios/bulk-action")
+def bulk_scenarios_action():
+    """Apply enable or disable to a group of scenarios."""
+    ctx = _ctx()
+    op = (request.form.get("op") or "").strip().lower()
+    tokens: list[str] = []
+    for entry in request.form.getlist("ids"):
+        for tok in re.split(r"[\s,]+", entry or ""):
+            tok = tok.strip()
+            if tok:
+                tokens.append(tok)
+    sc_ids = list(dict.fromkeys(tokens))[:200]
+    if op not in ("enable", "disable") or not sc_ids:
+        return _render_with_toast(
+            "partials/rules_content.html",
+            "Invalid scenario bulk operation",
+            "error",
+            **_query_rules(tab_override="scenarios", read_form_filters=True),
+        ), 400
+    with ctx["db"].fairway_tx() as session:
+        res = session.execute(
+            update(Scenario)
+            .where(Scenario.id.in_(sc_ids))
+            .values(enabled=1 if op == "enable" else 0)
+        )
+        affected = int(res.rowcount or 0)
+    ctx["cache"].mark_rules_dirty()
+    data = _query_rules(tab_override="scenarios", read_form_filters=True)
+    verb = "Enabled" if op == "enable" else "Disabled"
+    resp = _render_with_toast(
+        "partials/rules_content.html",
+        f"{verb} {affected} scenario{'s' if affected != 1 else ''}",
+        "success",
+        **data,
+    )
+    resp.headers.update(_rules_replace_url(data))
+    return resp
 
 
 @ui_bp.post("/rules/url/bulk-action")
@@ -4498,8 +5288,11 @@ def partial_edit_scenario_modal(scenario_id: str):
 def create_scenario_yaml():
     ctx = _ctx()
     yaml_text = request.form.get("yaml_text", "")
+    from_page = (request.form.get("source") or "").strip() == "page"
     try:
         names = upsert_scenario_from_yaml(ctx["db"], yaml_text, cache=ctx["cache"])
+        if from_page:
+            return redirect(url_for("ui.rules", tab="scenarios"))
         label = names[0] if len(names) == 1 else f"{len(names)} scenarios"
         return _render_with_toast(
             "partials/rules_content.html",
@@ -4508,6 +5301,8 @@ def create_scenario_yaml():
             **_query_rules(tab_override="scenarios"),
         )
     except Exception as exc:
+        if from_page:
+            return redirect(url_for("ui.new_scenario_page", mode="yaml", error=str(exc)))
         return _render_yaml_error(
             exc, toast_prefix="Invalid scenario YAML: ", retarget="#scenario-yaml-error"
         )
@@ -4516,15 +5311,18 @@ def create_scenario_yaml():
 @ui_bp.post("/rules/scenarios/<scenario_id>/edit-yaml")
 def edit_scenario_yaml(scenario_id: str):
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     with ctx["db"].fairway_session() as session:
         exists = session.scalar(select(Scenario.id).where(Scenario.id == scenario_id))
     if exists is None:
-        return Response("Scenario not found", status=404)
+        return redirect(url_for("ui.rules", tab="scenarios")) if from_page else Response("Scenario not found", status=404)
     yaml_text = request.form.get("yaml_text", "")
     try:
         names = upsert_scenario_from_yaml(
             ctx["db"], yaml_text, expected_id=scenario_id, cache=ctx["cache"]
         )
+        if from_page:
+            return redirect(url_for("ui.edit_scenario_page", scenario_id=scenario_id, mode="yaml", saved="1"))
         return _render_with_toast(
             "partials/rules_content.html",
             f"Saved YAML for '{names[0]}'",
@@ -4532,6 +5330,8 @@ def edit_scenario_yaml(scenario_id: str):
             **_query_rules(tab_override="scenarios"),
         )
     except Exception as exc:
+        if from_page:
+            return redirect(url_for("ui.edit_scenario_page", scenario_id=scenario_id, mode="yaml", error=str(exc)))
         return _render_yaml_error(
             exc, toast_prefix="Invalid scenario YAML: ", retarget="#scenario-yaml-error"
         )
@@ -4540,8 +5340,11 @@ def edit_scenario_yaml(scenario_id: str):
 @ui_bp.post("/rules/scenarios")
 def create_scenario():
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     parsed, err = _validate_scenario_form(request.form)
     if err or parsed is None:
+        if from_page:
+            return redirect(url_for("ui.new_scenario_page", error=err or "Invalid scenario"))
         return _render_with_toast(
             "partials/rules_content.html",
             err or "Invalid scenario",
@@ -4586,6 +5389,8 @@ def create_scenario():
             )
         )
     ctx["cache"].mark_rules_dirty()
+    if from_page:
+        return redirect(url_for("ui.edit_scenario_page", scenario_id=sc_id, saved="1"))
     return _render_with_toast(
         "partials/rules_content.html",
         f"Created scenario '{parsed['name']}'",
@@ -4597,11 +5402,14 @@ def create_scenario():
 @ui_bp.post("/rules/scenarios/<scenario_id>/edit")
 def edit_scenario(scenario_id: str):
     ctx = _ctx()
+    from_page = (request.form.get("source") or "").strip() == "page"
     with ctx["db"].fairway_session() as session:
         existing_exp = session.scalar(
             select(Scenario.expires_at).where(Scenario.id == scenario_id)
         )
     if existing_exp is None:
+        if from_page:
+            return redirect(url_for("ui.rules", tab="scenarios"))
         return _render_with_toast(
             "partials/rules_content.html",
             "Scenario not found",
@@ -4611,6 +5419,8 @@ def edit_scenario(scenario_id: str):
 
     parsed, err = _validate_scenario_form(request.form, existing_expires_at=int(existing_exp or 0))
     if err or parsed is None:
+        if from_page:
+            return redirect(url_for("ui.edit_scenario_page", scenario_id=scenario_id, error=err or "Invalid scenario"))
         return _render_with_toast(
             "partials/rules_content.html",
             err or "Invalid scenario",
@@ -4660,12 +5470,23 @@ def edit_scenario(scenario_id: str):
                 **_query_rules(tab_override="scenarios"),
             ), 404
     ctx["cache"].mark_rules_dirty()
+    if from_page:
+        return redirect(url_for("ui.edit_scenario_page", scenario_id=scenario_id, saved="1"))
     return _render_with_toast(
         "partials/rules_content.html",
         f"Saved scenario '{parsed['name']}'",
         "success",
         **_query_rules(tab_override="scenarios", read_form_filters=True),
     )
+
+
+@ui_bp.post("/rules/scenarios/<scenario_id>/delete")
+def delete_scenario_page(scenario_id: str):
+    ctx = _ctx()
+    with ctx["db"].fairway_tx() as session:
+        session.execute(delete(Scenario).where(Scenario.id == scenario_id))
+    ctx["cache"].mark_rules_dirty()
+    return redirect(url_for("ui.rules", tab="scenarios"))
 
 
 @ui_bp.post("/rules/scenarios/<scenario_id>/clone")
@@ -5240,6 +6061,9 @@ def import_rules_yaml():
 # ---------------------------------------------------------------------------
 
 
+VALID_SETTINGS_TABS = ("general", "allowlists", "engines", "notifications", "tokens")
+
+
 def _query_allowlists() -> dict[str, Any]:
     db = _ctx()["db"]
     with db.fairway_session() as session:
@@ -5270,16 +6094,18 @@ def _query_api_tokens() -> dict[str, Any]:
                 select(ApiToken).order_by(ApiToken.created_at.desc(), ApiToken.id.desc())
             )
         ]
+    active_tokens_count = sum(1 for t in all_tokens if t.get("status") == "active")
     paged, tokens_pg = _paginate_list(all_tokens, request.values, default_per_page=25)
     return {
         "api_tokens": paged,
         "api_tokens_total": len(all_tokens),
+        "active_tokens_count": active_tokens_count,
         "tokens_pg": tokens_pg,
         "all_api_scopes": ALL_API_SCOPES,
     }
 
 
-def _settings_context() -> dict[str, Any]:
+def _settings_context(active_tab: str = "general") -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
     al_data = _query_allowlists()
@@ -5287,20 +6113,24 @@ def _settings_context() -> dict[str, Any]:
     settings = db.get_all_settings()
     managed_keys = db.managed_setting_keys()
     logs_size = 0
-    try:
-        with db.logs_session() as logs_sess:
-            logs_size = int(
-                logs_sess.scalar(text("SELECT pg_total_relation_size('access_logs')")) or 0
-            )
-    except Exception:
-        logs_size = 0
+    if active_tab == "general":
+        try:
+            with db.logs_session() as logs_sess:
+                logs_size = int(
+                    logs_sess.scalar(text("SELECT pg_total_relation_size('access_logs')")) or 0
+                )
+        except Exception:
+            logs_size = 0
     fleet_engine_cfg = get_fleet_engine_config(db)
     return {
         **al_data,
         **tok_data,
+        "active_tab": active_tab,
         "s": settings,
         "fleet_engine_cfg": fleet_engine_cfg,
+        "has_fleet_engine_defaults": bool(fleet_engine_cfg),
         "valid_block_modes": VALID_BLOCK_MODES,
+        "saved_notice": (request.args.get("saved") or "").strip(),
         "engine_defaults_saved": (request.args.get("engine_saved") or "").strip(),
         "engine_defaults_error": (request.args.get("engine_error") or "").strip(),
         "managed_keys": managed_keys,
@@ -5314,25 +6144,30 @@ def update_fleet_engine_defaults():
     ctx = _ctx()
     db = ctx["db"]
     if "fleet_engine_config" in db.managed_setting_keys():
-        return redirect(url_for("ui.settings", engine_error="Managed via ConfigMap/Secret"))
+        return redirect(
+            url_for("ui.settings", tab="engines", engine_error="Managed via ConfigMap/Secret")
+        )
     if (request.form.get("action") or "").strip() == "reset":
         set_fleet_engine_config(db, {})
-        return redirect(url_for("ui.settings", engine_saved="reset"))
+        return redirect(url_for("ui.settings", tab="engines", engine_saved="reset"))
     try:
         clean = _parse_engine_config_form(request.form, is_fleet=True)
         set_fleet_engine_config(db, clean)
     except ValueError as exc:
-        return redirect(url_for("ui.settings", engine_error=str(exc)))
-    return redirect(url_for("ui.settings", engine_saved="1"))
+        return redirect(url_for("ui.settings", tab="engines", engine_error=str(exc)))
+    return redirect(url_for("ui.settings", tab="engines", engine_saved="1"))
 
 
 @ui_bp.get("/settings")
 def settings():
+    active_tab = (request.args.get("tab") or "general").strip().lower()
+    if active_tab not in VALID_SETTINGS_TABS:
+        active_tab = "general"
     return render_template(
         "settings.html",
         page="settings",
         page_title="Settings",
-        **_settings_context(),
+        **_settings_context(active_tab=active_tab),
     )
 
 
@@ -5340,7 +6175,9 @@ def settings():
 def partial_allowlists_table():
     data = _query_allowlists()
     resp = make_response(render_template("partials/allowlists_table.html", **data))
-    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    resp.headers.update(
+        _replace_url_headers("ui.settings", {"tab": "allowlists"}, data["pg"])
+    )
     return resp
 
 
@@ -5385,7 +6222,9 @@ def add_allowlist():
         "success",
         **data,
     )
-    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    resp.headers.update(
+        _replace_url_headers("ui.settings", {"tab": "allowlists"}, data["pg"])
+    )
     return resp
 
 
@@ -5402,7 +6241,9 @@ def delete_allowlist(entry_id: int):
         "success",
         **data,
     )
-    resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
+    resp.headers.update(
+        _replace_url_headers("ui.settings", {"tab": "allowlists"}, data["pg"])
+    )
     return resp
 
 
@@ -5485,11 +6326,11 @@ def update_enrollment_settings():
         if "enroll_token" not in managed:
             new_tok = "enr_" + secrets.token_hex(24)
             db.set_setting("enroll_token", new_tok)
-        return redirect(url_for("ui.settings"))
+        return redirect(url_for("ui.settings", tab="general", saved="token_rotated"))
     if "auto_approve_nodes" not in managed:
         cur = db.get_setting("auto_approve_nodes", "true").lower() == "true"
         db.set_setting("auto_approve_nodes", "false" if cur else "true")
-    return redirect(url_for("ui.settings"))
+    return redirect(url_for("ui.settings", tab="general", saved="enrollment"))
 
 
 @ui_bp.post("/settings/retention")
@@ -5518,7 +6359,9 @@ def update_retention():
                 deleted = res.rowcount or 0
             if deleted < 5000:
                 break
-    return redirect(url_for("ui.settings"))
+    return redirect(
+        url_for("ui.settings", tab="general", saved="pruned" if action == "prune" else "retention")
+    )
 
 
 @ui_bp.post("/settings/notifications")
@@ -5557,7 +6400,7 @@ def update_notifications():
         resp = Response("", status=200)
         resp.headers.update(_toast_headers("Notification settings saved", "success"))
         return resp
-    return redirect(url_for("ui.settings"))
+    return redirect(url_for("ui.settings", tab="notifications", saved="notifications"))
 
 
 # ---------------------------------------------------------------------------
