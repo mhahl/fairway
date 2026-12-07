@@ -236,7 +236,7 @@ def test_mgmt_api_full_component_crud_and_yaml(client, fairway_ctx):
         "/api/v1/scenarios",
         json={
             "name": "API Burst Detector",
-            "kind": "http_4xx_burst",
+            "kind": "404_probing",
             "threshold": 15,
             "window_sec": 60,
         },
