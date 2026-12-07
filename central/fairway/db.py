@@ -15,6 +15,7 @@ from .models import (
     AccessLog,
     Alert,
     Allowlist,
+    ApiToken,
     Blocklist,
     BlocklistEntry,
     Decision,
@@ -442,6 +443,7 @@ class DatabaseManager:
                 Allowlist,
                 OffenseHistory,
                 PowPolicy,
+                ApiToken,
                 Setting,
                 SystemBlob,
             ):

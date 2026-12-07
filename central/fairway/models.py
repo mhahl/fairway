@@ -243,6 +243,27 @@ class SystemBlob(FairwayBase):
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
+class ApiToken(FairwayBase):
+    __tablename__ = "api_tokens"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    token_prefix: Mapped[str] = mapped_column(Text, nullable=False)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    scopes_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default='["*"]', server_default='["*"]'
+    )
+    created_by: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    last_used_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    last_used_ip: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    revoked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+Index("idx_api_tokens_hash", ApiToken.token_hash)
+
+
 class AccessLog(LogsBase):
     __tablename__ = "access_logs"
 

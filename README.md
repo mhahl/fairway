@@ -204,6 +204,7 @@ Published automatically via [.github/workflows/images.yml](.github/workflows/ima
 | **[User Guide](docs/user-guide.md)** | Security & App Operators | Web Console pages, Incident Inspector, URL/header rules, Live Rule Tester, Tier-1 custom detectors, Compute Challenge, Blocklists & 24h preview, Presets, CRD YAML editor |
 | **[Admin & Operations Guide](docs/admin-guide.md)** | Platform & SRE Admins | Deploying `fairway-caddy` & `fairway-central`, all environment variables, `fairway.jobs` CronJobs, OIDC, node lifecycle & key rotation, circuit breakers, backups & tuning |
 | **[Rules, Detectors & CRD Reference](docs/rules-and-crds.md)** | Rule Authors & GitOps | Full `apiVersion: fairway.io/v1alpha1` schema (`FairwayURLRule`, `FairwayScenario`, `FairwayRuleSet`, etc.) with copy-paste examples |
+| **[Automation REST API Reference](docs/api.md)** | Automation & CI/CD | Bearer API tokens (`fwt_*`), scopes, OpenAPI (`/api/v1/openapi.json`), and `curl` examples for every Fairway component |
 | **[Architecture & Wire API](docs/architecture.md)** | Contributors & Integrators | Edge hot path, PostgreSQL + Redis HA design, `SyncCache`, `BehavioralEngine`, and `/api/v1/*` protocol |
 | **[Production Deployment & OIDC](docs/deployment-oidc.md)** | Platform Admins | `oauth2-proxy`, TLS reverse-proxy headers, Authentik / Keycloak / Authelia recipes |
 | **[Kubernetes & OpenShift Guide](deploy/k8s/README.md)** | Cluster Admins | Kustomize base, OpenShift overlay (CNPG, ExternalSecrets, cert-manager, Route, SCC/NetworkPolicy), ArgoCD |

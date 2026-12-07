@@ -16,6 +16,7 @@ from flask import (
     Blueprint,
     Response,
     current_app,
+    g,
     jsonify,
     make_response,
     redirect,
@@ -27,10 +28,12 @@ from sqlalchemy import BigInteger, case, cast, delete, func, or_, select, text, 
 from sqlalchemy.exc import IntegrityError
 
 from .engine import host_matches_patterns
+from .mgmt_api import ALL_API_SCOPES, create_api_token, serialize_api_token
 from .models import (
     AccessLog,
     Alert,
     Allowlist,
+    ApiToken,
     Blocklist,
     BlocklistEntry,
     Decision,
@@ -5093,10 +5096,30 @@ def _query_allowlists() -> dict[str, Any]:
     }
 
 
+def _query_api_tokens() -> dict[str, Any]:
+    db = _ctx()["db"]
+    now = int(time.time())
+    with db.fairway_session() as session:
+        all_tokens = [
+            serialize_api_token(r, now=now)
+            for r in session.scalars(
+                select(ApiToken).order_by(ApiToken.created_at.desc(), ApiToken.id.desc())
+            )
+        ]
+    paged, tokens_pg = _paginate_list(all_tokens, request.values, default_per_page=25)
+    return {
+        "api_tokens": paged,
+        "api_tokens_total": len(all_tokens),
+        "tokens_pg": tokens_pg,
+        "all_api_scopes": ALL_API_SCOPES,
+    }
+
+
 def _settings_context() -> dict[str, Any]:
     ctx = _ctx()
     db = ctx["db"]
     al_data = _query_allowlists()
+    tok_data = _query_api_tokens()
     settings = db.get_all_settings()
     managed_keys = db.managed_setting_keys()
     logs_size = 0
@@ -5109,6 +5132,7 @@ def _settings_context() -> dict[str, Any]:
         logs_size = 0
     return {
         **al_data,
+        **tok_data,
         "s": settings,
         "managed_keys": managed_keys,
         "logs_size": logs_size,
@@ -5194,6 +5218,75 @@ def delete_allowlist(entry_id: int):
     )
     resp.headers.update(_replace_url_headers("ui.settings", {}, data["pg"]))
     return resp
+
+
+@ui_bp.get("/partials/settings/tokens")
+def partial_api_tokens_table():
+    return render_template("partials/api_tokens_table.html", **_query_api_tokens())
+
+
+@ui_bp.post("/settings/tokens")
+def create_api_token_ui():
+    ctx = _ctx()
+    name = (request.form.get("name") or "").strip()
+    scope_preset = (request.form.get("scope_preset") or "full").strip().lower()
+    if scope_preset == "read":
+        scopes: Any = ["read"]
+    elif scope_preset == "custom":
+        scopes = request.form.getlist("scopes") or ["read"]
+    else:
+        scopes = ["*"]
+    exp_days_raw = (request.form.get("expires_in_days") or "0").strip()
+    exp_days = _parse_int(exp_days_raw, 0, min_val=0, max_val=3650)
+    try:
+        meta, raw_secret = create_api_token(
+            ctx["db"],
+            name=name,
+            scopes=scopes,
+            expires_in_days=exp_days if exp_days > 0 else None,
+            created_by=getattr(g, "admin_user", "admin"),
+        )
+    except ValueError as exc:
+        return _render_with_toast(
+            "partials/api_tokens_table.html",
+            str(exc),
+            "error",
+            **_query_api_tokens(),
+        ), 400
+    return _render_with_toast(
+        "partials/api_tokens_table.html",
+        f"API token '{meta['name']}' created — copy it now",
+        "success",
+        created_token_secret=raw_secret,
+        created_token_name=meta["name"],
+        **_query_api_tokens(),
+    )
+
+
+@ui_bp.post("/settings/tokens/<token_id>/revoke")
+def revoke_api_token_ui(token_id: str):
+    with _ctx()["db"].fairway_tx() as session:
+        session.execute(
+            update(ApiToken).where(ApiToken.id == token_id).values(revoked=1)
+        )
+    return _render_with_toast(
+        "partials/api_tokens_table.html",
+        "API token revoked",
+        "success",
+        **_query_api_tokens(),
+    )
+
+
+@ui_bp.delete("/settings/tokens/<token_id>")
+def delete_api_token_ui(token_id: str):
+    with _ctx()["db"].fairway_tx() as session:
+        session.execute(delete(ApiToken).where(ApiToken.id == token_id))
+    return _render_with_toast(
+        "partials/api_tokens_table.html",
+        "API token deleted",
+        "success",
+        **_query_api_tokens(),
+    )
 
 
 @ui_bp.post("/settings/enrollment")

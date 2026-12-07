@@ -1,0 +1,121 @@
+{% from 'partials/_icons.html' import icon %}
+{% from 'partials/_pagination.html' import render_pagination %}
+<div class="space-y-3">
+  {% if created_token_secret %}
+  <div class="p-4 rounded-xl bg-success/15 border border-success/30 space-y-2 text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="font-semibold text-success">New API token "{{ created_token_name }}" created — copy it now!</span>
+      <span class="text-[11px] text-base-content/65">This secret will not be shown again.</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <input
+        type="text"
+        readonly
+        value="{{ created_token_secret }}"
+        aria-label="Newly generated API token"
+        class="input input-sm flex-1 bg-base-100 border border-success/30 font-mono text-xs"
+      >
+      <button
+        type="button"
+        data-copy="{{ created_token_secret }}"
+        onclick="copyText(this.dataset.copy, this)"
+        class="btn btn-sm btn-primary gap-1"
+      >{{ icon('copy', 'w-3.5 h-3.5') }} Copy Token</button>
+    </div>
+    <div class="text-[11px] text-base-content/70 font-mono truncate">
+      curl -H "Authorization: Bearer {{ created_token_secret }}" {{ public_url }}/api/v1/status
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="border border-base-content/10 rounded-lg overflow-hidden">
+    {% if api_tokens %}
+    <div class="overflow-x-auto max-h-80 overflow-y-auto">
+      <table class="table table-xs table-pin-rows w-full">
+        <thead>
+          <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+            <th>Name</th>
+            <th>Prefix</th>
+            <th>Scopes</th>
+            <th>Status</th>
+            <th>Last Used</th>
+            <th>Expires</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-content/5">
+          {% for t in api_tokens %}
+          <tr class="hover:bg-base-200/45 {{ 'opacity-60' if t.status != 'active' }}">
+            <td>
+              <div class="font-medium text-xs">{{ t.name }}</div>
+              {% if t.created_by %}
+              <div class="text-[10px] text-base-content/50 font-mono">{{ t.created_by }}</div>
+              {% endif %}
+            </td>
+            <td class="whitespace-nowrap font-mono text-xs text-base-content/75">{{ t.token_prefix }}&hellip;</td>
+            <td>
+              <div class="flex flex-wrap gap-1">
+                {% for sc in t.scopes %}
+                <span class="badge badge-xs {{ 'badge-soft badge-primary' if sc == '*' else 'badge-ghost' }} font-mono">{{ 'full (*)' if sc == '*' else sc }}</span>
+                {% endfor %}
+              </div>
+            </td>
+            <td class="whitespace-nowrap">
+              {% if t.status == 'active' %}
+              <span class="badge badge-xs badge-soft badge-success">active</span>
+              {% elif t.status == 'revoked' %}
+              <span class="badge badge-xs badge-soft badge-error">revoked</span>
+              {% else %}
+              <span class="badge badge-xs badge-soft badge-warning">expired</span>
+              {% endif %}
+            </td>
+            <td class="whitespace-nowrap text-[11px] font-mono tabular-nums text-base-content/65">
+              {% if t.last_used_at > 0 %}
+                <div>{{ t.last_used_at|fmt_ts }}</div>
+                {% if t.last_used_ip %}
+                <div class="text-[10px] text-base-content/45">{{ t.last_used_ip }}</div>
+                {% endif %}
+              {% else %}
+                <span class="text-base-content/45">Never</span>
+              {% endif %}
+            </td>
+            <td class="whitespace-nowrap text-[11px] font-mono tabular-nums text-base-content/65">
+              {{ t.expires_at|fmt_ttl if t.expires_at > 0 else 'Never' }}
+            </td>
+            <td class="text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1">
+                {% if t.status == 'active' %}
+                <button
+                  type="button"
+                  hx-post="{{ url_for('ui.revoke_api_token_ui', token_id=t.id) }}"
+                  hx-target="#api-tokens-table-wrap"
+                  hx-confirm="Revoke API token '{{ t.name }}'?"
+                  class="btn btn-xs btn-ghost border border-base-content/15 hover:text-warning"
+                >Revoke</button>
+                {% endif %}
+                <button
+                  type="button"
+                  hx-delete="{{ url_for('ui.delete_api_token_ui', token_id=t.id) }}"
+                  hx-target="#api-tokens-table-wrap"
+                  hx-confirm="Delete API token '{{ t.name }}' permanently?"
+                  aria-label="Delete token {{ t.name }}"
+                  title="Delete token"
+                  class="btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-error"
+                >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ render_pagination(
+      tokens_pg,
+      'ui.partial_api_tokens_table',
+      '#api-tokens-table-wrap'
+    ) }}
+    {% else %}
+    <div class="py-8 text-center text-xs text-base-content/55">No automation API tokens created yet.</div>
+    {% endif %}
+  </div>
+</div>

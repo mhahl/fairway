@@ -9,6 +9,7 @@ from flask import Flask, g, jsonify, request, session
 from sqlalchemy import func, or_, select
 
 from .api import EnrollRateLimiter, HeartbeatTracker, api_bp
+from .mgmt_api import mgmt_api_bp
 from .cache import SyncCache
 from .config import Config
 from .db import DatabaseManager
@@ -75,6 +76,7 @@ def create_app(
     }
 
     app.register_blueprint(api_bp)
+    app.register_blueprint(mgmt_api_bp)
 
     @app.get("/healthz")
     def healthz():
