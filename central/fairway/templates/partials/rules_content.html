@@ -471,7 +471,7 @@
           <table class="table table-sm table-pin-rows w-full">
             {{ render_url_rule_thead() }}
             <tbody class="divide-y divide-base-content/5">
-              {% for r in grp.items %}
+              {% for r in grp.entries %}
               {{ render_url_rule_row(r) }}
               {% endfor %}
             </tbody>
@@ -614,7 +614,7 @@
             </div>
           </summary>
           <div class="p-4 border-t border-base-content/10 grid grid-cols-1 md:grid-cols-2 gap-4 bg-base-200/20">
-            {% for sc in grp.items %}
+            {% for sc in grp.entries %}
             {{ render_scenario_card(sc) }}
             {% endfor %}
           </div>

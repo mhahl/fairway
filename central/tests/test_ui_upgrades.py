@@ -150,7 +150,6 @@ def test_quick_ignore_node_path_command_palette_and_overview_health(client, fair
                     url="https://example.invalid/feed.txt",
                     enabled=1,
                     last_error="connection refused",
-                    created_at=now,
                 ),
             ]
         )

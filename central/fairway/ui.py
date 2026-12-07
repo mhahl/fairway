@@ -4265,14 +4265,14 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
                     "label": str(it.get("pack_label") or "Custom"),
                     "origin": origin,
                     "order": -1 if origin == "custom" else int(it.get("pack_order", 999)),
-                    "items": [],
+                    "entries": [],
                     "enabled_count": 0,
                     "modified_count": 0,
                     "hits_24h": 0,
                     "default_open": bool(origin == "custom" or has_active_filter),
                 }
                 buckets[gkey] = grp
-            grp["items"].append(it)
+            grp["entries"].append(it)
             if it.get("enabled"):
                 grp["enabled_count"] += 1
             if it.get("is_modified"):
@@ -4280,8 +4280,8 @@ def _query_rules(*, tab_override: str | None = None, read_form_filters: bool = F
             grp["hits_24h"] += int(it.get(hits_key) or 0)
         ordered = sorted(buckets.values(), key=lambda g: (g["order"], g["label"].lower()))
         for grp in ordered:
-            grp["total"] = len(grp["items"])
-            grp["ids_csv"] = ",".join(str(x["id"]) for x in grp["items"])
+            grp["total"] = len(grp["entries"])
+            grp["ids_csv"] = ",".join(str(x["id"]) for x in grp["entries"])
         return ordered
 
     progressive = ctx["db"].get_setting("progressive_bans", "true").lower() == "true"
