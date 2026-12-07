@@ -473,6 +473,8 @@
 {% endblock %}
 
 {% block scripts %}
+{% set sc = scenario %}
+{% set sm = sc.match or {} %}
 <script>
 const __fairwayScenarioInit = {{ {
   'isNew': is_new,
