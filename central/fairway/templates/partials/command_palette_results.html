@@ -36,7 +36,7 @@
         <div class="font-medium truncate">{{ r.name }}</div>
         <div class="font-mono text-[10px] text-base-content/50 truncate">{{ r.id }} · {{ r.category }}</div>
       </div>
-      <span class="badge badge-xs font-mono {{ 'badge-soft badge-warning' if r.dry_run else ('badge-soft badge-success' if r.enabled else 'badge-ghost') }}">{{ r.action }}</span>
+      <span class="badge badge-xs {{ 'badge-soft badge-warning' if r.dry_run else ('badge-soft badge-success' if r.enabled else 'badge-ghost') }}" title="Raw action: {{ r.action }}">{{ r.action|human_action }}</span>
     </a>
     {% endfor %}
   </div>
@@ -51,7 +51,7 @@
         <div class="font-medium truncate">{{ sc.name }}</div>
         <div class="font-mono text-[10px] text-base-content/50 truncate">{{ sc.kind }} · {{ sc.threshold }}/{{ sc.window_sec }}s</div>
       </div>
-      <span class="badge badge-xs badge-ghost font-mono">{{ sc.action }}</span>
+      <span class="badge badge-xs badge-ghost" title="Raw action: {{ sc.action }}">{{ sc.action|human_action }}</span>
     </a>
     {% endfor %}
   </div>
@@ -83,9 +83,18 @@
   </div>
   {% endif %}
 
-  {% if not ip_shortcuts and not engines and not url_rules and not scenarios and not blocklists and not nav_items %}
+  {% if q and not ip_shortcuts %}
+  <div class="p-2">
+    <a href="{{ url_for('ui.global_search', q=q) }}" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-primary/10 hover:text-primary transition-colors">
+      <span class="flex items-center gap-2 font-medium">{{ icon('search', 'w-3.5 h-3.5') }} Search IPs, Decisions &amp; Logs for <code class="font-mono">{{ q }}</code></span>
+      <span class="font-mono text-[10px] text-base-content/50">Enter ↵</span>
+    </a>
+  </div>
+  {% endif %}
+
+  {% if not ip_shortcuts and not engines and not url_rules and not scenarios and not blocklists and not nav_items and not q %}
   <div class="p-8 text-center text-xs text-base-content/50">
-    No matching engines, rules, scenarios, or pages for <code class="font-mono">{{ q }}</code>.
+    Type to search engines, rules, scenarios, IPs, or pages…
   </div>
   {% endif %}
 </div>

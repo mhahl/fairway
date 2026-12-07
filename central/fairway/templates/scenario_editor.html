@@ -188,8 +188,20 @@
               <input id="sc-threshold" type="number" name="threshold" x-model="threshold" min="1" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label for="sc-window" class="text-base-content/65 font-medium">Sliding Window (sec)</label>
-              <input id="sc-window" type="number" name="window_sec" x-model="windowSec" min="10" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <div class="flex items-center justify-between gap-1">
+                <label for="sc-window" class="text-base-content/65 font-medium">Sliding Window (sec)</label>
+                <div class="flex flex-wrap gap-1">
+                  {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
+                  <button
+                    type="button"
+                    @click="windowSec = {{ sec }}"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
+                    :class="Number(windowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                  >{{ lbl }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+              <input id="sc-window" type="number" name="window_sec" x-model.number="windowSec" min="10" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div class="flex flex-col justify-end gap-1.5 pb-1">
               <label class="label cursor-pointer justify-start gap-2 py-0">
@@ -265,15 +277,27 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label for="sc-action" class="text-base-content/65 font-medium">Action</label>
-              <select id="sc-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-                <option value="ban">ban</option>
-                <option value="challenge">challenge (PoW)</option>
-                <option value="log_only">log_only</option>
+              <select id="sc-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                <option value="ban">Ban — block IP at edge</option>
+                <option value="challenge">PoW Challenge — browser check</option>
+                <option value="log_only">Log Only — alert without blocking</option>
               </select>
             </div>
             <div>
-              <label for="sc-ban-dur" class="text-base-content/65 font-medium">Decision Duration (sec)</label>
-              <input id="sc-ban-dur" type="number" name="ban_duration_sec" x-model="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <div class="flex items-center justify-between gap-1">
+                <label for="sc-ban-dur" class="text-base-content/65 font-medium">Decision Duration (sec)</label>
+                <div class="flex flex-wrap gap-1">
+                  {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
+                  <button
+                    type="button"
+                    @click="banDurationSec = {{ sec }}"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
+                    :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                  >{{ lbl }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+              <input id="sc-ban-dur" type="number" name="ban_duration_sec" x-model.number="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div x-show="action === 'challenge'" x-cloak>
               <label class="text-base-content/65 font-medium">PoW Difficulty (0 = default)</label>
@@ -309,7 +333,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
         <div class="text-xs text-base-content/60">Edit this scenario directly as a <code class="font-mono">FairwayScenario</code> YAML manifest.</div>
-        <textarea name="yaml_text" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ scenario_yaml }}</textarea>
+        <textarea id="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" name="yaml_text" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ scenario_yaml }}</textarea>
         <div class="flex justify-end gap-2">
           <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm btn-ghost">Cancel</a>
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>

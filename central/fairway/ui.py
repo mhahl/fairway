@@ -425,6 +425,38 @@ def domain_of(url: str | None) -> str:
     return urlparse(url or "").netloc or (url or "")
 
 
+_HUMAN_ACTION_LABELS: dict[str, str] = {
+    # URL Rule & Scenario enforcement actions
+    "instant_ban": "Instant Ban",
+    "block_and_count": "Block & Ban",
+    "block": "Block",
+    "challenge": "PoW Challenge",
+    "ban": "Ban",
+    "allow": "Allow",
+    "log_only": "Log Only",
+    # Access Log outcomes
+    "blocked": "Blocked",
+    "allowed": "Allowed",
+    "challenge_issued": "Challenge Sent",
+    "challenge_passed": "Challenge Passed",
+    "challenge_failed": "Challenge Failed",
+    "rule_allow": "Allowed by Rule",
+    "dry_run_rule": "Dry-Run Match",
+    "trusted_proxy": "Trusted Proxy",
+}
+
+
+@ui_bp.app_template_filter("human_action")
+def human_action(action: str | None) -> str:
+    raw = (action or "").strip()
+    if not raw:
+        return "Unknown"
+    mapped = _HUMAN_ACTION_LABELS.get(raw.lower())
+    if mapped:
+        return mapped
+    return raw.replace("_", " ").title()
+
+
 # ---------------------------------------------------------------------------
 # Global Quick Search
 # ---------------------------------------------------------------------------
@@ -775,7 +807,13 @@ def overview():
     if range_key not in RANGE_SECONDS:
         range_key = "24h"
     data = _overview_data(range_key)
-    return render_template("overview.html", page="overview", page_title="Overview", **data)
+    return render_template(
+        "overview.html",
+        page="overview",
+        page_title="Overview",
+        page_subtitle="Live fleet traffic, edge blocks, and system health across all security engines.",
+        **data,
+    )
 
 
 @ui_bp.get("/partials/overview/kpis")
@@ -952,7 +990,13 @@ def _query_alerts():
 @ui_bp.get("/alerts")
 def alerts():
     data = _query_alerts()
-    return render_template("alerts.html", page="alerts", page_title="Alerts", **data)
+    return render_template(
+        "alerts.html",
+        page="alerts",
+        page_title="Alerts",
+        page_subtitle="Behavioral incidents and rule triggers escalated into security alerts.",
+        **data,
+    )
 
 
 @ui_bp.get("/partials/alerts/table")
@@ -1364,7 +1408,11 @@ def _decisions_replace_url(data: dict[str, Any]) -> dict[str, str]:
 def decisions():
     data = _query_decisions()
     return render_template(
-        "decisions.html", page="decisions", page_title="Active Decisions", **data
+        "decisions.html",
+        page="decisions",
+        page_title="Active Decisions",
+        page_subtitle="Active IP & CIDR bans, challenges, and threat feed entries currently enforced at the edge.",
+        **data,
     )
 
 
@@ -2088,7 +2136,13 @@ def _query_logs(*, include_hosts: bool = True):
 @ui_bp.get("/logs")
 def logs():
     data = _query_logs(include_hosts=True)
-    return render_template("logs.html", page="logs", page_title="Access Logs", **data)
+    return render_template(
+        "logs.html",
+        page="logs",
+        page_title="Access Logs",
+        page_subtitle="Real-time edge request stream with plain-English block diagnosis and one-click noise tuning.",
+        **data,
+    )
 
 
 @ui_bp.get("/partials/logs/table")
@@ -2436,7 +2490,11 @@ def nodes():
                 return redirect(url_for("ui.node_detail", node_id=inspect_id))
     data = _query_nodes()
     return render_template(
-        "nodes.html", page="nodes", page_title="Security Engines", **data
+        "nodes.html",
+        page="nodes",
+        page_title="Security Engines",
+        page_subtitle="Connected Caddy edge nodes, sync freshness, and per-engine bypass & logging overrides.",
+        **data,
     )
 
 
@@ -2966,7 +3024,11 @@ def _query_blocklists(*, tab_override: str | None = None):
 def blocklists():
     data = _query_blocklists()
     return render_template(
-        "blocklists.html", page="blocklists", page_title="Blocklists", **data
+        "blocklists.html",
+        page="blocklists",
+        page_title="Blocklists",
+        page_subtitle="Managed threat feeds, GeoIP/ASN lists, and custom HTTP blocklists compiled into your edge snapshot.",
+        **data,
     )
 
 
@@ -4385,7 +4447,11 @@ def _rules_replace_url(data: dict[str, Any]) -> dict[str, str]:
 def rules():
     data = _query_rules()
     return render_template(
-        "rules.html", page="rules", page_title="Rules & Scenarios", **data
+        "rules.html",
+        page="rules",
+        page_title="Rules & Scenarios",
+        page_subtitle="Automatic URL/header edge rules and multi-request behavioral detectors that trigger blocks or bans.",
+        **data,
     )
 
 
@@ -6167,6 +6233,7 @@ def settings():
         "settings.html",
         page="settings",
         page_title="Settings",
+        page_subtitle="Global allowlists, fleet engine defaults, notification webhooks, and automation API tokens.",
         **_settings_context(active_tab=active_tab),
     )
 
@@ -6606,7 +6673,13 @@ def _pow_replace_url(data: dict[str, Any]) -> dict[str, str]:
 @ui_bp.get("/pow")
 def compute_challenge():
     data = _query_pow()
-    return render_template("pow.html", page="pow", page_title="Compute Challenge", **data)
+    return render_template(
+        "pow.html",
+        page="pow",
+        page_title="Compute Challenge",
+        page_subtitle="Proof-of-Work browser challenges that stop automated scrapers without CAPTCHAs.",
+        **data,
+    )
 
 
 @ui_bp.get("/partials/pow/content")

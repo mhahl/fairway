@@ -9,29 +9,33 @@
   @keydown.escape.window="handleEscape()"
   @resize.window="closeRuleMenu()"
 >
-  <!-- Header Actions & Unified Tabs -->
+  <!-- Header Actions & Unified 3-Tab Bar -->
   <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
     <div role="tablist" class="tabs tabs-border">
       <a role="tab" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'url_rules' else 'text-base-content/65' }}">
-        URL &amp; Header Rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
+        URL Rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
       </a>
       <a role="tab" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'scenarios' else 'text-base-content/65' }}">
-        Behavioral Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
+        Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
+      </a>
+      <a role="tab" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/65' }}">
+        YAML Editor
       </a>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <!-- Visual | YAML View Switcher -->
-      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-xs">
-        <a
-          href="{{ url_for('ui.rules', tab=(from_tab if tab == 'yaml' else tab)) }}"
-          class="px-2.5 py-1 rounded-md font-medium transition-colors {{ 'bg-primary text-primary-content' if tab != 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
-        >Visual</a>
-        <a
-          href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
-          class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors {{ 'bg-primary text-primary-content' if tab == 'yaml' else 'text-base-content/60 hover:text-base-content' }}"
-        >YAML</a>
-      </div>
+      {% if tab == 'url_rules' %}
+      <button
+        type="button"
+        @click="toggleTester()"
+        class="btn btn-sm gap-1.5"
+        :class="testerOpen ? 'btn-primary btn-soft border border-primary/30' : 'btn-ghost border border-base-content/15'"
+        title="Test a sample request against active URL & header rules"
+      >
+        {{ icon('sliders', 'w-3.5 h-3.5') }}
+        <span>Test Request</span>
+      </button>
+      {% endif %}
 
       <button
         type="button"
@@ -56,18 +60,20 @@
     </div>
   </div>
 
-  <!-- Live URL Rule Tester (contextual to URL & Header Rules tab) -->
+  <!-- On-Demand Live URL Rule Tester (toggled from header button) -->
   {% if tab == 'url_rules' %}
-  <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
-    <button type="button" @click="toggleTester()" class="w-full px-5 py-3 flex items-center justify-between text-left bg-base-200/40 hover:bg-base-200/70 transition-colors">
+  <div x-show="testerOpen" x-cloak x-transition.opacity.duration.150ms class="bg-base-100 border border-primary/25 rounded-xl overflow-hidden">
+    <div class="px-5 py-3 flex items-center justify-between bg-base-200/40 border-b border-base-content/10">
       <div class="flex items-center gap-2">
         <span class="text-primary">{{ icon('sliders', 'w-4 h-4') }}</span>
         <span class="text-sm font-semibold">Live URL &amp; Header Rule Tester</span>
-        <span class="text-xs text-base-content/50 hidden sm:inline">Preview 2-pass decoding, method/host scoping, and all matching rules</span>
+        <span class="text-xs text-base-content/50 hidden sm:inline">Preview 2-pass decoding, method/host scoping, and matching rules</span>
       </div>
-      <span class="text-xs text-base-content/55" x-text="testerOpen ? 'Hide' : 'Show'"></span>
-    </button>
-    <div x-show="testerOpen" x-cloak class="p-5 border-t border-base-content/10 space-y-4">
+      <button type="button" @click="toggleTester()" class="btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-base-content" aria-label="Close rule tester">
+        {{ icon('x', 'w-3.5 h-3.5') }}
+      </button>
+    </div>
+    <div class="p-5 space-y-4">
       <form
         hx-post="{{ url_for('ui.test_url_rule_match') }}"
         hx-target="#rule-test-result"
@@ -148,48 +154,8 @@
   </div>
   {% endif %}
 
-  <!-- Origin Filter Pills + Search & Filter Bar -->
+  <!-- Single Compact Search, Origin & Filters Bar -->
   {% if tab != 'yaml' %}
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <div class="flex flex-wrap items-center gap-1.5 text-xs">
-      {% for o_val, o_lbl in [('all', 'All'), ('custom', 'Custom'), ('builtin', 'Built-in'), ('modified', 'Modified')] %}
-      {% if o_val != 'modified' or origin_counts.modified > 0 or origin_filter == 'modified' %}
-      <button
-        type="button"
-        @click="setOrigin('{{ o_val }}')"
-        class="px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
-        :class="originFilter === '{{ o_val }}' ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 text-base-content/70 border-base-content/10 hover:border-base-content/25'"
-      >
-        <span>{{ o_lbl }}</span>
-        <span class="font-mono tabular-nums text-[10px] opacity-80">{{ origin_counts[o_val] }}</span>
-      </button>
-      {% endif %}
-      {% endfor %}
-    </div>
-
-    <div class="flex items-center gap-2">
-      <div x-show="viewMode === 'grouped'" class="flex items-center gap-1">
-        <button type="button" @click="toggleAllGroups(true)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content">Expand all</button>
-        <span class="text-base-content/25 text-[10px]">·</span>
-        <button type="button" @click="toggleAllGroups(false)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content">Collapse all</button>
-      </div>
-      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-[11px]">
-        <button
-          type="button"
-          @click="setView('grouped')"
-          class="px-2 py-0.5 rounded-md font-medium transition-colors"
-          :class="viewMode === 'grouped' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
-        >Grouped</button>
-        <button
-          type="button"
-          @click="setView('flat')"
-          class="px-2 py-0.5 rounded-md font-medium transition-colors"
-          :class="viewMode === 'flat' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
-        >Flat</button>
-      </div>
-    </div>
-  </div>
-
   <form
     id="rules-filter-form"
     x-ref="filterForm"
@@ -198,14 +164,33 @@
     hx-target="#rules-content-wrap"
     hx-indicator="#rules-loading"
     hx-trigger="change, refreshRules, keyup changed delay:250ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
+    class="bg-base-100 border border-base-content/10 rounded-xl p-2.5 flex flex-wrap items-center gap-2"
   >
     <input type="hidden" name="tab" value="{{ tab }}">
     <input type="hidden" name="origin" :value="originFilter">
     <input type="hidden" name="view" :value="viewMode">
     <input type="hidden" name="p" value="{{ pg.page if pg else 1 }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page if pg else 25 }}">
-    <label class="input input-sm flex-1 min-w-[220px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
+
+    <!-- Origin Quick Pills -->
+    <div class="flex flex-wrap items-center gap-1 text-xs shrink-0">
+      {% for o_val, o_lbl in [('all', 'All'), ('custom', 'Custom'), ('builtin', 'Built-in'), ('modified', 'Modified')] %}
+      {% if o_val != 'modified' or origin_counts.modified > 0 or origin_filter == 'modified' %}
+      <button
+        type="button"
+        @click="setOrigin('{{ o_val }}')"
+        class="px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
+        :class="originFilter === '{{ o_val }}' ? 'bg-primary text-primary-content border-primary' : 'bg-base-200/70 text-base-content/70 border-base-content/10 hover:border-base-content/25'"
+      >
+        <span>{{ o_lbl }}</span>
+        <span class="font-mono tabular-nums text-[10px] opacity-80">{{ origin_counts[o_val] }}</span>
+      </button>
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    <!-- Search Input -->
+    <label class="input input-sm flex-1 min-w-[200px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
       <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
       <input
         type="text"
@@ -225,37 +210,110 @@
       >{{ icon('x', 'w-3 h-3') }}</button>
     </label>
 
-    <select name="category" x-model="categoryFilter" aria-label="Filter by category" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      <option value="">All Categories</option>
-      {% for cat in categories %}
-      <option value="{{ cat }}" {{ 'selected' if category_filter == cat }}>{{ cat }}</option>
-      {% endfor %}
-    </select>
+    <!-- Secondary Filters Popover (Category, Action, Status, Sort) -->
+    <div class="relative shrink-0" @click.outside="filtersOpen = false">
+      <button
+        type="button"
+        @click="filtersOpen = !filtersOpen"
+        class="btn btn-sm gap-1.5"
+        :class="(filtersOpen || secondaryFilterCount > 0) ? 'btn-primary btn-soft border border-primary/30' : 'btn-ghost border border-base-content/15'"
+        aria-haspopup="true"
+        :aria-expanded="filtersOpen"
+      >
+        {{ icon('sliders', 'w-3.5 h-3.5') }}
+        <span>Filters</span>
+        <span
+          x-show="secondaryFilterCount > 0"
+          x-cloak
+          class="badge badge-xs badge-primary font-mono tabular-nums"
+          x-text="secondaryFilterCount"
+        ></span>
+      </button>
 
-    <select name="action" x-model="actionFilter" aria-label="Filter by action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      <option value="">All Actions</option>
-      {% if tab == 'url_rules' %}
-      {% for val, lbl in [('instant_ban', 'Instant Ban'), ('block_and_count', 'Block & Count'), ('block', 'Block'), ('challenge', 'Challenge'), ('allow', 'Allow'), ('log_only', 'Log Only')] %}
-      <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
-      {% endfor %}
-      {% else %}
-      {% for val, lbl in [('ban', 'Ban'), ('challenge', 'Challenge'), ('log_only', 'Log Only')] %}
-      <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
-      {% endfor %}
-      {% endif %}
-    </select>
+      <div
+        x-show="filtersOpen"
+        x-cloak
+        x-transition.opacity.duration.100ms
+        class="absolute right-0 mt-2 w-72 bg-base-100 border border-base-content/15 rounded-xl shadow-2xl p-3.5 space-y-3 z-40 text-xs"
+      >
+        <div class="flex items-center justify-between border-b border-base-content/10 pb-2">
+          <span class="font-semibold text-base-content">Filter &amp; Sort</span>
+          <button
+            type="button"
+            x-show="hasActiveFilters"
+            x-cloak
+            @click="clearFilters()"
+            class="text-[11px] text-primary hover:underline"
+          >Reset all</button>
+        </div>
 
-    <select name="status" x-model="statusFilter" aria-label="Filter by status" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      {% for val, lbl in [('all', 'All Statuses'), ('enabled', 'Enforcing'), ('dry_run', 'Dry-Run'), ('disabled', 'Disabled')] %}
-      <option value="{{ val }}" {{ 'selected' if status_filter == val }}>{{ lbl }}</option>
-      {% endfor %}
-    </select>
+        <div>
+          <label for="rules-filter-category" class="text-[11px] font-medium text-base-content/65">Category</label>
+          <select id="rules-filter-category" name="category" x-model="categoryFilter" aria-label="Filter by category" class="select select-sm w-full mt-1 bg-base-200 border-base-content/10 text-xs">
+            <option value="">All Categories</option>
+            {% for cat in categories %}
+            <option value="{{ cat }}" {{ 'selected' if category_filter == cat }}>{{ cat }}</option>
+            {% endfor %}
+          </select>
+        </div>
 
-    <select name="sort" x-model="sortBy" aria-label="Sort order" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      {% for val, lbl in [('custom_first', 'Sort: Custom First'), ('hits_desc', 'Sort: Most Hits (24h)'), ('category', 'Sort: Category'), ('name', 'Sort: Name A–Z')] %}
-      <option value="{{ val }}" {{ 'selected' if sort_by == val }}>{{ lbl }}</option>
-      {% endfor %}
-    </select>
+        <div>
+          <label for="rules-filter-action" class="text-[11px] font-medium text-base-content/65">Action</label>
+          <select id="rules-filter-action" name="action" x-model="actionFilter" aria-label="Filter by action" class="select select-sm w-full mt-1 bg-base-200 border-base-content/10 text-xs">
+            <option value="">All Actions</option>
+            {% if tab == 'url_rules' %}
+            {% for val, lbl in [('instant_ban', 'Instant Ban'), ('block_and_count', 'Block & Ban'), ('block', 'Block'), ('challenge', 'PoW Challenge'), ('allow', 'Allow'), ('log_only', 'Log Only')] %}
+            <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
+            {% endfor %}
+            {% else %}
+            {% for val, lbl in [('ban', 'Ban'), ('challenge', 'PoW Challenge'), ('log_only', 'Log Only')] %}
+            <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
+            {% endfor %}
+            {% endif %}
+          </select>
+        </div>
+
+        <div>
+          <label for="rules-filter-status" class="text-[11px] font-medium text-base-content/65">Status</label>
+          <select id="rules-filter-status" name="status" x-model="statusFilter" aria-label="Filter by status" class="select select-sm w-full mt-1 bg-base-200 border-base-content/10 text-xs">
+            {% for val, lbl in [('all', 'All Statuses'), ('enabled', 'Enforcing'), ('dry_run', 'Dry-Run'), ('disabled', 'Disabled')] %}
+            <option value="{{ val }}" {{ 'selected' if status_filter == val }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="rules-filter-sort" class="text-[11px] font-medium text-base-content/65">Sort Order</label>
+          <select id="rules-filter-sort" name="sort" x-model="sortBy" aria-label="Sort order" class="select select-sm w-full mt-1 bg-base-200 border-base-content/10 text-xs">
+            {% for val, lbl in [('custom_first', 'Custom First'), ('hits_desc', 'Most Hits (24h)'), ('category', 'Category'), ('name', 'Name A–Z')] %}
+            <option value="{{ val }}" {{ 'selected' if sort_by == val }}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- View Mode (Grouped / Flat) -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="join border border-base-content/10 rounded-lg bg-base-200/70 p-0.5 text-[11px]">
+        <button
+          type="button"
+          @click="setView('grouped')"
+          class="px-2 py-1 rounded-md font-medium transition-colors"
+          :class="viewMode === 'grouped' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+        >Grouped</button>
+        <button
+          type="button"
+          @click="setView('flat')"
+          class="px-2 py-1 rounded-md font-medium transition-colors"
+          :class="viewMode === 'flat' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+        >Flat</button>
+      </div>
+      <div x-show="viewMode === 'grouped'" class="hidden xl:flex items-center gap-0.5 text-[11px]">
+        <button type="button" @click="toggleAllGroups(true)" class="btn btn-ghost btn-xs text-[11px] text-base-content/60 hover:text-base-content px-1.5">Expand</button>
+        <button type="button" @click="toggleAllGroups(false)" class="btn btn-ghost btn-xs text-[11px] text-base-content/60 hover:text-base-content px-1.5">Collapse</button>
+      </div>
+    </div>
 
     <button
       type="button"
@@ -263,10 +321,10 @@
       x-cloak
       @click="clearFilters()"
       class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
-      title="Reset filters"
+      title="Reset all filters"
     >
       {{ icon('x', 'w-3.5 h-3.5') }}
-      <span>Clear</span>
+      <span class="hidden sm:inline">Clear</span>
     </button>
 
     <span id="rules-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
@@ -353,14 +411,14 @@
         <select
           x-model="bulkRuleAction"
           aria-label="Bulk rule action"
-          class="join-item select select-xs bg-base-200 border-base-content/15 text-xs font-mono w-auto"
+          class="join-item select select-xs bg-base-200 border-base-content/15 text-xs w-auto"
         >
-          <option value="allow">allow</option>
-          <option value="block">block</option>
-          <option value="instant_ban">instant_ban</option>
-          <option value="block_and_count">block_and_count</option>
-          <option value="challenge">challenge</option>
-          <option value="log_only">log_only</option>
+          <option value="allow">Allow</option>
+          <option value="block">Block</option>
+          <option value="instant_ban">Instant Ban</option>
+          <option value="block_and_count">Block &amp; Ban</option>
+          <option value="challenge">PoW Challenge</option>
+          <option value="log_only">Log Only</option>
         </select>
         <button type="button" :disabled="bulkBusy" @click="runBulk('set_action')" class="join-item btn btn-xs btn-ghost border border-base-content/15">Set</button>
       </div>
@@ -375,259 +433,8 @@
   </div>
   {% endif %}
 
-  <!-- Dynamic HTMX Modal Slot (Edit URL Rule, Add/Edit Scenario, Preset Packs) -->
+  <!-- Dynamic HTMX Modal Slot (Preset Packs) -->
   <div id="rules-modal-slot"></div>
-
-  <!-- Add URL Rule Modal (Form | YAML) -->
-  <div x-show="addRuleModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-    <div @click.outside="addRuleModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
-        <h3 class="text-base font-semibold">Add URL / Header Rule</h3>
-        <div class="flex items-center gap-2">
-          <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
-            <button type="button" @click="addRuleMode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="addRuleMode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
-            <button type="button" @click="addRuleMode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="addRuleMode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
-          </div>
-          <button type="button" @click="addRuleModal = false" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
-        </div>
-      </div>
-      <form
-        x-show="addRuleMode === 'form'"
-        hx-post="{{ url_for('ui.create_url_rule') }}"
-        hx-target="#rules-content-wrap"
-        @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) addRuleModal = false"
-        class="space-y-3 text-xs"
-      >
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="rule-name" class="font-medium text-base-content/75">Name</label>
-            <input id="rule-name" type="text" name="name" required placeholder="WordPress XMLRPC Trap" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
-          </div>
-          <div>
-            <label for="rule-category" class="font-medium text-base-content/75">Category</label>
-            <input id="rule-category" type="text" name="category" value="exploit_trap" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-        </div>
-        <div class="grid grid-cols-3 gap-3">
-          <div>
-            <label for="rule-target" class="font-medium text-base-content/75">Target</label>
-            <select id="rule-target" name="target" x-model="newTarget" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-              <option value="path">path</option>
-              <option value="query">query</option>
-              <option value="path_and_query">path_and_query</option>
-              <option value="user_agent">user_agent</option>
-              <option value="header">header</option>
-              <option value="cookie">cookie</option>
-              <option value="http_version">http_version</option>
-              <option value="content_length">content_length</option>
-            </select>
-          </div>
-          <div>
-            <label for="rule-match-type" class="font-medium text-base-content/75">Match Type</label>
-            <select id="rule-match-type" name="match_type" x-model="newMatchType" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-              <option value="prefix">prefix</option>
-              <option value="contains_ci">contains_ci</option>
-              <option value="exact">exact</option>
-              <option value="regex">regex (RE2)</option>
-              <option value="missing">missing / empty</option>
-            </select>
-          </div>
-          <div>
-            <label for="rule-action" class="font-medium text-base-content/75">Action</label>
-            <select id="rule-action" name="action" x-model="newAction" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-              <option value="allow">allow (bypass rules &amp; challenge)</option>
-              <option value="block">block (reject only, no ban)</option>
-              <option value="instant_ban">instant_ban</option>
-              <option value="block_and_count">block_and_count</option>
-              <option value="challenge">challenge (Compute Challenge)</option>
-              <option value="log_only">log_only</option>
-            </select>
-          </div>
-        </div>
-        <label class="label cursor-pointer justify-start gap-2 py-0.5">
-          <input type="checkbox" name="negate" value="1" class="checkbox checkbox-xs">
-          <span class="text-base-content/80">Negate match (<code class="font-mono">NOT</code> — fire when pattern does not match)</span>
-        </label>
-        <div x-show="newAction === 'challenge'" x-cloak class="p-3 rounded-lg bg-info/15 border border-info/25">
-          <label for="rule-chal-diff" class="font-medium text-info">Challenge Difficulty Override (0 = use global default)</label>
-          <select id="rule-chal-diff" name="challenge_difficulty" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            <option value="0" selected>0 (Use Global Default)</option>
-            {% for d in range(1, 9) %}
-            <option value="{{ d }}">D{{ d }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div x-show="newAction === 'block' || newAction === 'instant_ban' || newAction === 'block_and_count'" x-cloak class="p-3 rounded-lg bg-base-200/60 border border-base-content/10">
-          <label for="rule-block-status" class="font-medium text-base-content/75">HTTP Block Status Override</label>
-          <select id="rule-block-status" name="block_status" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            <option value="0" selected>0 (Global default — usually 403)</option>
-            <option value="403">403 Forbidden</option>
-            <option value="404">404 Not Found (stealth hide)</option>
-            <option value="429">429 Too Many Requests</option>
-            <option value="451">451 Unavailable For Legal Reasons</option>
-            <option value="410">410 Gone</option>
-            <option value="400">400 Bad Request</option>
-            <option value="444">444 Drop Connection (no response)</option>
-          </select>
-        </div>
-        <div x-show="newTarget === 'header' || newTarget === 'cookie'" x-cloak>
-          <label for="rule-header-name" class="font-medium text-base-content/75" x-text="newTarget === 'cookie' ? 'Cookie Name (blank = raw Cookie header)' : 'Header Name'"></label>
-          <input id="rule-header-name" type="text" name="header_name" :placeholder="newTarget === 'cookie' ? 'session_id' : 'Referer or X-Forwarded-Host'" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div x-show="newMatchType !== 'missing'">
-          <label for="rule-patterns" class="font-medium text-base-content/75">Patterns (one per line)</label>
-          <textarea id="rule-patterns" name="patterns" rows="3" :required="newMatchType !== 'missing'" :placeholder="newTarget === 'content_length' ? '>10485760' : (newTarget === 'http_version' ? 'HTTP/1.0' : '/xmlrpc.php\n/wp-login.php')" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div>
-            <label for="rule-methods" class="font-medium text-base-content/75">HTTP Methods</label>
-            <input id="rule-methods" type="text" name="methods" placeholder="POST, TRACE" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="rule-include-hosts" class="font-medium text-base-content/75">Include Hosts</label>
-            <input id="rule-include-hosts" type="text" name="include_hosts" placeholder="wp.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="rule-exclude-hosts" class="font-medium text-base-content/75">Exclude Hosts</label>
-            <input id="rule-exclude-hosts" type="text" name="exclude_hosts" placeholder="blog.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-        </div>
-        <div class="rounded-lg border border-base-content/10 bg-base-200/40 overflow-hidden">
-          <button type="button" @click="showNewAdvanced = !showNewAdvanced" class="w-full px-3 py-2 flex items-center justify-between text-left font-medium text-base-content/80 hover:bg-base-200/70">
-            <span>Path, Geo / ASN / CIDR Scoping, Edge Rate Limit &amp; Expiry</span>
-            <span class="text-[11px] text-primary" x-text="showNewAdvanced ? 'Hide' : 'Configure'"></span>
-          </button>
-          <div x-show="showNewAdvanced" x-cloak class="p-3 border-t border-base-content/10 space-y-3">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="rule-inc-paths" class="font-medium text-base-content/75">Include Path Prefixes</label>
-                <input id="rule-inc-paths" type="text" name="include_paths" placeholder="/admin, /login" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-exc-paths" class="font-medium text-base-content/75">Exclude Path Prefixes</label>
-                <input id="rule-exc-paths" type="text" name="exclude_paths" placeholder="/api/health" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="rule-inc-cc" class="font-medium text-base-content/75">Include Countries (ISO-2)</label>
-                <input id="rule-inc-cc" type="text" name="include_countries" placeholder="CN, RU" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-exc-cc" class="font-medium text-base-content/75">Exclude Countries (allow-only)</label>
-                <input id="rule-exc-cc" type="text" name="exclude_countries" placeholder="AU, NZ" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="rule-inc-asn" class="font-medium text-base-content/75">Include ASNs</label>
-                <input id="rule-inc-asn" type="text" name="include_asns" placeholder="AS14061, AS24940" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-exc-asn" class="font-medium text-base-content/75">Exclude ASNs</label>
-                <input id="rule-exc-asn" type="text" name="exclude_asns" placeholder="AS13335" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="rule-inc-cidr" class="font-medium text-base-content/75">Include Source IP/CIDRs</label>
-                <input id="rule-inc-cidr" type="text" name="include_cidrs" placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-exc-cidr" class="font-medium text-base-content/75">Exclude Source IP/CIDRs</label>
-                <input id="rule-exc-cidr" type="text" name="exclude_cidrs" placeholder="203.0.113.0/24" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div>
-                <label for="rule-rl-req" class="font-medium text-base-content/75">Edge Rate Limit (reqs)</label>
-                <input id="rule-rl-req" type="number" name="rate_limit_requests" value="0" min="0" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-rl-win" class="font-medium text-base-content/75">Rate Window (sec)</label>
-                <input id="rule-rl-win" type="number" name="rate_limit_window_sec" value="0" min="0" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-              </div>
-              <div>
-                <label for="rule-exp" class="font-medium text-base-content/75">Auto-Expire</label>
-                <select id="rule-exp" name="expires_in_sec" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10">
-                  <option value="0" selected>Never</option>
-                  <option value="3600">In 1 hour</option>
-                  <option value="21600">In 6 hours</option>
-                  <option value="86400">In 24 hours</option>
-                  <option value="604800">In 7 days</option>
-                  <option value="2592000">In 30 days</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div x-show="newAction === 'block_and_count'" x-cloak class="grid grid-cols-2 gap-3 p-3 rounded-lg bg-base-200/60 border border-base-content/10">
-          <div>
-            <label for="rule-count-threshold" class="font-medium text-base-content/75">Count Threshold (hits)</label>
-            <input id="rule-count-threshold" type="number" name="count_threshold" value="3" min="1" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="rule-count-window" class="font-medium text-base-content/75">Count Window (sec)</label>
-            <input id="rule-count-window" type="number" name="count_window_sec" value="300" min="10" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-          <div x-show="newAction === 'instant_ban' || newAction === 'block_and_count'">
-            <div class="flex items-center justify-between">
-              <label for="rule-ban-duration" class="font-medium text-base-content/75">Ban Duration (sec)</label>
-              <div class="flex gap-1">
-                {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d')] %}
-                <button type="button" @click="newBanDur = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15" :class="newBanDur === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
-                {% endfor %}
-              </div>
-            </div>
-            <input id="rule-ban-duration" type="number" name="ban_duration_sec" x-model="newBanDur" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          <label class="label cursor-pointer justify-start gap-2 py-1">
-            <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning">
-            <span class="font-medium text-warning">Start in Dry-Run mode</span>
-          </label>
-        </div>
-        <div class="flex justify-end gap-2 pt-2">
-          <button type="button" @click="addRuleModal = false" class="btn btn-sm btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-sm btn-primary">Save Rule</button>
-        </div>
-      </form>
-
-      <!-- Add URL Rule YAML Mode -->
-      <form
-        x-show="addRuleMode === 'yaml'"
-        x-cloak
-        hx-post="{{ url_for('ui.create_url_rule_yaml') }}"
-        hx-target="#rules-content-wrap"
-        @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) addRuleModal = false"
-        class="space-y-3 text-xs"
-      >
-        <div class="flex items-center justify-between">
-          <label for="add-rule-yaml-text" class="font-medium text-base-content/75">URL Rule YAML (single mapping or <code class="font-mono">url_rules:</code> list)</label>
-          <button type="button" @click="copyText($refs.addRuleYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
-        </div>
-        <textarea
-          id="add-rule-yaml-text"
-          x-ref="addRuleYaml"
-          name="yaml_text"
-          data-yaml-editor
-          data-yaml-height="modal"
-          rows="16"
-          spellcheck="false"
-          class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
-        >{{ starter_url_rule_yaml }}</textarea>
-        <div id="add-rule-yaml-error"></div>
-        <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
-          <span class="text-[11px] text-base-content/50">Omit <code class="font-mono">id</code> to auto-generate one, or set an explicit ID.</span>
-          <div class="flex gap-2">
-            <button type="button" @click="addRuleModal = false" class="btn btn-sm btn-ghost">Cancel</button>
-            <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  </div>
 </div>
 {% endblock %}
 
@@ -659,15 +466,9 @@
       sortBy: __fairwayRulesInit.sortBy || 'custom_first',
       viewMode: __fairwayRulesInit.viewMode || 'grouped',
 
-      addRuleModal: false,
-      addRuleMode: 'form',
       testerOpen: savedTester,
+      filtersOpen: false,
       showHeaderTest: false,
-      showNewAdvanced: false,
-      newTarget: 'path',
-      newMatchType: 'prefix',
-      newAction: 'instant_ban',
-      newBanDur: '86400',
 
       visibleRuleIds: [],
       selectedRules: {},
@@ -696,13 +497,20 @@
         try { localStorage.setItem('fairway-rule-tester-open', this.testerOpen ? '1' : '0'); } catch (e) {}
       },
 
+      get secondaryFilterCount() {
+        let count = 0;
+        if (this.categoryFilter !== '') count++;
+        if (this.actionFilter !== '') count++;
+        if (this.statusFilter !== 'all') count++;
+        if (this.sortBy && this.sortBy !== 'custom_first') count++;
+        return count;
+      },
+
       get hasActiveFilters() {
         return (
           this.q.trim() !== '' ||
-          this.categoryFilter !== '' ||
-          this.statusFilter !== 'all' ||
           this.originFilter !== 'all' ||
-          this.actionFilter !== ''
+          this.secondaryFilterCount > 0
         );
       },
 
@@ -776,6 +584,8 @@
         this.statusFilter = 'all';
         this.originFilter = 'all';
         this.actionFilter = '';
+        this.sortBy = 'custom_first';
+        this.filtersOpen = false;
         this.$nextTick(() => this.triggerFilter(true));
       },
 
@@ -867,7 +677,7 @@
 
       handleEscape() {
         if (this.ruleMenu.open) this.closeRuleMenu();
-        else if (this.addRuleModal) this.addRuleModal = false;
+        else if (this.filtersOpen) this.filtersOpen = false;
         else if (this.selectedRuleCount > 0) this.clearSelection();
       },
 
@@ -922,11 +732,23 @@
         const name = this.ruleMenu.name;
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
-        if (!window.confirm("Reset built-in rule '" + name + "' to its default configuration?")) return;
-        window.htmx.ajax('POST', url, {
-          target: '#rules-content-wrap',
-          values: this._filterValues(),
-        });
+        const doReset = () => {
+          window.htmx.ajax('POST', url, {
+            target: '#rules-content-wrap',
+            values: this._filterValues(),
+          });
+        };
+        if (typeof window.fairwayConfirm === 'function') {
+          window.fairwayConfirm({
+            title: 'Reset to Default',
+            message: "Reset built-in rule '" + name + "' to its default configuration?",
+            confirmText: 'Reset',
+            variant: 'warning',
+            onConfirm: doReset,
+          });
+        } else if (window.confirm("Reset built-in rule '" + name + "' to its default configuration?")) {
+          doReset();
+        }
       },
 
       deleteMenuRule() {
@@ -934,45 +756,73 @@
         const name = this.ruleMenu.name;
         this.closeRuleMenu();
         if (!url || !window.htmx) return;
-        if (!window.confirm("Delete URL rule '" + name + "'?")) return;
-        window.htmx.ajax('DELETE', url, {
-          target: '#rules-content-wrap',
-          values: this._filterValues(),
-        });
+        const doDelete = () => {
+          window.htmx.ajax('DELETE', url, {
+            target: '#rules-content-wrap',
+            values: this._filterValues(),
+          });
+        };
+        if (typeof window.fairwayConfirm === 'function') {
+          window.fairwayConfirm({
+            title: 'Delete URL Rule',
+            message: "Delete URL rule '" + name + "' permanently?",
+            confirmText: 'Delete',
+            variant: 'error',
+            onConfirm: doDelete,
+          });
+        } else if (window.confirm("Delete URL rule '" + name + "'?")) {
+          doDelete();
+        }
       },
 
       runBulk(op) {
         const ids = Object.keys(this.selectedRules);
         if (!ids.length || this.bulkBusy || !window.htmx) return;
+        const executeBulk = () => {
+          const pgv = this._pgValues();
+          this.bulkBusy = true;
+          Promise.resolve(
+            window.htmx.ajax('POST', __fairwayRulesInit.bulkUrl, {
+              target: '#rules-content-wrap',
+              values: {
+                op: op,
+                rule_action: this.bulkRuleAction,
+                ids: ids.join(','),
+                tab: 'url_rules',
+                q: this.q,
+                category: this.categoryFilter,
+                status: this.statusFilter,
+                origin: this.originFilter,
+                action: this.actionFilter,
+                sort: this.sortBy,
+                view: this.viewMode,
+                p: pgv.p,
+                per_page: pgv.per_page,
+              },
+            })
+          )
+            .then(() => {
+              this.clearSelection();
+            })
+            .finally(() => {
+              this.bulkBusy = false;
+            });
+        };
         if (op === 'delete') {
-          if (!window.confirm('Delete ' + ids.length + ' selected URL ' + (ids.length === 1 ? 'rule' : 'rules') + ' permanently?')) {
+          const msg = 'Delete ' + ids.length + ' selected URL ' + (ids.length === 1 ? 'rule' : 'rules') + ' permanently?';
+          if (typeof window.fairwayConfirm === 'function') {
+            window.fairwayConfirm({
+              title: 'Delete Selected Rules',
+              message: msg,
+              confirmText: 'Delete',
+              variant: 'error',
+              onConfirm: executeBulk,
+            });
             return;
           }
+          if (!window.confirm(msg)) return;
         }
-        const pgv = this._pgValues();
-        this.bulkBusy = true;
-        Promise.resolve(
-          window.htmx.ajax('POST', __fairwayRulesInit.bulkUrl, {
-            target: '#rules-content-wrap',
-            values: {
-              op: op,
-              rule_action: this.bulkRuleAction,
-              ids: ids.join(','),
-              tab: 'url_rules',
-              q: this.q,
-              category: this.categoryFilter,
-              status: this.statusFilter,
-              p: pgv.p,
-              per_page: pgv.per_page,
-            },
-          })
-        )
-          .then(() => {
-            this.clearSelection();
-          })
-          .finally(() => {
-            this.bulkBusy = false;
-          });
+        executeBulk();
       },
     };
   }

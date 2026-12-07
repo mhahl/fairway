@@ -3,24 +3,24 @@
 
 {% block content %}
 <div class="space-y-5">
-  <!-- Header Actions -->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <p class="text-xs text-base-content/55">Pre-seeded, custom HTTP, and GeoIP/ASN blocklists collapsed into your edge sync snapshot.</p>
-    <div class="flex flex-wrap items-center gap-2">
-      <!-- Visual | YAML View Switcher -->
-      {% set yaml_view = (tab == 'yaml') %}
-      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5">
-        <a
-          href="{{ url_for('ui.blocklists', tab='visual') }}"
-          class="btn btn-xs join-item border-0 {% if not yaml_view %} btn-primary {% else %} btn-ghost text-base-content/65 {% endif %}"
-        >Visual</a>
-        <a
-          href="{{ url_for('ui.blocklists', tab='yaml') }}"
-          class="btn btn-xs join-item border-0 font-mono {% if yaml_view %} btn-primary {% else %} btn-ghost text-base-content/65 {% endif %}"
-        >YAML</a>
-      </div>
+  <!-- Header Tabs & Actions -->
+  {% set yaml_view = (tab == 'yaml') %}
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
+    <div role="tablist" class="tabs tabs-border">
+      <a
+        role="tab"
+        href="{{ url_for('ui.blocklists', tab='visual') }}"
+        class="tab text-xs font-medium {{ 'tab-active text-primary' if not yaml_view else 'text-base-content/65' }}"
+      >Threat Feeds</a>
+      <a
+        role="tab"
+        href="{{ url_for('ui.blocklists', tab='yaml') }}"
+        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if yaml_view else 'text-base-content/65' }}"
+      >YAML Editor</a>
+    </div>
 
-      {% if tab != 'yaml' %}
+    <div class="flex flex-wrap items-center gap-2">
+      {% if not yaml_view %}
       <button
         type="button"
         hx-post="{{ url_for('ui.sync_all_blocklists') }}"

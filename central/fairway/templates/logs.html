@@ -67,11 +67,11 @@
       {% for val, lbl in [
         ('all', 'All Actions'),
         ('blocked', 'Blocked'),
-        ('challenge_issued', 'Challenge Issued'),
+        ('challenge_issued', 'Challenge Sent'),
         ('challenge_passed', 'Challenge Passed'),
         ('challenge_failed', 'Challenge Failed'),
-        ('rule_allow', 'Rule Allowed'),
-        ('dry_run', 'Dry-Run'),
+        ('rule_allow', 'Allowed by Rule'),
+        ('dry_run', 'Dry-Run Match'),
         ('allow', 'Allowed')
       ] %}
       <option value="{{ val }}" {{ 'selected' if selected_action == val }}>{{ lbl }}</option>

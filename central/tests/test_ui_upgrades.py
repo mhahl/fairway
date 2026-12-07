@@ -217,3 +217,105 @@ def test_quick_ignore_node_path_command_palette_and_overview_health(client, fair
     assert "Blocklist Sync Errors" in ov_html
     assert "Top Firing Rules" in ov_html
     assert "/rules/url/rule_env_probe" in ov_html
+
+
+def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
+    """Covers the UI Simplification & Clarity Pass:
+    1. Unified topbar search trigger, ETag tooltip, styled htmx:confirm modal, and page subtitles
+    2. 3-tab /rules layout, Filters popover, Test Request toggle, read-only Action pills, summary Scenario cards
+    3. Human-readable action labels & duration preset chips in Rule/Scenario builders
+    4. Plain-English Access Log diagnosis banner & grouped Create Policy / Reduce Noise actions
+    5. Consistent Blocklists tabs
+    """
+    from fairway.ui import human_action
+
+    # human_action filter maps raw enums cleanly
+    assert human_action("instant_ban") == "Instant Ban"
+    assert human_action("block_and_count") == "Block & Ban"
+    assert human_action("challenge") == "PoW Challenge"
+    assert human_action("challenge_issued") == "Challenge Sent"
+    assert human_action("rule_allow") == "Allowed by Rule"
+    assert human_action("dry_run_rule") == "Dry-Run Match"
+
+    # 1. Global shell: unified search trigger, styled confirm modal, ETag in tooltip, page subtitles
+    rules_html = client.get("/rules").get_data(as_text=True)
+    assert "Search IPs, rules, engines, or jump" in rules_html
+    assert 'id="fairway-confirm-modal"' in rules_html
+    assert "htmx:confirm" in rules_html
+    assert "Active Fleet Sync ETag:" in rules_html
+    assert "Automatic URL/header edge rules and multi-request behavioral detectors" in rules_html
+
+    # 2. /rules 3-tab layout, header Test Request toggle, Filters popover, read-only Action pills
+    assert "URL Rules" in rules_html
+    assert "Scenarios" in rules_html
+    assert "YAML Editor" in rules_html
+    assert "Test Request" in rules_html
+    assert "Filter &amp; Sort" in rules_html
+    # Dead legacy inline addRuleModal must be gone
+    assert 'x-show="addRuleModal"' not in rules_html
+    # Inline action <select> must be replaced with read-only human-readable Action pills
+    assert 'name="action"\n      aria-label="Action for' not in rules_html
+    assert 'title="Raw action:' in rules_html
+
+    # Summary-only Scenario cards (no embedded threshold/window/ban <form> inputs)
+    sc_html = client.get("/rules?tab=scenarios").get_data(as_text=True)
+    assert 'id="sc-threshold-' not in sc_html
+    assert 'title="Raw action:' in sc_html
+    assert "/rules/scenarios/" in sc_html
+
+    # 3. Rule & Scenario builders carry duration preset chips + YAML IDs
+    new_url_html = client.get("/rules/url/new").get_data(as_text=True)
+    for chip in ("15m", "1h", "4h", "24h", "7d", "30s", "5m"):
+        assert f">{chip}</button>" in new_url_html
+    assert 'id="add-rule-yaml-text"' in new_url_html
+
+    new_sc_html = client.get("/rules/scenarios/new").get_data(as_text=True)
+    for chip in ("30s", "1m", "5m", "15m", "1h", "4h", "24h", "7d"):
+        assert f">{chip}</button>" in new_sc_html
+    assert 'id="add-scenario-yaml-text"' in new_sc_html
+
+    # 4. Access Logs: human-readable action badges, plain-English diagnosis banner, grouped actions
+    db = fairway_ctx["db"]
+    now = int(time.time())
+    with db.logs_tx() as l_sess:
+        l_sess.add_all(
+            [
+                AccessLog(
+                    ts=now - 5,
+                    node_id="nd_diag",
+                    node_name="edge-diag-01",
+                    ip="203.0.113.88",
+                    host="app.example.com",
+                    method="GET",
+                    path="/.env",
+                    status=403,
+                    action="blocked",
+                    rule_id="rule_env_probe",
+                ),
+                AccessLog(
+                    ts=now - 4,
+                    node_id="nd_diag",
+                    node_name="edge-diag-01",
+                    ip="203.0.113.89",
+                    host="app.example.com",
+                    method="GET",
+                    path="/pricing",
+                    status=403,
+                    action="challenge_issued",
+                ),
+            ]
+        )
+
+    logs_table = client.get("/partials/logs/table").get_data(as_text=True)
+    assert "data-log-diagnosis" in logs_table
+    assert "Challenge Sent" in logs_table
+    assert 'title="Raw action: challenge_issued"' in logs_table
+    assert "Create Policy" in logs_table
+    assert "Tune / Reduce Noise" in logs_table
+
+    # 5. Blocklists uses consistent tabs-border + page subtitle
+    bl_html = client.get("/blocklists").get_data(as_text=True)
+    assert "Threat Feeds" in bl_html
+    assert "YAML Editor" in bl_html
+    assert "Managed threat feeds, GeoIP/ASN lists, and custom HTTP blocklists" in bl_html
+

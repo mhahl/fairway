@@ -2210,8 +2210,9 @@ def test_codemirror_yaml_editors_and_error_jump_to_line(client, fairway_ctx):
     rules_main = client.get("/rules").get_data(as_text=True)
     assert "vendor/yaml-editor.min.js" in rules_main
     assert "FairwayYamlEditor.enhanceAll" in rules_main
-    # Add URL Rule modal YAML editor
-    assert 'id="add-rule-yaml-text"' in rules_main and "data-yaml-editor" in rules_main
+    # Dedicated New URL Rule page carries YAML editor textarea
+    new_rule_page = client.get("/rules/url/new").get_data(as_text=True)
+    assert 'id="add-rule-yaml-text"' in new_rule_page and "data-yaml-editor" in new_rule_page
 
     # 2. All 3 full-page YAML editor tabs + remaining 4 modals carry data-yaml-editor
     for url, marker in [

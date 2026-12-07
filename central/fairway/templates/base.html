@@ -47,39 +47,39 @@
           </div>
         </div>
 
-        <!-- Global Quick Search (/) + Command Palette (Cmd+K) -->
-        <div class="hidden md:flex items-center gap-2 flex-1 max-w-lg">
-          <form action="{{ url_for('ui.global_search') }}" method="get" class="flex-1">
-            <div class="relative w-full">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40">
-                {{ icon('search', 'w-4 h-4') }}
-              </span>
-              <input
-                x-ref="globalSearch"
-                type="text"
-                name="q"
-                value="{{ request.args.get('q', '') }}"
-                aria-label="Global quick search"
-                placeholder="Jump to IP, CIDR, host, or fw-... Ref ID"
-                class="input input-sm w-full pl-9 pr-10 bg-base-100 border border-base-content/10 focus:border-primary/60 focus:outline-none text-xs font-mono"
-              >
-              <kbd class="kbd kbd-xs absolute right-2.5 top-1/2 -translate-y-1/2 bg-base-200 border-base-content/15 text-base-content/50">/</kbd>
-            </div>
-          </form>
+        <!-- Unified Global Search & Command Palette Trigger (/, Cmd+K) -->
+        <div class="hidden md:flex items-center flex-1 max-w-md">
           <button
             type="button"
+            x-ref="globalSearch"
             @click="openCmdPalette()"
-            class="btn btn-sm btn-ghost border border-base-content/10 bg-base-100 gap-1.5 text-xs text-base-content/70 hover:text-base-content shrink-0"
-            title="Open Command Palette (Cmd+K / Ctrl+K)"
-            aria-label="Open Command Palette"
+            class="w-full h-8 px-3 rounded-lg bg-base-100 border border-base-content/10 hover:border-primary/40 transition-colors flex items-center justify-between gap-2 text-xs text-base-content/55 hover:text-base-content/80 cursor-pointer"
+            title="Search IPs, rules, engines, or jump to any page (/ or Cmd+K)"
+            aria-label="Search IPs, rules, engines, or jump"
           >
-            <span class="hidden xl:inline">Jump</span>
-            <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 font-mono">⌘K</kbd>
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="text-base-content/40 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+              <span class="truncate">Search IPs, rules, engines, or jump…</span>
+            </span>
+            <span class="flex items-center gap-1 shrink-0">
+              <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 text-base-content/55 font-mono">/</kbd>
+              <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 text-base-content/55 font-mono">⌘K</kbd>
+            </span>
           </button>
         </div>
 
         <!-- Right Controls -->
         <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            @click="openCmdPalette()"
+            class="btn btn-ghost btn-sm btn-square md:hidden text-base-content/70"
+            aria-label="Open search"
+            title="Search"
+          >
+            {{ icon('search', 'w-4 h-4') }}
+          </button>
+
           {% if page == 'overview' %}
           <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 hidden sm:inline-flex">
             {% for rk in ('1h', '24h', '7d') %}
@@ -93,21 +93,22 @@
 
           <div
             class="flex items-center gap-2 px-2.5 py-1 rounded-full text-xs border {{ 'bg-warning/10 border-warning/25 text-warning' if fleet_has_stale else 'bg-success/10 border-success/25 text-success' }}"
-            title="Active Fleet Sync ETag"
+            title="Active Fleet Sync ETag: {{ fleet_etag }}"
           >
             <span class="relative flex h-2 w-2">
               <span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 {{ 'bg-warning' if fleet_has_stale else 'bg-success' }}"></span>
               <span class="relative inline-flex rounded-full h-2 w-2 {{ 'bg-warning' if fleet_has_stale else 'bg-success' }}"></span>
             </span>
             <span class="hidden sm:inline font-medium">{{ 'Node Stale' if fleet_has_stale else 'Fleet Synced' }}</span>
-            <span class="text-base-content/40 hidden xl:inline">·</span>
-            <span class="font-mono tabular-nums text-[11px] hidden xl:inline">{{ fleet_etag }}</span>
           </div>
         </div>
       </header>
 
       <!-- Main Workspace -->
       <main class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        {% if page_subtitle %}
+        <p class="text-xs text-base-content/55 mb-4 -mt-1">{{ page_subtitle }}</p>
+        {% endif %}
         {% block content %}{% endblock %}
       </main>
     </div>
@@ -262,7 +263,7 @@
     </div>
   </div>
 
-  <!-- Global Command Palette Modal (Cmd+K / Ctrl+K) -->
+  <!-- Global Command Palette Modal (/ or Cmd+K) -->
   <div
     x-show="cmdOpen"
     x-cloak
@@ -274,7 +275,7 @@
     aria-label="Command palette"
   >
     <div class="w-full max-w-xl bg-base-100 border border-base-content/15 rounded-2xl shadow-2xl overflow-hidden">
-      <div class="px-3.5 py-3 border-b border-base-content/10 flex items-center gap-2.5">
+      <form action="{{ url_for('ui.global_search') }}" method="get" @submit="submitCmdSearch($event)" class="px-3.5 py-3 border-b border-base-content/10 flex items-center gap-2.5">
         <span class="text-base-content/45">{{ icon('search', 'w-4 h-4') }}</span>
         <input
           id="cmd-palette-input"
@@ -282,16 +283,48 @@
           type="text"
           name="q"
           autocomplete="off"
-          placeholder="Search rules, scenarios, engines, IPs, or pages..."
+          placeholder="Search IPs, CIDRs, fw-… Ref IDs, rules, engines, or pages…"
           hx-get="{{ url_for('ui.partial_command_search') }}"
           hx-trigger="input changed delay:150ms, openCmd"
           hx-target="#cmd-palette-results"
           class="flex-1 bg-transparent border-0 outline-none text-sm font-mono placeholder:text-base-content/40"
         >
         <kbd class="kbd kbd-xs bg-base-200 border-base-content/15 text-base-content/55">ESC</kbd>
-      </div>
+      </form>
       <div id="cmd-palette-results" class="max-h-[60vh] overflow-y-auto">
         <div class="p-6 text-center text-xs text-base-content/50">Type to search Fairway…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Styled Confirmation Modal (replaces native window.confirm via htmx:confirm) -->
+  <div
+    id="fairway-confirm-modal"
+    x-show="confirmModal.open"
+    x-cloak
+    x-transition.opacity.duration.100ms
+    class="fixed inset-0 z-[60] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+    @click.self="cancelConfirm()"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="fairway-confirm-title"
+  >
+    <div class="w-full max-w-md bg-base-100 border border-base-content/15 rounded-2xl shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-base-content/10 flex items-center gap-2.5">
+        <span class="text-warning">{{ icon('alert', 'w-5 h-5') }}</span>
+        <h3 id="fairway-confirm-title" class="font-semibold text-sm text-base-content" x-text="confirmModal.title"></h3>
+      </div>
+      <div class="px-5 py-4 text-xs text-base-content/80 leading-relaxed whitespace-pre-line" x-text="confirmModal.message"></div>
+      <div class="px-5 py-3 bg-base-200/50 border-t border-base-content/10 flex items-center justify-end gap-2">
+        <button type="button" @click="cancelConfirm()" class="btn btn-sm btn-ghost">Cancel</button>
+        <button
+          type="button"
+          x-ref="confirmOkBtn"
+          @click="acceptConfirm()"
+          class="btn btn-sm"
+          :class="confirmModal.variant === 'error' ? 'btn-error' : (confirmModal.variant === 'warning' ? 'btn-warning' : 'btn-primary')"
+          x-text="confirmModal.confirmText"
+        ></button>
       </div>
     </div>
   </div>
@@ -389,6 +422,27 @@
       });
     })();
 
+    // Upgrade hx-confirm attributes to styled daisyUI confirmation modal
+    document.body.addEventListener('htmx:confirm', function (evt) {
+      if (!evt.detail || !evt.detail.question) return;
+      evt.preventDefault();
+      var q = evt.detail.question;
+      var destructive = /\b(delete|revoke|remove|disable|purge|reset|unban|clear)\b/i.test(q);
+      if (typeof window.fairwayConfirm === 'function') {
+        window.fairwayConfirm({
+          title: destructive ? 'Confirm Action' : 'Please Confirm',
+          message: q,
+          confirmText: destructive ? 'Confirm' : 'Continue',
+          variant: destructive ? 'error' : 'primary',
+          onConfirm: function () {
+            evt.detail.issueRequest(true);
+          }
+        });
+      } else if (window.confirm(q)) {
+        evt.detail.issueRequest(true);
+      }
+    });
+
     // Bridge HTMX HX-Trigger showToast -> Alpine toast stack
     document.addEventListener('showToast', function (evt) {
       window.dispatchEvent(new CustomEvent('showtoast', { detail: evt.detail }));
@@ -407,7 +461,40 @@
         collapsed: savedCol,
         theme: savedTheme,
         cmdOpen: false,
+        confirmModal: {
+          open: false,
+          title: 'Confirm Action',
+          message: '',
+          confirmText: 'Confirm',
+          variant: 'error',
+          onConfirm: null
+        },
         toasts: [],
+        init() {
+          window.fairwayConfirm = (opts) => {
+            this.confirmModal = {
+              open: true,
+              title: (opts && opts.title) || 'Confirm Action',
+              message: (opts && opts.message) || '',
+              confirmText: (opts && opts.confirmText) || 'Confirm',
+              variant: (opts && opts.variant) || 'error',
+              onConfirm: (opts && opts.onConfirm) || null
+            };
+            this.$nextTick(() => {
+              if (this.$refs.confirmOkBtn) this.$refs.confirmOkBtn.focus();
+            });
+          };
+        },
+        acceptConfirm() {
+          var cb = this.confirmModal.onConfirm;
+          this.confirmModal.open = false;
+          this.confirmModal.onConfirm = null;
+          if (typeof cb === 'function') cb();
+        },
+        cancelConfirm() {
+          this.confirmModal.open = false;
+          this.confirmModal.onConfirm = null;
+        },
         openCmdPalette() {
           this.cmdOpen = true;
           this.$nextTick(() => {
@@ -421,6 +508,22 @@
         closeCmdPalette() {
           this.cmdOpen = false;
         },
+        submitCmdSearch(e) {
+          var val = (this.$refs.cmdInput && this.$refs.cmdInput.value || '').trim();
+          if (!val) {
+            e.preventDefault();
+            return;
+          }
+          // Let IP/CIDR/fw- queries submit straight to /search?q=..., otherwise jump to first matched item if present
+          var looksLikeLookup = /^fw-[0-9a-f]+$/i.test(val) || /^[0-9a-f:.\/]+$/i.test(val);
+          if (!looksLikeLookup) {
+            var firstLink = document.querySelector('#cmd-palette-results a[href]');
+            if (firstLink) {
+              e.preventDefault();
+              window.location.href = firstLink.getAttribute('href');
+            }
+          }
+        },
         toggleCollapse() {
           this.collapsed = !this.collapsed;
           try { localStorage.setItem('fairway-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
@@ -432,6 +535,11 @@
           window.dispatchEvent(new CustomEvent('fairway-theme-changed', { detail: { theme: this.theme } }));
         },
         handleShortcut(e) {
+          if (e.key === 'Escape' && this.confirmModal.open) {
+            e.preventDefault();
+            this.cancelConfirm();
+            return;
+          }
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
             e.preventDefault();
             if (this.cmdOpen) this.closeCmdPalette();
@@ -443,11 +551,9 @@
             this.closeCmdPalette();
             return;
           }
-          if (e.key === '/' && !this.cmdOpen && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
-            if (this.$refs.globalSearch) {
-              e.preventDefault();
-              this.$refs.globalSearch.focus();
-            }
+          if (e.key === '/' && !this.cmdOpen && !this.confirmModal.open && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+            e.preventDefault();
+            this.openCmdPalette();
           }
         },
         addToast(detail) {

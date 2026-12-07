@@ -281,19 +281,31 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label for="rule-action" class="text-base-content/65 font-medium">Action</label>
-              <select id="rule-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-                <option value="instant_ban">instant_ban (ban immediately)</option>
-                <option value="block_and_count">block_and_count (ban after N hits)</option>
-                <option value="block">block (reject request only)</option>
-                <option value="challenge">challenge (PoW browser check)</option>
-                <option value="allow">allow (bypass rules &amp; PoW)</option>
-                <option value="log_only">log_only (observe only)</option>
+              <select id="rule-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                <option value="instant_ban">Instant Ban — ban immediately</option>
+                <option value="block_and_count">Block &amp; Ban — ban after N hits</option>
+                <option value="block">Block — reject request only</option>
+                <option value="challenge">PoW Challenge — browser check</option>
+                <option value="allow">Allow — bypass rules &amp; PoW</option>
+                <option value="log_only">Log Only — observe only</option>
               </select>
             </div>
 
             <div x-show="action === 'instant_ban' || action === 'block_and_count'">
-              <label for="rule-ban-dur" class="text-base-content/65 font-medium">Ban Duration (sec)</label>
-              <input id="rule-ban-dur" type="number" name="ban_duration_sec" x-model="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <div class="flex items-center justify-between gap-1">
+                <label for="rule-ban-dur" class="text-base-content/65 font-medium">Ban Duration (sec)</label>
+                <div class="flex flex-wrap gap-1">
+                  {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
+                  <button
+                    type="button"
+                    @click="banDurationSec = {{ sec }}"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
+                    :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                  >{{ lbl }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+              <input id="rule-ban-dur" type="number" name="ban_duration_sec" x-model.number="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
 
             <div x-show="action === 'challenge'" x-cloak>
@@ -311,8 +323,20 @@
               <input type="number" name="count_threshold" x-model="countThreshold" min="1" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div x-show="action === 'block_and_count'" x-cloak>
-              <label class="text-base-content/65 font-medium">Count Window (sec)</label>
-              <input type="number" name="count_window_sec" x-model="countWindowSec" min="10" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <div class="flex items-center justify-between gap-1">
+                <label class="text-base-content/65 font-medium">Count Window (sec)</label>
+                <div class="flex flex-wrap gap-1">
+                  {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
+                  <button
+                    type="button"
+                    @click="countWindowSec = {{ sec }}"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
+                    :class="Number(countWindowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                  >{{ lbl }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+              <input type="number" name="count_window_sec" x-model.number="countWindowSec" min="10" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
           </div>
 
@@ -363,7 +387,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
         <div class="text-xs text-base-content/60">Edit this rule directly as a <code class="font-mono">FairwayURLRule</code> YAML manifest.</div>
-        <textarea name="yaml_text" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ rule_yaml }}</textarea>
+        <textarea id="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" name="yaml_text" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ rule_yaml }}</textarea>
         <div class="flex justify-end gap-2">
           <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm btn-ghost">Cancel</a>
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
