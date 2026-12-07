@@ -357,7 +357,7 @@ def reset_url_rule_to_default(db, cache, rule_id: str, seed_dir: str) -> bool:
     if entry is None:
         return False
     yaml_text = yaml.safe_dump(entry["default"], sort_keys=False, allow_unicode=False)
-    upsert_url_rule_from_yaml(db, yaml_text, cache=cache, rule_id=rule_id)
+    upsert_url_rule_from_yaml(db, yaml_text, expected_id=rule_id, cache=cache)
     return True
 
 
@@ -367,5 +367,5 @@ def reset_scenario_to_default(db, cache, sc_id: str, seed_dir: str) -> bool:
     if entry is None:
         return False
     yaml_text = yaml.safe_dump(entry["default"], sort_keys=False, allow_unicode=False)
-    upsert_scenario_from_yaml(db, yaml_text, cache=cache, scenario_id=sc_id)
+    upsert_scenario_from_yaml(db, yaml_text, expected_id=sc_id, cache=cache)
     return True
