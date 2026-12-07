@@ -16,7 +16,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      central: ${{ steps.detect.outputs.central }}
+      caddy: ${{ steps.detect.outputs.caddy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Always build everything on version tags or manual workflow_dispatch
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] || [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "central=true" >> "$GITHUB_OUTPUT"
+            echo "caddy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="origin/${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "${BASE}...HEAD")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              echo "central=true" >> "$GITHUB_OUTPUT"
+              echo "caddy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          CENTRAL=false
+          CADDY=false
+          if echo "$CHANGED" | grep -q '^central/'; then CENTRAL=true; fi
+          if echo "$CHANGED" | grep -q '^caddy/'; then CADDY=true; fi
+
+          echo "central=$CENTRAL" >> "$GITHUB_OUTPUT"
+          echo "caddy=$CADDY" >> "$GITHUB_OUTPUT"
+
   test-python:
+    needs: [changes]
+    if: needs.changes.outputs.central == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -55,6 +101,8 @@ jobs:
           .venv/bin/pytest -v central/tests/
 
   test-caddy-go:
+    needs: [changes]
+    if: needs.changes.outputs.caddy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +116,8 @@ jobs:
           go test -race -v ./...
 
   build-central:
-    needs: [test-python]
+    needs: [changes, test-python]
+    if: needs.changes.outputs.central == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -103,7 +152,8 @@ jobs:
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=central' || '' }}
 
   build-caddy:
-    needs: [test-caddy-go]
+    needs: [changes, test-caddy-go]
+    if: needs.changes.outputs.caddy == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
