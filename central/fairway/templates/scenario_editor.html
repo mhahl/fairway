@@ -4,75 +4,62 @@
 {% block content %}
 {% set sc = scenario %}
 {% set sm = sc.match or {} %}
-<div
-  class="space-y-5"
-  x-data="scenarioBuilder({{ {
-    'isNew': is_new,
-    'name': sc.name,
-    'category': sc.category,
-    'kind': sc.kind,
-    'groupBy': sc.group_by,
-    'metric': sc.metric,
-    'threshold': sc.threshold,
-    'windowSec': sc.window_sec,
-    'action': sc.action,
-    'banDurationSec': sc.ban_duration_sec,
-    'challengeDifficulty': sc.challenge_difficulty or '',
-    'cooldownSec': sc.cooldown_sec or 0,
-    'ignoreStatics': sc.ignore_static_assets,
-    'distinctPaths': sc.distinct_paths,
-    'dryRun': sc.dry_run,
-    'includeHosts': sc.include_hosts|join(', '),
-    'excludeHosts': sc.exclude_hosts|join(', '),
-    'includePaths': sc.include_paths|join('\n'),
-    'excludePaths': sc.exclude_paths|join('\n'),
-    'methods': sc.methods|join(', '),
-    'matchStatuses': (sm.get('statuses') or [])|join(', '),
-    'matchPathRegex': sm.get('path_regex') or '',
-    'matchMinLatency': sm.get('min_latency_ms') or '',
-    'mode': editor_mode,
-  }|tojson }})"
->
+<div class="space-y-5" x-data="scenarioBuilder()">
   <!-- Breadcrumb & Header -->
-  <div class="flex flex-wrap items-start justify-between gap-4">
-    <div class="space-y-1.5">
+  <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-content/10 pb-3">
+    <div class="space-y-1">
       <div class="flex items-center gap-1.5 text-xs text-base-content/55">
         <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-primary transition-colors">Rules &amp; Scenarios</a>
         <span>/</span>
         <span class="font-mono text-base-content/80">{{ 'New Scenario' if is_new else sc.name }}</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight">{{ 'Create Behavioral Scenario' if is_new else sc.name }}</h1>
+        <h1 class="text-lg font-semibold tracking-tight">{{ 'New Behavioral Scenario' if is_new else sc.name }}</h1>
         {% if not is_new %}
           {% if sc.origin == 'custom' %}
-          <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+          <span class="badge badge-xs badge-soft badge-primary">Custom</span>
           {% else %}
-          <span class="badge badge-xs badge-ghost font-mono">Built-in · {{ sc.pack_label }}</span>
+          <span class="badge badge-xs badge-ghost">Built-in · {{ sc.pack_label }}</span>
           {% if sc.is_modified %}
-          <span class="badge badge-xs badge-soft badge-warning font-mono">Modified</span>
+          <span class="badge badge-xs badge-soft badge-warning">Modified</span>
           {% endif %}
           {% endif %}
+          <span class="badge badge-xs {{ 'badge-soft badge-warning' if sc.dry_run else ('badge-soft badge-success' if sc.enabled else 'badge-ghost') }}">
+            {{ 'Dry-Run' if sc.dry_run else ('Enforcing' if sc.enabled else 'Disabled') }}
+          </span>
         {% endif %}
       </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div class="join border border-base-content/10 rounded-lg bg-base-100 p-0.5 text-xs">
-        <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Guided Form</button>
-        <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+      <div role="tablist" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
+        <button type="button" role="tab" @click="setMode('form')" class="tab text-xs font-medium" :class="mode === 'form' ? 'tab-active bg-primary text-primary-content' : 'text-base-content/65'">
+          {{ 'Guided Wizard' if is_new else 'Visual Builder' }}
+        </button>
+        <button type="button" role="tab" @click="setMode('yaml')" class="tab text-xs font-mono font-medium" :class="mode === 'yaml' ? 'tab-active bg-primary text-primary-content' : 'text-base-content/65'">
+          YAML
+        </button>
       </div>
       {% if not is_new and sc.is_modified %}
-      <form method="post" action="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}" class="inline" onsubmit="return confirm('Reset built-in scenario {{ sc.name }} to default?');">
+      <form x-ref="resetForm" method="post" action="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
-        <button type="submit" class="btn btn-xs btn-warning btn-soft gap-1">{{ icon('refresh', 'w-3.5 h-3.5') }} Reset to Default</button>
+        <button
+          type="button"
+          @click="confirmFormSubmit($refs.resetForm, 'Reset to Default', 'Reset built-in scenario ' + name + ' to its default configuration?', 'Reset', 'warning')"
+          class="btn btn-xs btn-warning btn-soft gap-1"
+        >{{ icon('refresh', 'w-3.5 h-3.5') }} Reset</button>
       </form>
       {% endif %}
       {% if not is_new %}
-      <form method="post" action="{{ url_for('ui.delete_scenario_page', scenario_id=sc.id) }}" class="inline" onsubmit="return confirm('Delete scenario {{ sc.name }}?');">
+      <form x-ref="deleteForm" method="post" action="{{ url_for('ui.delete_scenario_page', scenario_id=sc.id) }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
-        <button type="submit" class="btn btn-xs btn-error btn-soft">Delete</button>
+        <button
+          type="button"
+          @click="confirmFormSubmit($refs.deleteForm, 'Delete Scenario', 'Delete scenario ' + name + ' permanently?', 'Delete', 'error')"
+          class="btn btn-xs btn-error btn-soft"
+        >Delete</button>
       </form>
       {% endif %}
       <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-xs btn-ghost border border-base-content/15">&larr; Back</a>
@@ -80,116 +67,178 @@
   </div>
 
   {% if error_notice %}
-  <div class="alert alert-error alert-soft text-xs py-2.5">{{ error_notice }}</div>
+  <div class="alert alert-error alert-soft text-xs py-2.5 flex items-center gap-2">
+    {{ icon('alert', 'w-4 h-4 shrink-0') }}
+    <span>{{ error_notice }}</span>
+  </div>
   {% elif saved_notice %}
-  <div class="alert alert-success alert-soft text-xs py-2.5">
-    {{ 'Reset built-in scenario to default.' if saved_notice == 'reset' else 'Scenario saved and synced to behavioral engine.' }}
+  <div class="alert alert-success alert-soft text-xs py-2.5 flex items-center gap-2">
+    {{ icon('check', 'w-4 h-4 shrink-0') }}
+    <span>{{ 'Reset built-in scenario to default.' if saved_notice == 'reset' else 'Scenario saved and synced to the behavioral engine.' }}</span>
   </div>
   {% endif %}
 
+  <!-- Client-side validation banner -->
+  <div x-show="validationError" x-cloak class="alert alert-warning alert-soft text-xs py-2.5 flex items-center justify-between gap-2">
+    <span x-text="validationError"></span>
+    <button type="button" @click="validationError = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5') }}</button>
+  </div>
+
+  <!-- Modern Wizard Progress Stepper (Create Mode) -->
   {% if is_new %}
-  <!-- Quick-Start Scenario Templates -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-2.5">
-    <div>
-      <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/65">Quick-Start Templates</h2>
-      <p class="text-[11px] text-base-content/50">Select a behavioral pattern to pre-populate thresholds and window defaults.</p>
-    </div>
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-      <button type="button" @click="applyTemplate('404_probing')" class="p-2.5 rounded-lg border border-base-content/10 bg-base-200/50 hover:border-primary/60 text-left">
-        <div class="text-xs font-semibold">404 Path Probing</div>
-        <div class="text-[10px] text-base-content/55 mt-0.5">20 distinct 404s / 60s</div>
-      </button>
-      <button type="button" @click="applyTemplate('auth_bruteforce')" class="p-2.5 rounded-lg border border-base-content/10 bg-base-200/50 hover:border-primary/60 text-left">
-        <div class="text-xs font-semibold">Auth Brute-Force</div>
-        <div class="text-[10px] text-base-content/55 mt-0.5">10 × 401/403 / 60s</div>
-      </button>
-      <button type="button" @click="applyTemplate('rate_flood')" class="p-2.5 rounded-lg border border-base-content/10 bg-base-200/50 hover:border-primary/60 text-left">
-        <div class="text-xs font-semibold">Rate Flood</div>
-        <div class="text-[10px] text-base-content/55 mt-0.5">150 reqs / 30s</div>
-      </button>
-      <button type="button" @click="applyTemplate('5xx_abuse')" class="p-2.5 rounded-lg border border-base-content/10 bg-base-200/50 hover:border-primary/60 text-left">
-        <div class="text-xs font-semibold">5xx Error Abuse</div>
-        <div class="text-[10px] text-base-content/55 mt-0.5">15 × 5xx errors / 60s</div>
-      </button>
-      <button type="button" @click="applyTemplate('custom_slow')" class="p-2.5 rounded-lg border border-base-content/10 bg-base-200/50 hover:border-primary/60 text-left">
-        <div class="text-xs font-semibold">Slow Endpoint Abuse</div>
-        <div class="text-[10px] text-base-content/55 mt-0.5">Custom latency detector</div>
-      </button>
-    </div>
-  </section>
+  <nav x-show="mode === 'form'" aria-label="Scenario wizard steps" class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+    <ol class="grid grid-cols-2 md:grid-cols-4 gap-2">
+      {% for num, title, desc in [
+        (1, 'Choose Pattern', 'Start from a template'),
+        (2, 'Detection Logic', 'Thresholds & window'),
+        (3, 'Scope', 'Optional hosts & paths'),
+        (4, 'Response & Safety', 'Ban, PoW & dry-run'),
+      ] %}
+      <li>
+        <button
+          type="button"
+          @click="goToStep({{ num }})"
+          class="w-full text-left px-3 py-2 rounded-lg border transition-all flex items-center gap-2.5 cursor-pointer"
+          :class="step === {{ num }} ? 'bg-primary/10 border-primary/50 text-base-content shadow-xs' : (step > {{ num }} ? 'bg-base-200/50 border-success/30 text-base-content/85 hover:border-base-content/25' : 'bg-base-200/30 border-base-content/10 text-base-content/60 hover:border-base-content/25')"
+        >
+          <span
+            class="w-6 h-6 rounded-full text-xs font-semibold font-mono flex items-center justify-center shrink-0 transition-colors"
+            :class="step === {{ num }} ? 'bg-primary text-primary-content' : (step > {{ num }} ? 'bg-success/20 text-success border border-success/35' : 'bg-base-300 text-base-content/60')"
+            x-text="step > {{ num }} ? '✓' : '{{ num }}'"
+          ></span>
+          <span class="min-w-0">
+            <span class="block text-xs font-semibold truncate">{{ title }}</span>
+            <span class="block text-[10px] text-base-content/50 truncate">{{ desc }}</span>
+          </span>
+        </button>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
   {% endif %}
 
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
     <div class="lg:col-span-8 space-y-5">
       <form
+        x-ref="scenarioForm"
         x-show="mode === 'form'"
         method="post"
         action="{{ url_for('ui.create_scenario') if is_new else url_for('ui.edit_scenario', scenario_id=sc.id) }}"
+        @submit="validateBeforeSubmit($event)"
         class="space-y-5 text-xs"
       >
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
 
-        <!-- Step 1: Detection Logic -->
-        <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-          <div class="flex items-center gap-2">
-            <span class="badge badge-xs badge-primary font-mono">1</span>
-            <h2 class="text-sm font-semibold">Detection Logic</h2>
+        {% if is_new %}
+        <!-- STEP 1: Quick-Start Scenario Templates -->
+        <section x-show="step === 1" class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Quick-Start Templates</h2>
+              <p class="text-xs text-base-content/55 mt-0.5">Select a behavioral attack pattern to pre-fill thresholds and sliding windows.</p>
+            </div>
+            <button type="button" @click="startFromScratch()" class="btn btn-xs btn-ghost border border-base-content/15">
+              Start from Scratch &rarr;
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
+              ('404_probing', '404 Path Probing', 'Detect scanners enumerating 20+ distinct missing URLs within 1 minute.', '20 / 1m', 'badge-error'),
+              ('auth_bruteforce', 'Auth Brute-Force', 'Catch credential stuffing triggering 10+ 401/403 responses in 1 minute.', '10 / 1m', 'badge-error'),
+              ('rate_flood', 'HTTP Rate Flood', 'Challenge or ban clients flooding 150+ requests within 30 seconds.', '150 / 30s', 'badge-info'),
+              ('5xx_abuse', '5xx Error Abuse', 'Stop clients repeatedly triggering 15+ upstream 5xx server errors.', '15 / 1m', 'badge-warning'),
+              ('custom_slow', 'Slow Endpoint Abuse', 'Detect resource exhaustion on slow routes (>=1500ms latency).', 'Custom', 'badge-secondary'),
+            ] %}
+            <button
+              type="button"
+              @click="applyTemplate('{{ tpl_id }}')"
+              class="group p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-3"
+              :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-primary/10 border-primary shadow-sm' : 'bg-base-200/40 border-base-content/10 hover:border-primary/50 hover:bg-base-200/70'"
+            >
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-base-content group-hover:text-primary transition-colors">{{ tpl_title }}</span>
+                  <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono">{{ tpl_badge }}</span>
+                </div>
+                <p class="text-[11px] text-base-content/60 leading-relaxed">{{ tpl_desc }}</p>
+              </div>
+              <div class="text-[11px] font-medium text-primary flex items-center gap-1">
+                <span>Use template</span>
+                <span>&rarr;</span>
+              </div>
+            </button>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- STEP 2: Detection Logic -->
+        <section x-show="!isNew || step === 2" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs badge-primary font-mono">{{ '2' if is_new else '1' }}</span>
+              <h2 class="text-sm font-semibold">Detection Logic</h2>
+            </div>
+            <span class="text-[11px] text-base-content/50">Evaluated across sliding time windows</span>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div class="sm:col-span-2">
-              <label for="sc-name" class="text-base-content/65 font-medium">Scenario Name</label>
-              <input id="sc-name" type="text" name="name" x-model="name" required placeholder="e.g. API 404 Scanner Detection" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+              <label for="sc-name" class="text-base-content/70 font-medium">Scenario Name <span class="text-error">*</span></label>
+              <input id="sc-name" type="text" name="name" x-model="name" required placeholder="e.g. API 404 Scanner Detection" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 focus:border-primary">
             </div>
             <div>
-              <label for="sc-category" class="text-base-content/65 font-medium">Category</label>
+              <label for="sc-category" class="text-base-content/70 font-medium">Category</label>
               <input id="sc-category" type="text" name="category" x-model="category" placeholder="behavioral" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label for="sc-kind" class="text-base-content/65 font-medium">Detector Kind</label>
-              <select id="sc-kind" name="kind" x-model="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-                <option value="404_probing">404_probing</option>
-                <option value="auth_bruteforce">auth_bruteforce</option>
-                <option value="crawl_non_statics">crawl_non_statics</option>
-                <option value="rate_flood">rate_flood</option>
-                <option value="5xx_abuse">5xx_abuse</option>
-                <option value="pow_abuse">pow_abuse</option>
-                <option value="custom">custom</option>
+              <label for="sc-kind" class="text-base-content/70 font-medium">Detector Kind</label>
+              <select id="sc-kind" name="kind" x-model="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                <option value="404_probing">404 Path Probing</option>
+                <option value="auth_bruteforce">Auth 401/403 Brute-Force</option>
+                <option value="crawl_non_statics">Non-Static Crawler</option>
+                <option value="rate_flood">HTTP Rate Flood</option>
+                <option value="5xx_abuse">5xx Error Abuse</option>
+                <option value="pow_abuse">PoW Challenge Abuse</option>
+                <option value="custom">Custom Matcher</option>
               </select>
             </div>
             <div>
-              <label for="sc-group-by" class="text-base-content/65 font-medium">Group By</label>
-              <select id="sc-group-by" name="group_by" x-model="groupBy" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-                <option value="ip">ip</option>
-                <option value="subnet24">subnet24</option>
-                <option value="asn">asn</option>
-                <option value="host_ip">host_ip</option>
+              <label for="sc-group-by" class="text-base-content/70 font-medium">Group By</label>
+              <select id="sc-group-by" name="group_by" x-model="groupBy" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                <option value="ip">Client IP (ip)</option>
+                <option value="subnet">Subnet /24 or /56 (subnet)</option>
+                <option value="asn">Autonomous System (asn)</option>
+                <option value="ip_host">Client IP + Host (ip_host)</option>
+                <option value="subnet_host">Subnet + Host (subnet_host)</option>
               </select>
             </div>
             <div>
-              <label for="sc-metric" class="text-base-content/65 font-medium">Metric</label>
-              <select id="sc-metric" name="metric" x-model="metric" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-                <option value="count">count</option>
-                <option value="distinct_paths">distinct_paths</option>
-                <option value="distinct_ips">distinct_ips</option>
-                <option value="distinct_uas">distinct_uas</option>
-                <option value="distinct_queries">distinct_queries</option>
+              <label for="sc-metric" class="text-base-content/70 font-medium">Metric</label>
+              <select id="sc-metric" name="metric" x-model="metric" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                <option value="count">Total requests (count)</option>
+                <option value="distinct_paths">Unique paths (distinct_paths)</option>
+                <option value="distinct_ips">Unique IPs (distinct_ips)</option>
+                <option value="distinct_uas">Unique User-Agents (distinct_uas)</option>
+                <option value="distinct_queries">Unique queries (distinct_queries)</option>
+                <option value="ratio">Error ratio (ratio)</option>
               </select>
             </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label for="sc-threshold" class="text-base-content/65 font-medium">Threshold (hits)</label>
-              <input id="sc-threshold" type="number" name="threshold" x-model="threshold" min="1" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-threshold" class="text-base-content/70 font-medium">Threshold (hits) <span class="text-error">*</span></label>
+              <input id="sc-threshold" type="number" name="threshold" x-model.number="threshold" min="1" required class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
               <div class="flex items-center justify-between gap-1">
-                <label for="sc-window" class="text-base-content/65 font-medium">Sliding Window (sec)</label>
+                <label for="sc-window" class="text-base-content/70 font-medium">Sliding Window (sec)</label>
                 <div class="flex flex-wrap gap-1">
                   {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
                   <button
@@ -210,7 +259,7 @@
               </label>
               <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input type="checkbox" name="distinct_paths" value="1" x-model="distinctPaths" class="checkbox checkbox-xs">
-                <span>Distinct paths</span>
+                <span>Count distinct paths</span>
               </label>
             </div>
           </div>
@@ -218,74 +267,100 @@
           <!-- Custom matcher fields -->
           <div x-show="kind === 'custom'" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-base-content/10">
             <div>
-              <label class="text-base-content/60">Match HTTP Statuses</label>
+              <label class="text-base-content/65 font-medium">Match HTTP Statuses</label>
               <input type="text" name="match_statuses" x-model="matchStatuses" placeholder="404, 429, 5xx" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/60">Match Path Regex (RE2)</label>
+              <label class="text-base-content/65 font-medium">Match Path Regex (RE2)</label>
               <input type="text" name="match_path_regex" x-model="matchPathRegex" placeholder="^/api/v1/.*" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/60">Min Latency (ms)</label>
+              <label class="text-base-content/65 font-medium">Min Latency (ms)</label>
               <input type="number" name="match_min_latency_ms" x-model="matchMinLatency" min="0" placeholder="1500" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
           </div>
+
+          {% if is_new %}
+          <div class="flex items-center justify-between pt-3 border-t border-base-content/10">
+            <button type="button" @click="goToStep(1)" class="btn btn-sm btn-ghost">&larr; Templates</button>
+            <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary">Next: Scope &amp; Exceptions &rarr;</button>
+          </div>
+          {% endif %}
         </section>
 
-        <!-- Step 2: Scope & Filters -->
-        <details class="bg-base-100 border border-base-content/10 rounded-xl p-5" {{ 'open' if has_scope }}>
-          <summary class="cursor-pointer list-none flex items-center justify-between">
+        <!-- STEP 3: Scope & Filters (Optional) -->
+        <section x-show="!isNew || step === 3" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="badge badge-xs badge-ghost font-mono">2</span>
+              <span class="badge badge-xs badge-ghost font-mono">{{ '3' if is_new else '2' }}</span>
               <h2 class="text-sm font-semibold">Scope &amp; Exceptions</h2>
-              <span class="text-[11px] text-base-content/50 font-normal">(optional hosts, paths, methods)</span>
+              <span class="badge badge-xs badge-ghost text-[10px]">Optional</span>
             </div>
-            <span class="text-xs text-primary">Expand / Collapse</span>
-          </summary>
+            <span class="text-[11px] text-base-content/50">Leave blank to monitor all hosts &amp; paths</span>
+          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 pt-3 border-t border-base-content/10">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label class="text-base-content/60">Include Hosts</label>
+              <label class="text-base-content/65 font-medium">Include Hosts</label>
               <input type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/60">Exclude Hosts</label>
+              <label class="text-base-content/65 font-medium">Exclude Hosts</label>
               <input type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="internal.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/60">Include Paths (one per line)</label>
+              <label class="text-base-content/65 font-medium">Include Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
               <textarea name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
             </div>
             <div>
-              <label class="text-base-content/60">Exclude Paths (one per line)</label>
+              <label class="text-base-content/65 font-medium">Exclude Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
               <textarea name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/healthz" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
             </div>
             <div class="sm:col-span-2">
-              <label class="text-base-content/60">HTTP Methods (optional)</label>
+              <label class="text-base-content/65 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional)</span></label>
               <input type="text" name="methods" x-model="methods" placeholder="POST, GET" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
           </div>
-        </details>
 
-        <!-- Step 3: Response & Cooldown -->
-        <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+          {% if is_new %}
+          <div class="flex items-center justify-between pt-3 border-t border-base-content/10">
+            <button type="button" @click="goToStep(2)" class="btn btn-sm btn-ghost">&larr; Back</button>
+            <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary">Next: Response &amp; Safety &rarr;</button>
+          </div>
+          {% endif %}
+        </section>
+
+        <!-- STEP 4: Response & Cooldown -->
+        <section x-show="!isNew || step === 4" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
           <div class="flex items-center gap-2">
-            <span class="badge badge-xs badge-primary font-mono">3</span>
-            <h2 class="text-sm font-semibold">Response &amp; Cooldown</h2>
+            <span class="badge badge-xs badge-primary font-mono">{{ '4' if is_new else '3' }}</span>
+            <h2 class="text-sm font-semibold">Response &amp; Safety</h2>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label for="sc-action" class="text-base-content/65 font-medium">Action</label>
-              <select id="sc-action" name="action" x-model="action" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-                <option value="ban">Ban — block IP at edge</option>
-                <option value="challenge">PoW Challenge — browser check</option>
-                <option value="log_only">Log Only — alert without blocking</option>
-              </select>
-            </div>
+          <!-- Visual Action Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {% for act_val, act_lbl, act_desc, act_ring in [
+              ('ban', 'Ban', 'Block offending IP/subnet at the edge', 'border-error/60 bg-error/10'),
+              ('challenge', 'PoW Challenge', 'Require browser proof-of-work verification', 'border-info/60 bg-info/10'),
+              ('log_only', 'Log Only', 'Generate alerts without blocking traffic', 'border-warning/60 bg-warning/10'),
+            ] %}
+            <label
+              class="p-3 rounded-xl border cursor-pointer transition-all flex flex-col gap-1"
+              :class="action === '{{ act_val }}' ? '{{ act_ring }} shadow-xs' : 'bg-base-200/40 border-base-content/10 hover:border-base-content/25'"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
+                <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs radio-primary">
+              </div>
+              <span class="text-[11px] text-base-content/60 leading-snug">{{ act_desc }}</span>
+            </label>
+            {% endfor %}
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <div class="flex items-center justify-between gap-1">
-                <label for="sc-ban-dur" class="text-base-content/65 font-medium">Decision Duration (sec)</label>
+                <label for="sc-ban-dur" class="text-base-content/70 font-medium">Decision Duration (sec)</label>
                 <div class="flex flex-wrap gap-1">
                   {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
                   <button
@@ -299,13 +374,14 @@
               </div>
               <input id="sc-ban-dur" type="number" name="ban_duration_sec" x-model.number="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
+
             <div x-show="action === 'challenge'" x-cloak>
-              <label class="text-base-content/65 font-medium">PoW Difficulty (0 = default)</label>
+              <label class="text-base-content/70 font-medium">PoW Difficulty <span class="font-normal text-base-content/45">(0 = global default)</span></label>
               <input type="number" name="challenge_difficulty" x-model="challengeDifficulty" min="0" max="8" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div x-show="action !== 'challenge'">
-              <label class="text-base-content/65 font-medium">Cooldown (sec, 0 = none)</label>
-              <input type="number" name="cooldown_sec" x-model="cooldownSec" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label class="text-base-content/70 font-medium">Cooldown (sec) <span class="font-normal text-base-content/45">(0 = none)</span></label>
+              <input type="number" name="cooldown_sec" x-model.number="cooldownSec" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
           </div>
 
@@ -315,8 +391,15 @@
               <span class="font-medium">Dry-Run Mode <span class="text-base-content/50 font-normal">(record alerts without issuing bans)</span></span>
             </label>
             <div class="flex items-center gap-2">
+              {% if is_new %}
+              <button type="button" @click="goToStep(3)" class="btn btn-sm btn-ghost">&larr; Back</button>
+              {% else %}
               <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm btn-ghost">Cancel</a>
-              <button type="submit" class="btn btn-sm btn-primary">{{ 'Create Scenario' if is_new else 'Save Changes' }}</button>
+              {% endif %}
+              <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+                {{ icon('check', 'w-3.5 h-3.5') }}
+                <span>{{ 'Create Scenario' if is_new else 'Save Changes' }}</span>
+              </button>
             </div>
           </div>
         </section>
@@ -343,14 +426,20 @@
 
     <!-- Right Column: Sticky Live Preview & Telemetry -->
     <div class="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-2.5">
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Live Scenario Preview</div>
-        <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10 text-xs leading-relaxed" x-text="liveSummary()"></div>
-        <div class="flex flex-wrap gap-1.5 text-[10px] font-mono">
-          <span class="badge badge-xs badge-soft badge-primary" x-text="kind"></span>
-          <span class="badge badge-xs badge-ghost" x-text="'by:' + groupBy"></span>
-          <span class="badge badge-xs badge-soft" :class="action === 'challenge' ? 'badge-info' : 'badge-error'" x-text="action"></span>
-          <span x-show="dryRun" class="badge badge-xs badge-soft badge-warning">dry-run</span>
+      <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Live Scenario Preview</div>
+          <span
+            class="badge badge-xs badge-soft font-medium"
+            :class="action === 'challenge' ? 'badge-info' : (action === 'log_only' ? 'badge-warning' : 'badge-error')"
+            x-text="humanActionLabel()"
+          ></span>
+        </div>
+        <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
+        <div class="flex flex-wrap gap-1.5 text-[10px]">
+          <span class="badge badge-xs badge-soft badge-primary font-mono" x-text="kind"></span>
+          <span class="badge badge-xs badge-ghost font-mono" x-text="'by:' + groupBy"></span>
+          <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-Run</span>
         </div>
       </section>
 
@@ -381,13 +470,133 @@
     </div>
   </div>
 </div>
+{% endblock %}
 
+{% block scripts %}
 <script>
-function scenarioBuilder(init) {
-  return {
-    ...init,
+const __fairwayScenarioInit = {{ {
+  'isNew': is_new,
+  'initialStep': (2 if (is_new and (sc.name or error_notice)) else 1),
+  'name': sc.name,
+  'category': sc.category,
+  'kind': sc.kind,
+  'groupBy': sc.group_by,
+  'metric': sc.metric,
+  'threshold': sc.threshold,
+  'windowSec': sc.window_sec,
+  'action': sc.action,
+  'banDurationSec': sc.ban_duration_sec,
+  'challengeDifficulty': sc.challenge_difficulty or '',
+  'cooldownSec': sc.cooldown_sec or 0,
+  'ignoreStatics': sc.ignore_static_assets,
+  'distinctPaths': sc.distinct_paths,
+  'dryRun': sc.dry_run,
+  'includeHosts': sc.include_hosts|join(', '),
+  'excludeHosts': sc.exclude_hosts|join(', '),
+  'includePaths': sc.include_paths|join('\n'),
+  'excludePaths': sc.exclude_paths|join('\n'),
+  'methods': sc.methods|join(', '),
+  'matchStatuses': (sm.get('statuses') or [])|join(', '),
+  'matchPathRegex': sm.get('path_regex') or '',
+  'matchMinLatency': sm.get('min_latency_ms') or '',
+  'mode': editor_mode,
+}|tojson }};
+
+function scenarioBuilder() {
+  function fmtDur(sec) {
+    var s = Number(sec || 0);
+    if (s <= 0) return '0s';
+    if (s % 86400 === 0) return (s / 86400) + 'd';
+    if (s % 3600 === 0) return (s / 3600) + 'h';
+    if (s % 60 === 0) return (s / 60) + 'm';
+    return s + 's';
+  }
+
+  return Object.assign({}, __fairwayScenarioInit, {
+    step: __fairwayScenarioInit.initialStep || 1,
+    selectedTemplate: '',
+    validationError: '',
+
+    setMode(m) {
+      this.mode = m;
+      if (m === 'yaml') {
+        this.$nextTick(() => {
+          if (window.FairwayYamlEditor) window.FairwayYamlEditor.enhanceAll(document);
+        });
+      }
+    },
+
+    goToStep(n) {
+      this.validationError = '';
+      this.step = n;
+    },
+
+    startFromScratch() {
+      this.selectedTemplate = '';
+      this.validationError = '';
+      this.step = 2;
+    },
+
+    nextFromStep2() {
+      if (!this.name || !this.name.trim()) {
+        this.validationError = 'Please enter a Scenario Name before continuing.';
+        return;
+      }
+      if (!this.threshold || Number(this.threshold) < 1) {
+        this.validationError = 'Threshold must be at least 1.';
+        return;
+      }
+      if (!this.windowSec || Number(this.windowSec) < 10) {
+        this.validationError = 'Sliding Window must be at least 10 seconds.';
+        return;
+      }
+      this.validationError = '';
+      this.step = 3;
+    },
+
+    validateBeforeSubmit(evt) {
+      if (!this.name || !this.name.trim()) {
+        evt.preventDefault();
+        this.validationError = 'Scenario Name is required.';
+        if (this.isNew) this.step = 2;
+        return;
+      }
+      this.validationError = '';
+    },
+
+    confirmFormSubmit(formEl, title, message, confirmText, variant) {
+      if (!formEl) return;
+      if (typeof window.fairwayConfirm === 'function') {
+        window.fairwayConfirm({
+          title: title,
+          message: message,
+          confirmText: confirmText,
+          variant: variant,
+          onConfirm: () => formEl.submit(),
+        });
+      } else if (window.confirm(message)) {
+        formEl.submit();
+      }
+    },
+
+    humanActionLabel() {
+      var map = {
+        ban: 'Ban',
+        challenge: 'PoW Challenge',
+        log_only: 'Log Only',
+      };
+      return map[this.action] || this.action;
+    },
+
     applyTemplate(tpl) {
       this.mode = 'form';
+      this.selectedTemplate = tpl;
+      this.validationError = '';
+      this.matchStatuses = '';
+      this.matchPathRegex = '';
+      this.matchMinLatency = '';
+      this.dryRun = false;
+
       if (tpl === '404_probing') {
         this.name = 'HTTP 404 Path Probing';
         this.kind = '404_probing';
@@ -419,6 +628,7 @@ function scenarioBuilder(init) {
         this.name = '5xx Server Error Abuse';
         this.kind = '5xx_abuse';
         this.metric = 'count';
+        this.distinctPaths = false;
         this.threshold = 15;
         this.windowSec = 60;
         this.banDurationSec = 3600;
@@ -427,6 +637,7 @@ function scenarioBuilder(init) {
         this.name = 'Slow Endpoint Resource Exhaustion';
         this.kind = 'custom';
         this.metric = 'count';
+        this.distinctPaths = false;
         this.threshold = 20;
         this.windowSec = 60;
         this.matchMinLatency = 1500;
@@ -434,16 +645,22 @@ function scenarioBuilder(init) {
         this.action = 'challenge';
         this.dryRun = true;
       }
+
+      if (this.isNew) this.step = 2;
     },
+
     liveSummary() {
-      var act = this.action === 'challenge' ? ('PoW challenge (' + (this.banDurationSec || 3600) + 's)') : (this.action === 'log_only' ? 'Alert only' : ('Ban (' + (this.banDurationSec || 3600) + 's)'));
+      var act = this.action === 'challenge'
+        ? ('Issue PoW challenge for ' + fmtDur(this.banDurationSec || 3600))
+        : (this.action === 'log_only' ? 'Alert only' : ('Ban for ' + fmtDur(this.banDurationSec || 14400)));
       var notes = [];
       if (this.groupBy && this.groupBy !== 'ip') notes.push('per ' + this.groupBy);
       if (this.ignoreStatics) notes.push('ignores static assets');
-      if (this.dryRun) notes.push('DRY-RUN');
-      return act + ' after ' + (this.threshold || 10) + ' ' + this.kind + ' (' + this.metric + ') in ' + (this.windowSec || 60) + 's' + (notes.length ? ' · ' + notes.join(' · ') : '');
+      if (this.includeHosts && this.includeHosts.trim()) notes.push('hosts: ' + this.includeHosts.trim());
+      if (this.dryRun) notes.push('Dry-Run');
+      return act + ' after ' + (this.threshold || 10) + ' ' + this.kind + ' hits (' + this.metric + ') in ' + fmtDur(this.windowSec || 60) + (notes.length ? ' · ' + notes.join(' · ') : '') + '.';
     },
-  };
+  });
 }
 </script>
 {% endblock %}

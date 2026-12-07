@@ -263,13 +263,26 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
     assert 'title="Raw action:' in sc_html
     assert "/rules/scenarios/" in sc_html
 
-    # 3. Rule & Scenario builders carry duration preset chips + YAML IDs
+    # 3. Rule & Scenario builders carry valid x-data (no broken JSON attr quoting),
+    #    4-step wizard stepper, valid enum values, duration preset chips, and YAML IDs
     new_url_html = client.get("/rules/url/new").get_data(as_text=True)
+    assert 'x-data="urlRuleBuilder()"' in new_url_html
+    assert "const __fairwayUrlRuleInit =" in new_url_html
+    assert 'aria-label="Rule wizard steps"' in new_url_html
+    assert 'value="contains_ci"' in new_url_html
+    assert 'value="contains"' not in new_url_html
     for chip in ("15m", "1h", "4h", "24h", "7d", "30s", "5m"):
         assert f">{chip}</button>" in new_url_html
     assert 'id="add-rule-yaml-text"' in new_url_html
 
     new_sc_html = client.get("/rules/scenarios/new").get_data(as_text=True)
+    assert 'x-data="scenarioBuilder()"' in new_sc_html
+    assert "const __fairwayScenarioInit =" in new_sc_html
+    assert 'aria-label="Scenario wizard steps"' in new_sc_html
+    assert 'value="subnet"' in new_sc_html
+    assert 'value="ip_host"' in new_sc_html
+    assert 'value="subnet24"' not in new_sc_html
+    assert 'value="host_ip"' not in new_sc_html
     for chip in ("30s", "1m", "5m", "15m", "1h", "4h", "24h", "7d"):
         assert f">{chip}</button>" in new_sc_html
     assert 'id="add-scenario-yaml-text"' in new_sc_html
