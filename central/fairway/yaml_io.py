@@ -552,7 +552,7 @@ def _crd_item_to_internal(doc: Mapping[str, Any], acc: dict[str, Any]) -> None:
             spec["note"] = str(annotations["fairway.io/note"]).strip()
         acc["allowlists"].append(spec)
     elif kind == "FairwayEngineConfig":
-        node_name = str(spec.get("node_name") or "").strip()
+        node_name = str(spec.get("node_name") or spec.get("nodeName") or "").strip()
         meta_name = str(meta.get("name") or "").strip()
         scope_val = str(spec.get("scope") or "").strip().lower()
         cfg_obj = spec.get("config") if isinstance(spec.get("config"), Mapping) else spec

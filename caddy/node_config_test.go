@@ -83,7 +83,9 @@ func TestMiddlewareHonorsCentralNodeConfigOverrides(t *testing.T) {
 	}
 	st := BuildMatcherState(SyncPayload{
 		ETag: "e1",
-		IPs:  []string{"203.0.113.9"},
+		Decisions: DecisionsPayload{
+			IPs: []string{"203.0.113.9"},
+		},
 	})
 	app.state.Store(st)
 	app.runtimeCfg.Store(BuildRuntimeNodeConfig(NodeConfigPayload{
