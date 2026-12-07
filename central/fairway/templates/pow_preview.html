@@ -1,3 +1,4 @@
+{% from 'partials/_icons.html' import icon %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -22,8 +23,8 @@
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
       <a
         href="{{ url_for('ui.compute_challenge') }}"
-        class="btn btn-xs btn-ghost"
-      >&larr; Back to Compute Challenge</a>
+        class="btn btn-xs btn-ghost gap-1"
+      >{{ icon('arrow-left', 'w-3.5 h-3.5') }}<span>Back to Compute Challenge</span></a>
       <a
         href="{{ url_for('ui.pow_challenge_preview', difficulty=difficulty, mode=('auto' if interactive else 'interactive')) }}"
         class="btn btn-xs btn-ghost border border-base-content/15"

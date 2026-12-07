@@ -207,7 +207,10 @@
                   {% endif %}
                 </div>
                 {% if row.reason_url %}
-                <a href="{{ row.reason_url }}" class="btn btn-xs btn-ghost border border-base-content/15 shrink-0">Inspect Policy &rarr;</a>
+                <a href="{{ row.reason_url }}" class="btn btn-xs btn-ghost border border-base-content/15 shrink-0 gap-1">
+                  <span>Inspect Policy</span>
+                  {{ icon('arrow-right', 'w-3 h-3') }}
+                </a>
                 {% endif %}
               </div>
 
