@@ -412,7 +412,7 @@ def compile_geo_entries(kind: str, spec: str, geoip) -> list[tuple[str, str]]:
     tokens = parse_geo_tokens(kind, spec)
     if geoip is None or not geoip.is_loaded():
         raise ValueError(
-            "GeoIP database (IPtoASN) is not loaded yet — wait for initial background download and retry"
+            "GeoIP database (IPtoASN) is not loaded yet. Wait for the initial background download and retry."
         )
     if kind == "geo_country":
         entries = geoip.cidrs_for_countries(tokens)
@@ -608,7 +608,7 @@ def refresh_blocklist(
                     )
                 if notifier is not None:
                     notifier.clear_feed_error(feed_id)
-                return True, f"Not modified (304) — {prev_count:,} entries unchanged"
+                return True, f"Not modified (304): {prev_count:,} entries unchanged"
 
             entries = parse_feed_content(text_body, fmt=fmt, min_score=int(bl.min_score))
 

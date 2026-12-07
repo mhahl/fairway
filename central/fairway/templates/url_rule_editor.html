@@ -255,13 +255,13 @@
             ></textarea>
           </div>
           <div x-show="matchType === 'missing'" x-cloak class="p-3 rounded-lg bg-info/10 border border-info/25 text-xs text-base-content/80">
-            Matches whenever <span class="font-mono font-semibold" x-text="targetLabel()"></span> is missing or blank — no patterns needed.
+            Matches whenever <span class="font-mono font-semibold" x-text="targetLabel()"></span> is missing or blank. No patterns needed.
           </div>
 
           <!-- HTTP Methods Quick Toggle Chips -->
           <div class="space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <label for="rule-methods" class="text-base-content/70 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional — leave empty for all methods)</span></label>
+              <label for="rule-methods" class="text-base-content/70 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional, leave empty for all methods)</span></label>
               <div class="flex flex-wrap gap-1">
                 {% for m in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS') %}
                 <button

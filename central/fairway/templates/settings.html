@@ -52,7 +52,7 @@
   {% if saved_notice %}
   <div class="alert alert-success alert-soft text-xs py-2.5">
     <span>
-      {% if saved_notice == 'token_rotated' %}Enrollment token rotated — new engines must use the updated token.
+      {% if saved_notice == 'token_rotated' %}Enrollment token rotated. New engines must use the updated token.
       {% elif saved_notice == 'enrollment' %}Auto-approve enrollment setting updated.
       {% elif saved_notice == 'retention' %}Access log retention setting saved.
       {% elif saved_notice == 'pruned' %}Expired access logs pruned.
@@ -210,7 +210,7 @@
     <div class="alert alert-error alert-soft text-xs py-2">{{ engine_defaults_error }}</div>
     {% elif engine_defaults_saved %}
     <div class="alert alert-success alert-soft text-xs py-2">
-      {{ 'Fleet defaults cleared — engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security Engine fleet defaults saved — engines will sync automatically.' }}
+      {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security Engine fleet defaults saved. Engines will sync automatically.' }}
     </div>
     {% endif %}
 
@@ -378,7 +378,7 @@
         <div>
           <label for="api-token-preset" class="text-base-content/60">Access Level</label>
           <select id="api-token-preset" name="scope_preset" x-model="scopePreset" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="full">Full Access (*) — All Components</option>
+            <option value="full">Full Access (*) - All Components</option>
             <option value="read">Read-Only (read)</option>
             <option value="custom">Custom Scopes</option>
           </select>

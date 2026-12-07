@@ -5,7 +5,7 @@ metadata:
   labels:
     fairway.io/category: bots
   annotations:
-    fairway.io/display-name: "Compute Challenge \u2014 Scraper & Bot Protection"
+    fairway.io/display-name: "Compute Challenge: Scraper & Bot Protection"
     fairway.io/description: Issues browser Compute Challenges to headless browser
       frameworks and aggressive scrapers (starts in Dry-Run mode for safe rollout).
 spec:
@@ -19,7 +19,7 @@ spec:
       annotations:
         fairway.io/id: preset_pow_headless_scrapers
     spec:
-      displayName: "Compute Challenge \u2014 Headless & Scraper Frameworks"
+      displayName: "Compute Challenge: Headless & Scraper Frameworks"
       target: user_agent
       matchType: contains_ci
       patterns:

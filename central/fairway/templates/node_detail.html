@@ -105,10 +105,10 @@
   {% elif saved_notice %}
   <div class="alert alert-success alert-soft text-xs py-2.5">
     <span>
-      {% if saved_notice == 'config' %}Engine configuration saved — Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
+      {% if saved_notice == 'config' %}Engine configuration saved. Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
       {% elif saved_notice == 'reset' %}All per-engine configuration overrides cleared (inheriting Fleet Defaults &amp; node env vars).
       {% elif saved_notice == 'counters' %}Telemetry counters reset.
-      {% elif saved_notice == 'key_rotated' %}Engine API key invalidated — node will re-enroll on next sync.
+      {% elif saved_notice == 'key_rotated' %}Engine API key invalidated. Node will re-enroll on next sync.
       {% elif saved_notice == 'status_active' %}Engine marked active.
       {% elif saved_notice == 'status_revoked' %}Engine revoked.
       {% else %}Saved.{% endif %}
@@ -186,7 +186,7 @@
         {% for b in sparkline_buckets %}
         <div
           class="flex-1 h-full flex flex-col justify-end relative group"
-          title="{{ b.label }} — {{ b.reqs|fmt_num }} reqs ({{ b.blocked|fmt_num }} blocked)"
+          title="{{ b.label }}: {{ b.reqs|fmt_num }} reqs ({{ b.blocked|fmt_num }} blocked)"
         >
           <div class="w-full rounded-t bg-primary/35 group-hover:bg-primary/55 transition-colors relative overflow-hidden" style="height: {{ b.req_pct }}%; min-height: {{ '2px' if b.reqs == 0 else '4px' }};">
             {% if b.blocked > 0 %}
@@ -229,11 +229,11 @@
           </div>
           <div>
             <dt class="text-base-content/50">Ruleset ETag</dt>
-            <dd class="font-mono mt-0.5">{{ node.synced_etag or '—' }} <span class="text-base-content/45">(fleet {{ fleet_etag or '—' }})</span></dd>
+            <dd class="font-mono mt-0.5">{{ node.synced_etag or '-' }} <span class="text-base-content/45">(fleet {{ fleet_etag or '-' }})</span></dd>
           </div>
           <div>
             <dt class="text-base-content/50">Config ETag</dt>
-            <dd class="font-mono mt-0.5">{{ node.synced_config_etag or '—' }} <span class="text-base-content/45">(target {{ node.config_etag }})</span></dd>
+            <dd class="font-mono mt-0.5">{{ node.synced_config_etag or '-' }} <span class="text-base-content/45">(target {{ node.config_etag }})</span></dd>
           </div>
         </dl>
       </section>
@@ -301,7 +301,7 @@
                 {{ a.scenario }}
                 {% endif %}
               </td>
-              <td class="font-mono text-base-content/70">{{ a.host or '—' }}</td>
+              <td class="font-mono text-base-content/70">{{ a.host or '-' }}</td>
             </tr>
             {% endfor %}
           </tbody>

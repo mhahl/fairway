@@ -197,7 +197,7 @@
           }
           if (statusEl) {
             statusEl.className = "text-xs text-success";
-            statusEl.textContent = "Verified \u2014 redirecting\u2026";
+            statusEl.textContent = "Verified, redirecting\u2026";
           }
           window.location.replace(res.data.redirect || cfg.redir || "/");
         } else {

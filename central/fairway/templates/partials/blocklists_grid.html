@@ -21,7 +21,7 @@
   <div class="px-5 py-3 border-b border-base-content/10 flex flex-wrap items-center justify-between gap-3 bg-base-200/40">
     <div>
       <h2 class="text-sm font-semibold">Blocklists YAML Configuration</h2>
-      <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">blocklists</code> only — URL rules, scenarios, and allowlists are untouched.</p>
+      <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">blocklists</code> only. URL rules, scenarios, and allowlists are untouched.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <input x-ref="blYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load blocklists YAML file" @change="loadYamlFile($event)" class="hidden">

@@ -87,7 +87,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <label class="label cursor-pointer justify-start gap-2 py-0.5">
           <input type="checkbox" name="negate" value="1" class="checkbox checkbox-xs" {{ 'checked' if rule.negate }}>
-          <span class="text-base-content/80">Negate match (<code class="font-mono">NOT</code> — fire when pattern does not match)</span>
+          <span class="text-base-content/80">Negate match (<code class="font-mono">NOT</code>: fire when pattern does not match)</span>
         </label>
       </div>
 
@@ -106,7 +106,7 @@
         <label for="edit-rule-block-status" class="font-medium text-base-content/75">HTTP Block Status Override</label>
         {% set cur_bs = rule.block_status or 0 %}
         <select id="edit-rule-block-status" name="block_status" class="select select-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          {% for code, lbl in [(0, '0 (Global default — usually 403)'), (403, '403 Forbidden'), (404, '404 Not Found (stealth hide)'), (429, '429 Too Many Requests'), (451, '451 Unavailable For Legal Reasons'), (410, '410 Gone'), (400, '400 Bad Request'), (444, '444 Drop Connection (no response)')] %}
+          {% for code, lbl in [(0, '0 (Global default, usually 403)'), (403, '403 Forbidden'), (404, '404 Not Found (stealth hide)'), (429, '429 Too Many Requests'), (451, '451 Unavailable For Legal Reasons'), (410, '410 Gone'), (400, '400 Bad Request'), (444, '444 Drop Connection (no response)')] %}
           <option value="{{ code }}" {{ 'selected' if cur_bs == code }}>{{ lbl }}</option>
           {% endfor %}
         </select>

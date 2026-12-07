@@ -1521,7 +1521,7 @@ def create_decision():
     toast_level = "warning" if is_shadowed else "success"
     if is_quick:
         msg = (
-            f"{verb} {target} ({fmt_dur(duration_sec)}) — shadowed by Allowlist"
+            f"{verb} {target} ({fmt_dur(duration_sec)}), shadowed by Allowlist"
             if is_shadowed
             else f"{verb} {target} ({fmt_dur(duration_sec)})"
         )
@@ -1530,7 +1530,7 @@ def create_decision():
         return resp
     if request.headers.get("HX-Request"):
         msg = (
-            f"{verb} {target} — shadowed by Allowlist"
+            f"{verb} {target}, shadowed by Allowlist"
             if is_shadowed
             else f"{verb} {target}"
         )
@@ -1968,7 +1968,7 @@ def _query_logs(*, include_hosts: bool = True):
                 kind = "Manual"
             detail = f"{kind}: {label}"
             if reason_txt and reason_txt != label:
-                detail = f"{detail} — {reason_txt}"
+                detail = f"{detail}: {reason_txt}"
             return kind, label, url_for("ui.decisions", q=ip_str), detail
 
         # 2. Enabled Blocklist feed match (in-memory O(log N) bisect index)
@@ -2843,7 +2843,7 @@ def rotate_node_key(node_id: str):
         return redirect(url_for("ui.node_detail", node_id=node_id, saved="key_rotated"))
     return _render_with_toast(
         "partials/nodes_table.html",
-        "API key invalidated — node will re-enroll on next sync",
+        "API key invalidated. Node will re-enroll on next sync.",
         "success",
         **_query_nodes(),
     )
@@ -3126,7 +3126,7 @@ def create_blocklist():
             geoip=ctx.get("geoip"),
         )
         msg = (
-            f"Added '{data['name']}' — {sync_msg}"
+            f"Added '{data['name']}': {sync_msg}"
             if ok
             else f"Added '{data['name']}', sync failed: {sync_msg}"
         )
@@ -3225,7 +3225,7 @@ def edit_blocklist(feed_id: str):
             force=source_changed,
         )
         msg = (
-            f"Updated '{data['name']}' — {sync_msg}"
+            f"Updated '{data['name']}': {sync_msg}"
             if ok
             else f"Updated '{data['name']}', sync failed: {sync_msg}"
         )
@@ -3503,7 +3503,7 @@ def install_catalog_feed_route(feed_id: str):
                 geoip=ctx.get("geoip"),
             )
             msg = (
-                f"Installed '{feed_name}' — {sync_msg}"
+                f"Installed '{feed_name}': {sync_msg}"
                 if ok
                 else f"Installed '{feed_name}', sync failed: {sync_msg}"
             )
@@ -6349,7 +6349,7 @@ def create_api_token_ui():
         ), 400
     return _render_with_toast(
         "partials/api_tokens_table.html",
-        f"API token '{meta['name']}' created — copy it now",
+        f"API token '{meta['name']}' created. Copy it now.",
         "success",
         created_token_secret=raw_secret,
         created_token_name=meta["name"],

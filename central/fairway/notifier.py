@@ -166,7 +166,7 @@ class Notifier:
             return False
         if mode == "summary":
             return self._enqueue(
-                "[Fairway] High alert volume — burst suppression active",
+                "[Fairway] High alert volume: burst suppression active",
                 "More than 10 ban notifications occurred in 60s. Further ban alerts are temporarily summarized.",
                 "<b>[Fairway] High alert volume</b>\nMore than 10 ban notifications occurred in 60s. Further ban alerts are temporarily summarized.",
             )

@@ -193,17 +193,17 @@
                     {% endif %}
                     matching <code class="font-mono">{{ row.path }}</code>.
                   {% elif row.action == 'challenge_issued' %}
-                    Challenge Sent (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code> — visitor required to solve Proof-of-Work{% if row.reason_label %} (<span class="font-semibold">{{ row.reason_label }}</span>){% endif %}.
+                    Challenge Sent (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>: visitor required to solve Proof-of-Work{% if row.reason_label %} (<span class="font-semibold">{{ row.reason_label }}</span>){% endif %}.
                   {% elif row.action == 'challenge_failed' %}
-                    Challenge Failed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code> — visitor submitted an invalid or expired Proof-of-Work solution.
+                    Challenge Failed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>: visitor submitted an invalid or expired Proof-of-Work solution.
                   {% elif row.action == 'challenge_passed' %}
-                    Challenge Passed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code> — visitor completed Proof-of-Work and was allowed through.
+                    Challenge Passed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>: visitor completed Proof-of-Work and was allowed through.
                   {% elif row.action == 'rule_allow' %}
-                    Allowed by Rule (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>{% if row.reason_label %} — explicitly permitted by <span class="font-semibold">{{ row.reason_label }}</span>{% else %} — explicitly permitted by an Allow rule{% endif %}.
+                    Allowed by Rule (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>{% if row.reason_label %}: explicitly permitted by <span class="font-semibold">{{ row.reason_label }}</span>{% else %}: explicitly permitted by an Allow rule{% endif %}.
                   {% elif row.action.startswith('dry_run') %}
-                    Dry-Run Match (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code> — matched {% if row.reason_label %}<span class="font-semibold">{{ row.reason_label }}</span>{% else %}a dry-run rule{% endif %}, but was allowed through because dry-run is enabled.
+                    Dry-Run Match (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>: matched {% if row.reason_label %}<span class="font-semibold">{{ row.reason_label }}</span>{% else %}a dry-run rule{% endif %}, but was allowed through because dry-run is enabled.
                   {% else %}
-                    Allowed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code> — no Fairway rule, blocklist, or active decision blocked this request.
+                    Allowed (HTTP <span class="font-mono">{{ row.status }}</span>) on <code class="font-mono">{{ row.node_name or 'edge' }}</code>: no Fairway rule, blocklist, or active decision blocked this request.
                   {% endif %}
                 </div>
                 {% if row.reason_url %}
