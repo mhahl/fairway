@@ -1861,7 +1861,7 @@ def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway
     # 3. Security Engines, Alerts, Compute Challenge, and Allowlists Blueprint checks
     nodes_html = client.get("/nodes").get_data(as_text=True)
     assert "openNodeMenu($event, $el)" in nodes_html
-    assert "openInspector($el.dataset.drawerUrl)" in nodes_html
+    assert "window.location.href = $el.dataset.detailUrl" in nodes_html
     assert "table-pin-rows" in nodes_html
 
     alerts_html = client.get("/alerts").get_data(as_text=True)

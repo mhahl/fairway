@@ -36,14 +36,14 @@ type NodeConfigPayload struct {
 	Config     NodeConfigSettings `json:"config"`
 }
 
-type pathMatcher struct {
+type nodePathMatcher struct {
 	pattern  string
 	isPrefix bool // true when pattern ends with "/*" and has no other '*'
 	prefix   string
 	hasWild  bool
 }
 
-type hostMatcher struct {
+type nodeHostMatcher struct {
 	exact  string
 	suffix string // ".example.com" for "*.example.com"
 }
@@ -52,9 +52,9 @@ type hostMatcher struct {
 type RuntimeNodeConfig struct {
 	ETag           string
 	Settings       NodeConfigSettings
-	bypassPaths    []pathMatcher
-	ignoreLogPaths []pathMatcher
-	bypassHosts    []hostMatcher
+	bypassPaths    []nodePathMatcher
+	ignoreLogPaths []nodePathMatcher
+	bypassHosts    []nodeHostMatcher
 }
 
 // EffectiveConfig holds the resolved runtime parameters for a Caddy node.
@@ -69,11 +69,11 @@ type EffectiveConfig struct {
 	EventBatchMax      int
 }
 
-func compilePathMatchers(patterns []string) []pathMatcher {
+func compileNodePathMatchers(patterns []string) []nodePathMatcher {
 	if len(patterns) == 0 {
 		return nil
 	}
-	out := make([]pathMatcher, 0, len(patterns))
+	out := make([]nodePathMatcher, 0, len(patterns))
 	for _, raw := range patterns {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -82,7 +82,7 @@ func compilePathMatchers(patterns []string) []pathMatcher {
 		if !strings.HasPrefix(p, "/") {
 			p = "/" + p
 		}
-		m := pathMatcher{pattern: p}
+		m := nodePathMatcher{pattern: p}
 		if strings.HasSuffix(p, "/*") && !strings.Contains(p[:len(p)-2], "*") {
 			m.isPrefix = true
 			m.prefix = p[:len(p)-1] // keep trailing slash e.g. "/api/internal/"
@@ -94,20 +94,20 @@ func compilePathMatchers(patterns []string) []pathMatcher {
 	return out
 }
 
-func compileHostMatchers(hosts []string) []hostMatcher {
+func compileNodeHostMatchers(hosts []string) []nodeHostMatcher {
 	if len(hosts) == 0 {
 		return nil
 	}
-	out := make([]hostMatcher, 0, len(hosts))
+	out := make([]nodeHostMatcher, 0, len(hosts))
 	for _, raw := range hosts {
 		h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
 		if h == "" {
 			continue
 		}
 		if strings.HasPrefix(h, "*.") && len(h) > 2 {
-			out = append(out, hostMatcher{suffix: h[1:]}) // ".example.com"
+			out = append(out, nodeHostMatcher{suffix: h[1:]}) // ".example.com"
 		} else {
-			out = append(out, hostMatcher{exact: h})
+			out = append(out, nodeHostMatcher{exact: h})
 		}
 	}
 	return out
@@ -118,13 +118,13 @@ func BuildRuntimeNodeConfig(payload NodeConfigPayload) *RuntimeNodeConfig {
 	return &RuntimeNodeConfig{
 		ETag:           strings.Trim(strings.TrimSpace(payload.ConfigETag), `"`),
 		Settings:       payload.Config,
-		bypassPaths:    compilePathMatchers(payload.Config.BypassPaths),
-		ignoreLogPaths: compilePathMatchers(payload.Config.IgnoreLogPaths),
-		bypassHosts:    compileHostMatchers(payload.Config.BypassHosts),
+		bypassPaths:    compileNodePathMatchers(payload.Config.BypassPaths),
+		ignoreLogPaths: compileNodePathMatchers(payload.Config.IgnoreLogPaths),
+		bypassHosts:    compileNodeHostMatchers(payload.Config.BypassHosts),
 	}
 }
 
-func matchPathList(matchers []pathMatcher, reqPath string) bool {
+func matchNodePathList(matchers []nodePathMatcher, reqPath string) bool {
 	if len(matchers) == 0 {
 		return false
 	}
@@ -172,7 +172,7 @@ func matchWildcard(pattern, s string) bool {
 	return pi == len(pattern)
 }
 
-func matchHostList(matchers []hostMatcher, host string) bool {
+func matchNodeHostList(matchers []nodeHostMatcher, host string) bool {
 	if len(matchers) == 0 || host == "" {
 		return false
 	}
@@ -194,10 +194,10 @@ func (rc *RuntimeNodeConfig) ShouldBypass(host, reqPath string) bool {
 	if rc == nil {
 		return false
 	}
-	if matchHostList(rc.bypassHosts, host) {
+	if matchNodeHostList(rc.bypassHosts, host) {
 		return true
 	}
-	return matchPathList(rc.bypassPaths, reqPath)
+	return matchNodePathList(rc.bypassPaths, reqPath)
 }
 
 // ShouldIgnoreLog returns true if routine allow logs for this path should be suppressed.
@@ -205,7 +205,7 @@ func (rc *RuntimeNodeConfig) ShouldIgnoreLog(reqPath string) bool {
 	if rc == nil {
 		return false
 	}
-	return matchPathList(rc.ignoreLogPaths, reqPath)
+	return matchNodePathList(rc.ignoreLogPaths, reqPath)
 }
 
 func (a *App) effectiveConfig() EffectiveConfig {

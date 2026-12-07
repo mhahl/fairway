@@ -101,10 +101,8 @@ def test_node_config_validation_merge_and_replace():
         normalize_node_config({"event_batch_max": 2000})
 
 
-def test_wire_sync_config_etag_and_me_config_endpoint(app_ctx):
-    app = app_ctx["app"]
-    db = app_ctx["db"]
-    client = app.test_client()
+def test_wire_sync_config_etag_and_me_config_endpoint(client, fairway_ctx):
+    db = fairway_ctx["db"]
     raw_key = _seed_node(db)
     node_hdrs = {"Authorization": f"Bearer {raw_key}"}
 
@@ -209,10 +207,8 @@ def test_wire_sync_config_etag_and_me_config_endpoint(app_ctx):
     assert r_reset.status_code == 302
 
 
-def test_mgmt_api_and_yaml_engine_configs(app_ctx):
-    app = app_ctx["app"]
-    db = app_ctx["db"]
-    client = app.test_client()
+def test_mgmt_api_and_yaml_engine_configs(client, fairway_ctx):
+    db = fairway_ctx["db"]
     _seed_node(db, node_id="nd_yaml_1", name="edge-yaml-01", raw_key="sk_node_yaml_1")
 
     _, api_tok = create_api_token(db, name="engine-cfg-api", scopes=["*"])
