@@ -1,23 +1,29 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
+{% block topbar_title %}
+<span class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</span>
+{% endblock %}
+
 {% block content %}
 {% set sc = scenario %}
 {% set sm = sc.match or {} %}
+{% set sm_num = (sm.get('numerator') if sm else {}) or {} %}
 <div class="space-y-5" x-data="scenarioBuilder()">
   <!-- Breadcrumb & Header -->
   <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-content/10 pb-3">
     <div class="space-y-1">
-      <div class="flex items-center gap-1.5 text-xs text-base-content/55">
-        <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-primary transition-colors">Rules &amp; Scenarios</a>
-        <span>/</span>
-        <span class="font-mono text-base-content/80">{{ 'New Scenario' if is_new else sc.name }}</span>
-      </div>
+      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/55">
+        <ul>
+          <li><a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-base-content transition-colors">Rules &amp; Scenarios</a></li>
+          <li class="font-mono text-base-content/80">{{ 'New Scenario' if is_new else sc.name }}</li>
+        </ul>
+      </nav>
       <div class="flex flex-wrap items-center gap-2">
         <h1 class="text-lg font-semibold tracking-tight">{{ 'Create Behavioral Scenario' if is_new else sc.name }}</h1>
         {% if not is_new %}
           {% if sc.origin == 'custom' %}
-          <span class="badge badge-xs badge-soft badge-primary">Custom</span>
+          <span class="badge badge-xs badge-ghost">Custom</span>
           {% else %}
           <span class="badge badge-xs badge-ghost">Built-in · {{ sc.pack_label }}</span>
           {% if sc.is_modified %}
@@ -32,11 +38,11 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div role="tablist" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
-        <button type="button" role="tab" @click="setMode('form')" class="tab text-xs font-medium" :class="mode === 'form' ? 'tab-active bg-primary text-primary-content' : 'text-base-content/65'">
+      <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
+        <button type="button" role="tab" :aria-selected="mode === 'form'" @click="setMode('form')" class="tab text-xs font-medium" :class="mode === 'form' ? 'tab-active' : 'text-base-content/65'">
           {{ 'Guided Wizard' if is_new else 'Visual Builder' }}
         </button>
-        <button type="button" role="tab" @click="setMode('yaml')" class="tab text-xs font-mono font-medium" :class="mode === 'yaml' ? 'tab-active bg-primary text-primary-content' : 'text-base-content/65'">
+        <button type="button" role="tab" :aria-selected="mode === 'yaml'" @click="setMode('yaml')" class="tab text-xs font-mono font-medium" :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/65'">
           YAML
         </button>
       </div>
@@ -70,21 +76,21 @@
   </div>
 
   {% if error_notice %}
-  <div class="alert alert-error alert-soft text-xs py-2.5 flex items-center gap-2">
+  <div role="alert" class="alert alert-error alert-soft text-xs py-2.5 flex items-center gap-2">
     {{ icon('alert', 'w-4 h-4 shrink-0') }}
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div class="alert alert-success alert-soft text-xs py-2.5 flex items-center gap-2">
+  <div role="status" class="alert alert-success alert-soft text-xs py-2.5 flex items-center gap-2">
     {{ icon('check', 'w-4 h-4 shrink-0') }}
     <span>{{ 'Reset built-in scenario to default.' if saved_notice == 'reset' else 'Scenario saved and synced to the behavioral engine.' }}</span>
   </div>
   {% endif %}
 
   <!-- Client-side validation banner -->
-  <div x-show="validationError" x-cloak class="alert alert-warning alert-soft text-xs py-2.5 flex items-center justify-between gap-2">
+  <div x-show="validationError" x-cloak role="alert" class="alert alert-warning alert-soft text-xs py-2.5 flex items-center justify-between gap-2">
     <span x-text="validationError"></span>
-    <button type="button" @click="validationError = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5') }}</button>
+    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5') }}</button>
   </div>
 
   <!-- Modern Wizard Progress Stepper (Create Mode) -->
@@ -101,12 +107,12 @@
         <button
           type="button"
           @click="goToStep({{ num }})"
-          class="w-full text-left px-3 py-2 rounded-lg border transition-all flex items-center gap-2.5 cursor-pointer"
-          :class="step === {{ num }} ? 'bg-primary/10 border-primary/50 text-base-content shadow-xs' : (step > {{ num }} ? 'bg-base-200/50 border-success/30 text-base-content/85 hover:border-base-content/25' : 'bg-base-200/30 border-base-content/10 text-base-content/60 hover:border-base-content/25')"
+          class="w-full text-left px-3 py-2 rounded-lg border transition-colors flex items-center gap-2.5 cursor-pointer"
+          :class="step === {{ num }} ? 'bg-base-200 border-primary/50 text-base-content shadow-xs' : (step > {{ num }} ? 'bg-base-200/50 border-success/30 text-base-content/85 hover:border-base-content/25' : 'bg-base-200/30 border-base-content/10 text-base-content/60 hover:border-base-content/25')"
         >
           <span
             class="w-6 h-6 rounded-full text-xs font-semibold font-mono flex items-center justify-center shrink-0 transition-colors"
-            :class="step === {{ num }} ? 'bg-primary text-primary-content' : (step > {{ num }} ? 'bg-success/20 text-success border border-success/35' : 'bg-base-300 text-base-content/60')"
+            :class="step === {{ num }} ? 'bg-neutral text-neutral-content' : (step > {{ num }} ? 'bg-success/20 text-success border border-success/35' : 'bg-base-300 text-base-content/60')"
             x-text="step > {{ num }} ? '✓' : '{{ num }}'"
           ></span>
           <span class="min-w-0">
@@ -158,17 +164,17 @@
             <button
               type="button"
               @click="applyTemplate('{{ tpl_id }}')"
-              class="group p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-3"
-              :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-primary/10 border-primary shadow-sm' : 'bg-base-200/40 border-base-content/10 hover:border-primary/50 hover:bg-base-200/70'"
+              class="group p-4 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
+              :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-200 border-primary shadow-sm' : 'bg-base-200/40 border-base-content/10 hover:border-base-content/30 hover:bg-base-200/70'"
             >
               <div class="space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-base-content group-hover:text-primary transition-colors">{{ tpl_title }}</span>
+                  <span class="text-xs font-semibold text-base-content transition-colors">{{ tpl_title }}</span>
                   <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono">{{ tpl_badge }}</span>
                 </div>
                 <p class="text-[11px] text-base-content/60 leading-relaxed">{{ tpl_desc }}</p>
               </div>
-              <div class="text-[11px] font-medium text-primary flex items-center gap-1">
+              <div class="text-[11px] font-medium text-base-content/75 group-hover:text-base-content flex items-center gap-1">
                 <span>Use template</span>
                 {{ icon('arrow-right', 'w-3 h-3') }}
               </div>
@@ -182,7 +188,7 @@
         <section x-show="!isNew || step === 2" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="badge badge-xs badge-primary font-mono">{{ '2' if is_new else '1' }}</span>
+              <span class="badge badge-xs badge-ghost font-mono">{{ '2' if is_new else '1' }}</span>
               <h2 class="text-sm font-semibold">Detection Logic</h2>
             </div>
             <span class="text-[11px] text-base-content/50">Evaluated across sliding time windows</span>
@@ -191,7 +197,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div class="sm:col-span-2">
               <label for="sc-name" class="text-base-content/70 font-medium">Scenario Name <span class="text-error">*</span></label>
-              <input id="sc-name" type="text" name="name" x-model="name" required placeholder="e.g. API 404 Scanner Detection" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 focus:border-primary">
+              <input id="sc-name" type="text" name="name" x-model="name" required placeholder="e.g. API 404 Scanner Detection" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
             </div>
             <div>
               <label for="sc-category" class="text-base-content/70 font-medium">Category</label>
@@ -249,7 +255,7 @@
                     type="button"
                     @click="windowSec = {{ sec }}"
                     class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
-                    :class="Number(windowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                    :class="Number(windowSec) === {{ sec }} ? 'bg-neutral text-neutral-content border-neutral' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-base-content/35'"
                   >{{ lbl }}</button>
                   {% endfor %}
                 </div>
@@ -268,21 +274,65 @@
             </div>
           </div>
 
-          <!-- Custom matcher fields -->
-          <div x-show="kind === 'custom'" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-base-content/10">
-            <div>
-              <label class="text-base-content/65 font-medium">Match HTTP Statuses</label>
-              <input type="text" name="match_statuses" x-model="matchStatuses" placeholder="404, 429, 5xx" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <!-- Declarative Event Match Filters (custom kind, ratio metric, or optional filters) -->
+          <details class="rounded-lg border border-base-content/10 bg-base-200/35" :open="kind === 'custom' || metric === 'ratio' || hasMatchFilters">
+            <summary class="px-3.5 py-2.5 cursor-pointer text-xs font-medium text-base-content/80 flex items-center justify-between">
+              <span>Declarative Event Match Filters (Status, Regex, UA, Latency, Ratio)</span>
+              <span class="badge badge-xs badge-ghost font-mono">Optional</span>
+            </summary>
+            <div class="p-3.5 pt-2 border-t border-base-content/10 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label for="sc-match-statuses" class="text-base-content/65 font-medium">Match HTTP Statuses</label>
+                  <input id="sc-match-statuses" type="text" name="match_statuses" x-model="matchStatuses" placeholder="404, 429, 5xx" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-path-regex" class="text-base-content/65 font-medium">Match Path Regex (RE2)</label>
+                  <input id="sc-match-path-regex" type="text" name="match_path_regex" x-model="matchPathRegex" placeholder="^/api/v1/.*" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-min-latency" class="text-base-content/65 font-medium">Min Latency (ms)</label>
+                  <input id="sc-match-min-latency" type="number" name="match_min_latency_ms" x-model="matchMinLatency" min="0" placeholder="1500" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="sc-match-query-regex" class="text-base-content/65 font-medium">Query Regex (RE2)</label>
+                  <input id="sc-match-query-regex" type="text" name="match_query_regex" x-model="matchQueryRegex" placeholder="(?i)(page|offset|id)=" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-event-actions" class="text-base-content/65 font-medium">Edge Event Actions</label>
+                  <input id="sc-match-event-actions" type="text" name="match_event_actions" x-model="matchEventActions" placeholder="allow, blocked, challenge_failed" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-ua-patterns" class="text-base-content/65 font-medium">UA Substrings (use &lt;empty&gt; for blank)</label>
+                  <input id="sc-match-ua-patterns" type="text" name="match_ua_patterns" x-model="matchUaPatterns" placeholder="python-requests, <empty>" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-exclude-ua" class="text-base-content/65 font-medium">Exclude UA Substrings</label>
+                  <input id="sc-match-exclude-ua" type="text" name="match_exclude_ua_patterns" x-model="matchExcludeUaPatterns" placeholder="Googlebot, Uptime-Kuma" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="sc-match-rule-ids" class="text-base-content/65 font-medium">Triggering URL Rule IDs</label>
+                  <input id="sc-match-rule-ids" type="text" name="match_rule_ids" x-model="matchRuleIds" placeholder="rule_api_suspect" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+              </div>
+              <div x-show="metric === 'ratio'" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-info/10 border border-info/25">
+                <div>
+                  <label for="sc-match-ratio-threshold" class="font-medium text-info">Ratio Threshold (0.01–1.0)</label>
+                  <input id="sc-match-ratio-threshold" type="text" name="match_ratio_threshold" x-model="matchRatioThreshold" placeholder="0.85" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-num-statuses" class="font-medium text-info">Numerator Statuses</label>
+                  <input id="sc-match-num-statuses" type="text" name="match_num_statuses" x-model="matchNumStatuses" placeholder="404" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+                <div>
+                  <label for="sc-match-num-paths" class="font-medium text-info">Numerator Path Prefixes</label>
+                  <input id="sc-match-num-paths" type="text" name="match_num_include_paths" x-model="matchNumIncludePaths" placeholder="/login" class="input input-sm w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+                </div>
+              </div>
             </div>
-            <div>
-              <label class="text-base-content/65 font-medium">Match Path Regex (RE2)</label>
-              <input type="text" name="match_path_regex" x-model="matchPathRegex" placeholder="^/api/v1/.*" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label class="text-base-content/65 font-medium">Min Latency (ms)</label>
-              <input type="number" name="match_min_latency_ms" x-model="matchMinLatency" min="0" placeholder="1500" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-          </div>
+          </details>
 
           {% if is_new %}
           <div class="flex items-center justify-between pt-3 border-t border-base-content/10">
@@ -305,24 +355,48 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label class="text-base-content/65 font-medium">Include Hosts</label>
-              <input type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-include-hosts" class="text-base-content/65 font-medium">Include Hosts</label>
+              <input id="sc-include-hosts" type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/65 font-medium">Exclude Hosts</label>
-              <input type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="internal.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-exclude-hosts" class="text-base-content/65 font-medium">Exclude Hosts</label>
+              <input id="sc-exclude-hosts" type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="internal.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div>
-              <label class="text-base-content/65 font-medium">Include Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
-              <textarea name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
+              <label for="sc-include-paths" class="text-base-content/65 font-medium">Include Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
+              <textarea id="sc-include-paths" name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
             </div>
             <div>
-              <label class="text-base-content/65 font-medium">Exclude Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
-              <textarea name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/healthz" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
+              <label for="sc-exclude-paths" class="text-base-content/65 font-medium">Exclude Paths <span class="font-normal text-base-content/45">(one per line)</span></label>
+              <textarea id="sc-exclude-paths" name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/healthz" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
             </div>
             <div class="sm:col-span-2">
-              <label class="text-base-content/65 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional)</span></label>
-              <input type="text" name="methods" x-model="methods" placeholder="POST, GET" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-methods" class="text-base-content/65 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional)</span></label>
+              <input id="sc-methods" type="text" name="methods" x-model="methods" placeholder="POST, GET" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-include-countries" class="text-base-content/65 font-medium">Include Countries (ISO-2)</label>
+              <input id="sc-include-countries" type="text" name="include_countries" x-model="includeCountries" placeholder="RU, CN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-exclude-countries" class="text-base-content/65 font-medium">Exclude Countries</label>
+              <input id="sc-exclude-countries" type="text" name="exclude_countries" x-model="excludeCountries" placeholder="AU, US" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-include-asns" class="text-base-content/65 font-medium">Include ASNs</label>
+              <input id="sc-include-asns" type="text" name="include_asns" x-model="includeAsns" placeholder="AS14061" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-exclude-asns" class="text-base-content/65 font-medium">Exclude ASNs</label>
+              <input id="sc-exclude-asns" type="text" name="exclude_asns" x-model="excludeAsns" placeholder="AS13335" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-include-cidrs" class="text-base-content/65 font-medium">Include Source CIDRs</label>
+              <textarea id="sc-include-cidrs" name="include_cidrs" x-model="includeCidrs" rows="2" placeholder="198.51.100.0/24" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
+            </div>
+            <div>
+              <label for="sc-exclude-cidrs" class="text-base-content/65 font-medium">Exclude Source CIDRs</label>
+              <textarea id="sc-exclude-cidrs" name="exclude_cidrs" x-model="excludeCidrs" rows="2" placeholder="203.0.113.0/24" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
             </div>
           </div>
 
@@ -337,7 +411,7 @@
         <!-- STEP 4: Response & Cooldown -->
         <section x-show="!isNew || step === 4" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
           <div class="flex items-center gap-2">
-            <span class="badge badge-xs badge-primary font-mono">{{ '4' if is_new else '3' }}</span>
+            <span class="badge badge-xs badge-ghost font-mono">{{ '4' if is_new else '3' }}</span>
             <h2 class="text-sm font-semibold">Response &amp; Safety</h2>
           </div>
 
@@ -349,19 +423,19 @@
               ('log_only', 'Log Only', 'Generate alerts without blocking traffic', 'border-warning/60 bg-warning/10'),
             ] %}
             <label
-              class="p-3 rounded-xl border cursor-pointer transition-all flex flex-col gap-1"
+              class="p-3 rounded-xl border cursor-pointer transition-colors flex flex-col gap-1"
               :class="action === '{{ act_val }}' ? '{{ act_ring }} shadow-xs' : 'bg-base-200/40 border-base-content/10 hover:border-base-content/25'"
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
-                <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs radio-primary">
+                <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs">
               </div>
               <span class="text-[11px] text-base-content/60 leading-snug">{{ act_desc }}</span>
             </label>
             {% endfor %}
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <div class="flex items-center justify-between gap-1">
                 <label for="sc-ban-dur" class="text-base-content/70 font-medium">Decision Duration (sec)</label>
@@ -371,7 +445,7 @@
                     type="button"
                     @click="banDurationSec = {{ sec }}"
                     class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
-                    :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-primary/40'"
+                    :class="Number(banDurationSec) === {{ sec }} ? 'bg-neutral text-neutral-content border-neutral' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-base-content/35'"
                   >{{ lbl }}</button>
                   {% endfor %}
                 </div>
@@ -380,12 +454,25 @@
             </div>
 
             <div x-show="action === 'challenge'" x-cloak>
-              <label class="text-base-content/70 font-medium">PoW Difficulty <span class="font-normal text-base-content/45">(0 = global default)</span></label>
-              <input type="number" name="challenge_difficulty" x-model="challengeDifficulty" min="0" max="8" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-challenge-difficulty" class="text-base-content/70 font-medium">PoW Difficulty <span class="font-normal text-base-content/45">(0 = global default)</span></label>
+              <input id="sc-challenge-difficulty" type="number" name="challenge_difficulty" x-model="challengeDifficulty" min="0" max="8" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
             </div>
             <div x-show="action !== 'challenge'">
-              <label class="text-base-content/70 font-medium">Cooldown (sec) <span class="font-normal text-base-content/45">(0 = none)</span></label>
-              <input type="number" name="cooldown_sec" x-model.number="cooldownSec" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+              <label for="sc-cooldown-sec" class="text-base-content/70 font-medium">Cooldown (sec) <span class="font-normal text-base-content/45">(0 = none)</span></label>
+              <input id="sc-cooldown-sec" type="number" name="cooldown_sec" x-model.number="cooldownSec" min="0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="sc-expires-in" class="text-base-content/70 font-medium">Auto-Expire</label>
+              <select id="sc-expires-in" name="expires_in_sec" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+                {% if not is_new and sc.expires_at %}
+                <option value="keep" selected>Keep current TTL ({{ sc.expires_at|fmt_ttl }})</option>
+                {% endif %}
+                <option value="0" {{ 'selected' if is_new or not sc.expires_at }}>Never expires</option>
+                <option value="3600">In 1 hour</option>
+                <option value="21600">In 6 hours</option>
+                <option value="86400">In 24 hours</option>
+                <option value="604800">In 7 days</option>
+              </select>
             </div>
           </div>
 
@@ -420,7 +507,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
         <div class="text-xs text-base-content/60">Edit this scenario directly as a <code class="font-mono">FairwayScenario</code> YAML manifest.</div>
-        <textarea id="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" name="yaml_text" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ scenario_yaml }}</textarea>
+        <textarea id="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" name="yaml_text" aria-label="Scenario YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ scenario_yaml }}</textarea>
         <div class="flex justify-end gap-2">
           <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm btn-ghost">Cancel</a>
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
@@ -441,7 +528,7 @@
         </div>
         <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
         <div class="flex flex-wrap gap-1.5 text-[10px]">
-          <span class="badge badge-xs badge-soft badge-primary font-mono" x-text="kind"></span>
+          <span class="badge badge-xs badge-ghost font-mono" x-text="kind"></span>
           <span class="badge badge-xs badge-ghost font-mono" x-text="'by:' + groupBy"></span>
           <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-Run</span>
         </div>
@@ -451,7 +538,7 @@
       <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-3">
         <div class="flex items-center justify-between">
           <div class="text-xs font-semibold">24h Scenario Alerts</div>
-          <a href="{{ url_for('ui.alerts', q=sc.id) }}" class="text-[11px] text-primary hover:underline">All alerts &rarr;</a>
+          <a href="{{ url_for('ui.alerts', q=sc.id) }}" class="link link-hover text-[11px] text-base-content/75">All alerts &rarr;</a>
         </div>
         <div class="p-2.5 rounded-lg bg-base-200/60 border border-base-content/10">
           <div class="text-[10px] text-base-content/50 uppercase">Triggered (24h)</div>
@@ -479,6 +566,7 @@
 {% block scripts %}
 {% set sc = scenario %}
 {% set sm = sc.match or {} %}
+{% set sm_num = (sm.get('numerator') if sm else {}) or {} %}
 <script>
 const __fairwayScenarioInit = {{ {
   'isNew': is_new,
@@ -502,9 +590,24 @@ const __fairwayScenarioInit = {{ {
   'includePaths': sc.include_paths|join('\n'),
   'excludePaths': sc.exclude_paths|join('\n'),
   'methods': sc.methods|join(', '),
+  'includeCountries': (sc.include_countries or [])|join(', '),
+  'excludeCountries': (sc.exclude_countries or [])|join(', '),
+  'includeAsns': (sc.include_asns or [])|join(', '),
+  'excludeAsns': (sc.exclude_asns or [])|join(', '),
+  'includeCidrs': (sc.include_cidrs or [])|join('\n'),
+  'excludeCidrs': (sc.exclude_cidrs or [])|join('\n'),
   'matchStatuses': (sm.get('statuses') or [])|join(', '),
   'matchPathRegex': sm.get('path_regex') or '',
+  'matchQueryRegex': sm.get('query_regex') or '',
+  'matchUaPatterns': (sm.get('ua_patterns') or [])|join(', '),
+  'matchExcludeUaPatterns': (sm.get('exclude_ua_patterns') or [])|join(', '),
+  'matchEventActions': (sm.get('event_actions') or [])|join(', '),
+  'matchRuleIds': (sm.get('rule_ids') or [])|join(', '),
   'matchMinLatency': sm.get('min_latency_ms') or '',
+  'matchRatioThreshold': sm.get('ratio_threshold') or '0.85',
+  'matchNumStatuses': (sm_num.get('statuses') or [])|join(', '),
+  'matchNumIncludePaths': (sm_num.get('include_paths') or [])|join(', '),
+  'hasMatchFilters': (true if sm else false),
   'mode': editor_mode,
 }|tojson }};
 
@@ -572,17 +675,13 @@ function scenarioBuilder() {
 
     confirmFormSubmit(formEl, title, message, confirmText, variant) {
       if (!formEl) return;
-      if (typeof window.fairwayConfirm === 'function') {
-        window.fairwayConfirm({
-          title: title,
-          message: message,
-          confirmText: confirmText,
-          variant: variant,
-          onConfirm: () => formEl.submit(),
-        });
-      } else if (window.confirm(message)) {
-        formEl.submit();
-      }
+      window.fairwayConfirm({
+        title: title,
+        message: message,
+        confirmText: confirmText,
+        variant: variant,
+        onConfirm: () => formEl.submit(),
+      });
     },
 
     humanActionLabel() {

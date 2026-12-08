@@ -31,7 +31,7 @@
             <span class="badge badge-xs badge-soft badge-success font-mono">allow</span>
             {% endif %}
           </td>
-          <td class="text-xs text-base-content/75">{{ a.note or '-' }}</td>
+          <td class="text-xs text-base-content/75 max-w-[280px] truncate" title="{{ a.note or '' }}">{{ a.note or '-' }}</td>
           <td class="text-right whitespace-nowrap">
             <button
               type="button"

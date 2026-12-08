@@ -12,13 +12,13 @@
   <!-- Header Actions & Unified 3-Tab Bar -->
   <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
     <div role="tablist" class="tabs tabs-border">
-      <a role="tab" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'url_rules' else 'text-base-content/65' }}">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'url_rules' else 'false' }}" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'url_rules' else 'text-base-content/65' }}">
         URL Rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
       </a>
-      <a role="tab" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'scenarios' else 'text-base-content/65' }}">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'scenarios' else 'false' }}" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'scenarios' else 'text-base-content/65' }}">
         Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
       </a>
-      <a role="tab" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/65' }}">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/65' }}">
         YAML Editor
       </a>
     </div>
@@ -103,7 +103,7 @@
               <label for="rule-test-ua" class="text-[11px] uppercase tracking-wider text-base-content/50">User-Agent</label>
               <input id="rule-test-ua" type="text" name="ua" value="Mozilla/5.0" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">
             </div>
-            <button type="submit" class="btn btn-sm btn-primary self-end">Test</button>
+            <button type="submit" class="btn btn-sm btn-neutral self-end">Test</button>
           </div>
         </div>
 
@@ -114,12 +114,12 @@
         </div>
 
         <div x-show="showHeaderTest" x-cloak class="space-y-3">
-          <div class="grid grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label for="rule-test-hdr-name" class="text-[11px] uppercase tracking-wider text-base-content/50">Header Name</label>
               <input id="rule-test-hdr-name" type="text" name="header_name" placeholder="Referer" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">
             </div>
-            <div class="col-span-2">
+            <div class="sm:col-span-2">
               <label for="rule-test-hdr-val" class="text-[11px] uppercase tracking-wider text-base-content/50">Header Value</label>
               <input id="rule-test-hdr-val" type="text" name="header_value" placeholder="${jndi:ldap://evil.example/a}" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">
             </div>
@@ -234,7 +234,7 @@
         x-show="filtersOpen"
         x-cloak
         x-transition.opacity.duration.100ms
-        class="absolute right-0 mt-2 w-72 bg-base-100 border border-base-content/15 rounded-xl shadow-2xl p-3.5 space-y-3 z-40 text-xs"
+        class="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-base-100 border border-base-content/15 rounded-xl shadow-2xl p-3.5 space-y-3 z-40 text-xs"
       >
         <div class="flex items-center justify-between border-b border-base-content/10 pb-2">
           <span class="font-semibold text-base-content">Filter &amp; Sort</span>
@@ -295,18 +295,22 @@
 
     <!-- View Mode (Grouped / Flat) -->
     <div class="flex items-center gap-1.5 shrink-0">
-      <div class="join border border-base-content/10 rounded-lg bg-base-200/70 p-0.5 text-[11px]">
+      <div role="tablist" aria-label="View mode" class="tabs tabs-box tabs-xs bg-base-200 border border-base-content/10">
         <button
           type="button"
+          role="tab"
+          :aria-selected="viewMode === 'grouped'"
           @click="setView('grouped')"
-          class="px-2 py-1 rounded-md font-medium transition-colors"
-          :class="viewMode === 'grouped' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+          class="tab text-[11px] font-medium"
+          :class="viewMode === 'grouped' ? 'tab-active' : 'text-base-content/65'"
         >Grouped</button>
         <button
           type="button"
+          role="tab"
+          :aria-selected="viewMode === 'flat'"
           @click="setView('flat')"
-          class="px-2 py-1 rounded-md font-medium transition-colors"
-          :class="viewMode === 'flat' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'"
+          class="tab text-[11px] font-medium"
+          :class="viewMode === 'flat' ? 'tab-active' : 'text-base-content/65'"
         >Flat</button>
       </div>
       <div x-show="viewMode === 'grouped'" class="hidden xl:flex items-center gap-0.5 text-[11px]">
@@ -391,12 +395,13 @@
     x-show="selectedRuleCount > 0"
     x-cloak
     x-transition.opacity.duration.150ms
-    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] transition-[left] duration-200"
+    :class="collapsed ? 'lg:left-[calc(50%+2rem)]' : 'lg:left-[calc(50%+8rem)]'"
     role="region"
     aria-label="Bulk URL rule actions"
   >
-    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
-      <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedRuleCount + (selectedRuleCount === 1 ? ' rule' : ' rules')"></span>
+    <div class="bg-base-100/95 backdrop-blur-md border border-base-content/15 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+      <span class="badge badge-sm badge-neutral font-mono tabular-nums" x-text="selectedRuleCount + (selectedRuleCount === 1 ? ' rule' : ' rules')"></span>
 
       <div class="flex items-center gap-1">
         <button type="button" :disabled="bulkBusy" @click="runBulk('enable')" class="btn btn-xs btn-success btn-soft">Enable</button>
@@ -738,17 +743,13 @@
             values: this._filterValues(),
           });
         };
-        if (typeof window.fairwayConfirm === 'function') {
-          window.fairwayConfirm({
-            title: 'Reset to Default',
-            message: "Reset built-in rule '" + name + "' to its default configuration?",
-            confirmText: 'Reset',
-            variant: 'warning',
-            onConfirm: doReset,
-          });
-        } else if (window.confirm("Reset built-in rule '" + name + "' to its default configuration?")) {
-          doReset();
-        }
+        window.fairwayConfirm({
+          title: 'Reset to Default',
+          message: "Reset built-in rule '" + name + "' to its default configuration?",
+          confirmText: 'Reset',
+          variant: 'warning',
+          onConfirm: doReset,
+        });
       },
 
       deleteMenuRule() {
@@ -762,17 +763,13 @@
             values: this._filterValues(),
           });
         };
-        if (typeof window.fairwayConfirm === 'function') {
-          window.fairwayConfirm({
-            title: 'Delete URL Rule',
-            message: "Delete URL rule '" + name + "' permanently?",
-            confirmText: 'Delete',
-            variant: 'error',
-            onConfirm: doDelete,
-          });
-        } else if (window.confirm("Delete URL rule '" + name + "'?")) {
-          doDelete();
-        }
+        window.fairwayConfirm({
+          title: 'Delete URL Rule',
+          message: "Delete URL rule '" + name + "' permanently?",
+          confirmText: 'Delete',
+          variant: 'error',
+          onConfirm: doDelete,
+        });
       },
 
       runBulk(op) {
@@ -810,17 +807,14 @@
         };
         if (op === 'delete') {
           const msg = 'Delete ' + ids.length + ' selected URL ' + (ids.length === 1 ? 'rule' : 'rules') + ' permanently?';
-          if (typeof window.fairwayConfirm === 'function') {
-            window.fairwayConfirm({
-              title: 'Delete Selected Rules',
-              message: msg,
-              confirmText: 'Delete',
-              variant: 'error',
-              onConfirm: executeBulk,
-            });
-            return;
-          }
-          if (!window.confirm(msg)) return;
+          window.fairwayConfirm({
+            title: 'Delete Selected Rules',
+            message: msg,
+            confirmText: 'Delete',
+            variant: 'error',
+            onConfirm: executeBulk,
+          });
+          return;
         }
         executeBulk();
       },

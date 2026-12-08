@@ -2,7 +2,7 @@
 {% from 'partials/_pagination.html' import render_pagination %}
 <div class="space-y-3">
   {% if created_token_secret %}
-  <div class="p-4 rounded-xl bg-success/15 border border-success/30 space-y-2 text-xs">
+  <div role="status" class="p-4 rounded-xl bg-success/15 border border-success/30 space-y-2 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="font-semibold text-success">New API token "{{ created_token_name }}" created. Copy it now!</span>
       <span class="text-[11px] text-base-content/65">This secret will not be shown again.</span>
@@ -56,7 +56,7 @@
             <td>
               <div class="flex flex-wrap gap-1">
                 {% for sc in t.scopes %}
-                <span class="badge badge-xs {{ 'badge-soft badge-primary' if sc == '*' else 'badge-ghost' }} font-mono">{{ 'full (*)' if sc == '*' else sc }}</span>
+                <span class="badge badge-xs badge-ghost font-mono">{{ 'full (*)' if sc == '*' else sc }}</span>
                 {% endfor %}
               </div>
             </td>

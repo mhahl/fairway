@@ -234,7 +234,7 @@ function enhanceTextarea(textarea) {
   const wrapComp = new Compartment();
 
   const shell = document.createElement('div');
-  shell.className = 'fw-yaml-editor rounded-lg border border-base-content/10 overflow-hidden bg-base-300';
+  shell.className = 'fw-yaml-editor rounded-lg border border-base-content/10 focus-within:border-primary transition-colors overflow-hidden bg-base-300';
 
   const host = document.createElement('div');
   host.className = 'fw-yaml-cm-host';
@@ -258,6 +258,7 @@ function enhanceTextarea(textarea) {
   wrapBtn.type = 'button';
   wrapBtn.className = 'hover:text-base-content cursor-pointer';
   wrapBtn.title = 'Toggle line wrapping (Alt+Z)';
+  wrapBtn.setAttribute('aria-label', 'Toggle line wrapping');
   wrapBtn.textContent = 'Scroll';
 
   leftGroup.appendChild(cursorEl);
@@ -274,6 +275,7 @@ function enhanceTextarea(textarea) {
   const lintBtn = document.createElement('button');
   lintBtn.type = 'button';
   lintBtn.className = 'inline-flex items-center gap-1.5 text-success/85';
+  lintBtn.setAttribute('aria-label', 'YAML syntax status');
   lintBtn.textContent = 'Valid YAML';
 
   rightGroup.appendChild(hintEl);

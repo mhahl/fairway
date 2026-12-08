@@ -4766,44 +4766,6 @@ def edit_scenario_page(scenario_id: str):
     )
 
 
-@ui_bp.get("/partials/rules/url/<rule_id>/edit")
-def partial_edit_url_rule_modal(rule_id: str):
-    ctx = _ctx()
-    with ctx["db"].fairway_session() as session:
-        row_obj = session.get(URLRule, rule_id)
-        rule = _model_dict(row_obj) if row_obj is not None else None
-    if rule is None:
-        return Response("Rule not found", status=404)
-    rule_yaml = dump_url_rule_yaml(rule)
-    rule["header_name"] = rule.get("header_name") or ""
-    rule["negate"] = bool(rule.get("negate"))
-    rule["patterns"] = json.loads(rule["patterns_json"] or "[]")
-    rule["methods"] = json.loads(rule.get("methods_json") or "[]")
-    rule["include_hosts"] = json.loads(rule.get("include_hosts_json") or "[]")
-    rule["exclude_hosts"] = json.loads(rule["exclude_hosts_json"] or "[]")
-    rule["include_paths"] = json.loads(rule.get("include_paths_json") or "[]")
-    rule["exclude_paths"] = json.loads(rule.get("exclude_paths_json") or "[]")
-    rule["include_countries"] = json.loads(rule.get("include_countries_json") or "[]")
-    rule["exclude_countries"] = json.loads(rule.get("exclude_countries_json") or "[]")
-    rule["include_asns"] = json.loads(rule.get("include_asns_json") or "[]")
-    rule["exclude_asns"] = json.loads(rule.get("exclude_asns_json") or "[]")
-    rule["include_cidrs"] = json.loads(rule.get("include_cidrs_json") or "[]")
-    rule["exclude_cidrs"] = json.loads(rule.get("exclude_cidrs_json") or "[]")
-    rule["block_status"] = int(rule.get("block_status") or 0)
-    rule["rate_limit_requests"] = int(rule.get("rate_limit_requests") or 0)
-    rule["rate_limit_window_sec"] = int(rule.get("rate_limit_window_sec") or 0)
-    rule["expires_at"] = int(rule.get("expires_at") or 0)
-    mode = request.args.get("mode", "form")
-    if mode not in ("form", "yaml"):
-        mode = "form"
-    return render_template(
-        "partials/url_rule_modal.html",
-        rule=rule,
-        rule_yaml=rule_yaml,
-        initial_mode=mode,
-    )
-
-
 @ui_bp.post("/rules/url/yaml")
 def create_url_rule_yaml():
     ctx = _ctx()
@@ -5293,60 +5255,6 @@ def bulk_url_rules_action():
         msg,
         "success",
         **_query_rules(tab_override="url_rules", read_form_filters=True),
-    )
-
-
-@ui_bp.get("/partials/rules/scenarios/new")
-def partial_new_scenario_modal():
-    mode = request.args.get("mode", "form")
-    if mode not in ("form", "yaml"):
-        mode = "form"
-    return render_template(
-        "partials/scenario_modal.html",
-        sc=None,
-        scenario_yaml=STARTER_SCENARIO_YAML,
-        initial_mode=mode,
-    )
-
-
-@ui_bp.get("/partials/rules/scenarios/<scenario_id>/edit")
-def partial_edit_scenario_modal(scenario_id: str):
-    ctx = _ctx()
-    with ctx["db"].fairway_session() as session:
-        row_obj = session.get(Scenario, scenario_id)
-        sc = _model_dict(row_obj) if row_obj is not None else None
-    if sc is None:
-        return Response("Scenario not found", status=404)
-    scenario_yaml = dump_scenario_yaml(sc)
-    sc["category"] = sc.get("category") or "behavioral"
-    sc["group_by"] = sc.get("group_by") or "ip"
-    dist_p = bool(sc.get("distinct_paths"))
-    sc_metric = (sc.get("metric") or "count").strip().lower()
-    if dist_p and sc_metric == "count":
-        sc_metric = "distinct_paths"
-    sc["metric"] = sc_metric
-    sc["match"] = json.loads(sc.get("match_json") or "{}")
-    sc["methods"] = json.loads(sc.get("methods_json") or "[]")
-    sc["include_hosts"] = json.loads(sc.get("include_hosts_json") or "[]")
-    sc["exclude_hosts"] = json.loads(sc.get("exclude_hosts_json") or "[]")
-    sc["include_paths"] = json.loads(sc.get("include_paths_json") or "[]")
-    sc["exclude_paths"] = json.loads(sc.get("exclude_paths_json") or "[]")
-    sc["include_countries"] = json.loads(sc.get("include_countries_json") or "[]")
-    sc["exclude_countries"] = json.loads(sc.get("exclude_countries_json") or "[]")
-    sc["include_asns"] = json.loads(sc.get("include_asns_json") or "[]")
-    sc["exclude_asns"] = json.loads(sc.get("exclude_asns_json") or "[]")
-    sc["include_cidrs"] = json.loads(sc.get("include_cidrs_json") or "[]")
-    sc["exclude_cidrs"] = json.loads(sc.get("exclude_cidrs_json") or "[]")
-    sc["cooldown_sec"] = int(sc.get("cooldown_sec") or 0)
-    sc["expires_at"] = int(sc.get("expires_at") or 0)
-    mode = request.args.get("mode", "form")
-    if mode not in ("form", "yaml"):
-        mode = "form"
-    return render_template(
-        "partials/scenario_modal.html",
-        sc=sc,
-        scenario_yaml=scenario_yaml,
-        initial_mode=mode,
     )
 
 

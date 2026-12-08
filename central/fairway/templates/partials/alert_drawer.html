@@ -1,11 +1,31 @@
 {% from 'partials/_icons.html' import icon %}
 <div
-  class="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs"
-  x-data="{ open: true }"
+  class="fixed inset-0 z-50 flex justify-end bg-neutral/60 backdrop-blur-xs"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="alert-drawer-title"
+  x-data="{
+    open: true,
+    prevFocus: null,
+    init() {
+      this.prevFocus = document.activeElement;
+      this.$nextTick(() => { if (this.$refs.closeBtn) this.$refs.closeBtn.focus(); });
+    },
+    closeDrawer() {
+      this.open = false;
+      var slot = document.getElementById('fairway-slide-drawer');
+      if (slot) slot.innerHTML = '';
+      if (this.prevFocus && typeof this.prevFocus.focus === 'function') this.prevFocus.focus();
+    },
+    refreshAlertsList() {
+      var form = document.getElementById('alerts-filter');
+      if (form && window.htmx) window.htmx.trigger(form, 'refreshAlerts');
+    }
+  }"
   x-show="open"
-  @keydown.escape.window="open = false; document.getElementById('fairway-slide-drawer').innerHTML = ''"
+  @keydown.escape.window="closeDrawer()"
 >
-  <div class="flex-1" @click="open = false; document.getElementById('fairway-slide-drawer').innerHTML = ''"></div>
+  <div class="flex-1" @click="closeDrawer()"></div>
 
   <aside class="w-full max-w-xl bg-base-100 border-l border-base-content/10 h-full overflow-y-auto p-6 space-y-6 shadow-2xl">
     <div class="flex items-start justify-between gap-4 border-b border-base-content/10 pb-4">
@@ -13,41 +33,45 @@
         <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Incident Inspector</div>
         <div class="mt-1 flex items-center gap-2">
           <span class="text-lg">{{ alert.country|country_flag }}</span>
-          <h2 class="text-lg font-bold font-mono tabular-nums">{{ alert.ip }}</h2>
+          <h2 id="alert-drawer-title" class="text-lg font-bold font-mono tabular-nums">{{ alert.ip }}</h2>
           <button type="button" data-copy="{{ alert.ip }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
         </div>
         <div class="text-xs text-base-content/55 mt-0.5">{{ alert.asn_org or 'ASN Unknown' }}</div>
       </div>
       <button
         type="button"
-        @click="open = false; document.getElementById('fairway-slide-drawer').innerHTML = ''"
+        x-ref="closeBtn"
+        @click="closeDrawer()"
+        aria-label="Close incident inspector"
         class="btn btn-ghost btn-sm btn-square"
       >{{ icon('x', 'w-4 h-4') }}</button>
     </div>
 
     <!-- Quick Action Toolbar -->
     <div class="flex flex-wrap items-center gap-2">
-      <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" class="inline">
+      <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
         <input type="hidden" name="target" value="{{ alert.ip }}">
         <input type="hidden" name="duration_sec" value="86400">
         <input type="hidden" name="reason" value="Escalated from alert #{{ alert.id }}">
-        <button type="submit" class="btn btn-sm bg-error/15 text-error border border-error/25 hover:bg-error hover:text-error-content">Ban / Extend 24h</button>
+        <button type="submit" class="btn btn-sm btn-error btn-soft">Ban / Extend 24h</button>
       </form>
 
       {% if alert.decision_id %}
       <button
         type="button"
         hx-delete="{{ url_for('ui.delete_decision', decision_id=alert.decision_id, **{'from': 'drawer'}) }}"
+        hx-confirm="Unban {{ alert.ip }} and revoke active decision?"
         hx-swap="none"
+        @htmx:after-request="if($event.detail.successful) refreshAlertsList()"
         class="btn btn-sm btn-ghost border border-base-content/15"
       >Unban</button>
       {% endif %}
 
-      <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" class="inline">
+      <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
         <input type="hidden" name="cidr" value="{{ alert.ip }}">
         <input type="hidden" name="kind" value="allow">
         <input type="hidden" name="note" value="Allowlisted from alert #{{ alert.id }}">
-        <button type="submit" class="btn btn-sm bg-success/15 text-success border border-success/25 hover:bg-success hover:text-success-content">Allowlist IP</button>
+        <button type="submit" class="btn btn-sm btn-success btn-soft">Allowlist IP</button>
       </form>
 
       <a href="{{ url_for('ui.logs', q=alert.ip) }}" class="btn btn-sm btn-ghost border border-base-content/15">View Logs for IP</a>

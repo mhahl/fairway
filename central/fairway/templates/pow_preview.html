@@ -7,6 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>{{ page_title }} · Preview</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<script defer src="{{ url_for('static', filename='vendor/icons.min.js') }}"></script>
 <script>
   (function () {
     try {
@@ -230,6 +231,11 @@
       startSolve();
     }
   })();
+  </script>
+  <script>
+  document.addEventListener("DOMContentLoaded", function () {
+    if (window.FairwayIcons) window.FairwayIcons.render(document);
+  });
   </script>
 </body>
 </html>

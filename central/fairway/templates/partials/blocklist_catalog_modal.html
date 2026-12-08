@@ -1,18 +1,18 @@
 {% from 'partials/_icons.html' import icon %}
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-  @keydown.escape.window="document.getElementById('blocklists-modal-slot').innerHTML = ''"
+<dialog
+  class="modal"
+  aria-labelledby="bl-catalog-modal-title"
+  x-data
+  x-init="$el.showModal()"
+  @close="document.getElementById('blocklists-modal-slot').innerHTML = ''"
 >
-  <div
-    @click.outside="document.getElementById('blocklists-modal-slot').innerHTML = ''"
-    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
-  >
+  <div class="modal-box bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
     <div class="flex items-center justify-between border-b border-base-content/10 pb-3">
       <div>
-        <h3 class="text-base font-semibold">Curated Threat Feed Catalog</h3>
+        <h3 id="bl-catalog-modal-title" class="text-base font-semibold">Curated Threat Feed Catalog</h3>
         <p class="text-xs text-base-content/55 mt-0.5">Optional community IP/CIDR feeds ready for 1-click install.</p>
       </div>
-      <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      <button type="button" @click="$el.closest('dialog').close()" aria-label="Close feed catalog modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
     </div>
 
     {% if items %}
@@ -22,9 +22,9 @@
         <div class="min-w-0 flex-1 space-y-1">
           <div class="flex flex-wrap items-center gap-2">
             <h4 class="text-sm font-semibold">{{ item.name }}</h4>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-base-100 border border-base-content/10 text-base-content/65">{{ item.category }}</span>
+            <span class="badge badge-xs badge-ghost font-mono">{{ item.category }}</span>
             {% if item.format != 'lines' %}
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-info/15 text-info border border-info/25">{{ item.format }}</span>
+            <span class="badge badge-xs badge-soft badge-info font-mono uppercase">{{ item.format }}</span>
             {% endif %}
             <span class="text-[10px] font-mono text-base-content/45">every {{ item.refresh_minutes }}m</span>
           </div>
@@ -33,14 +33,14 @@
         </div>
         <div class="shrink-0">
           {% if item.installed %}
-          <span class="px-2.5 py-1 rounded-lg text-xs font-medium bg-success/15 text-success border border-success/25">Installed</span>
+          <span class="badge badge-sm badge-soft badge-success font-medium">Installed</span>
           {% else %}
           <button
             type="button"
             hx-post="{{ url_for('ui.install_catalog_feed_route', feed_id=item.id) }}"
             hx-target="#blocklists-grid-wrap"
             hx-disabled-elt="this"
-            @htmx:after-request="if($event.detail.successful) document.getElementById('blocklists-modal-slot').innerHTML = ''"
+            @htmx:after-request="if($event.detail.successful) $el.closest('dialog').close()"
             class="btn btn-xs btn-primary gap-1"
           >
             <span class="htmx-indicator loading loading-spinner loading-xs"></span>
@@ -55,8 +55,9 @@
     <p class="text-xs text-base-content/55 py-8 text-center">No catalog feeds available.</p>
     {% endif %}
 
-    <div class="flex justify-end pt-2 border-t border-base-content/10">
-      <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Close</button>
+    <div class="modal-action mt-0 pt-2 border-t border-base-content/10">
+      <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm btn-ghost">Close</button>
     </div>
   </div>
-</div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>

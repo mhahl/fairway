@@ -2,6 +2,41 @@
 
 @plugin "daisyui" {
   themes:
-    corporate --default,
     night --prefersdark;
+}
+
+/* High-contrast light theme synced with Central UI (WCAG AA >= 4.5:1) */
+@plugin "daisyui/theme" {
+  name: "corporate";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(97% 0.003 260);
+  --color-base-300: oklch(93.5% 0.006 260);
+  --color-base-content: oklch(18% 0.024 265);
+  --color-primary: oklch(49% 0.165 250);
+  --color-primary-content: oklch(100% 0 0);
+  --color-secondary: oklch(47% 0.145 285);
+  --color-secondary-content: oklch(100% 0 0);
+  --color-accent: oklch(49% 0.115 185);
+  --color-accent-content: oklch(100% 0 0);
+  --color-neutral: oklch(24% 0.02 260);
+  --color-neutral-content: oklch(98% 0 0);
+  --color-info: oklch(49% 0.125 232);
+  --color-info-content: oklch(100% 0 0);
+  --color-success: oklch(47% 0.145 152);
+  --color-success-content: oklch(100% 0 0);
+  --color-warning: oklch(51% 0.135 62);
+  --color-warning-content: oklch(100% 0 0);
+  --color-error: oklch(51% 0.195 25);
+  --color-error-content: oklch(100% 0 0);
+  --radius-selector: 0.5rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
 }

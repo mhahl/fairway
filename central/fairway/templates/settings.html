@@ -4,15 +4,17 @@
 {% block content %}
 <div class="space-y-5" x-data="{ showToken: false }">
   <!-- Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10">
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2">
     <div role="tablist" class="tabs tabs-border overflow-x-auto flex-nowrap">
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'general' else 'false' }}"
         href="{{ url_for('ui.settings', tab='general') }}"
         class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'general' else 'text-base-content/65' }}"
       >General</a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'allowlists' else 'false' }}"
         href="{{ url_for('ui.settings', tab='allowlists') }}"
         class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'allowlists' else 'text-base-content/65' }}"
       >
@@ -23,21 +25,24 @@
       </a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'engines' else 'false' }}"
         href="{{ url_for('ui.settings', tab='engines') }}"
         class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'engines' else 'text-base-content/65' }}"
       >
         Engine Defaults
         {% if has_fleet_engine_defaults %}
-        <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+        <span class="badge badge-xs badge-ghost font-mono">Custom</span>
         {% endif %}
       </a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}"
         href="{{ url_for('ui.settings', tab='notifications') }}"
         class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'notifications' else 'text-base-content/65' }}"
       >Notifications</a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'tokens' else 'false' }}"
         href="{{ url_for('ui.settings', tab='tokens') }}"
         class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'tokens' else 'text-base-content/65' }}"
       >
@@ -50,7 +55,7 @@
   </div>
 
   {% if saved_notice %}
-  <div class="alert alert-success alert-soft text-xs py-2.5">
+  <div role="status" class="alert alert-success alert-soft text-xs py-2.5">
     <span>
       {% if saved_notice == 'token_rotated' %}Enrollment token rotated. New engines must use the updated token.
       {% elif saved_notice == 'enrollment' %}Auto-approve enrollment setting updated.
@@ -66,7 +71,7 @@
   <!-- GENERAL TAB: Fleet Enrollment, Retention & Backup -->
   <div class="space-y-5">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold">Fleet Enrollment</h2>
           {% if 'enroll_token' in managed_keys %}
@@ -81,17 +86,17 @@
               :type="showToken ? 'text' : 'password'"
               readonly
               value="{{ s.enroll_token }}"
-              class="input input-sm flex-1 bg-base-200 border border-base-content/10 font-mono text-xs"
+              class="input input-sm flex-1 min-w-0 bg-base-200 border border-base-content/10 font-mono text-xs"
             >
-            <button type="button" @click="showToken = !showToken" class="btn btn-sm btn-ghost border border-base-content/10" x-text="showToken ? 'Hide' : 'Reveal'"></button>
-            <button type="button" data-copy="{{ s.enroll_token }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm btn-ghost border border-base-content/10">Copy</button>
+            <button type="button" @click="showToken = !showToken" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0" x-text="showToken ? 'Hide' : 'Reveal'"></button>
+            <button type="button" data-copy="{{ s.enroll_token }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0">Copy</button>
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
           <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="toggle_auto">
-            <button type="submit" {{ 'disabled' if 'auto_approve_nodes' in managed_keys }} class="btn btn-xs border border-base-content/15 {{ 'btn-success' if s.auto_approve_nodes == 'true' else 'btn-ghost' }}">
+            <button type="submit" {{ 'disabled' if 'auto_approve_nodes' in managed_keys }} class="btn btn-xs border border-base-content/15 {{ 'btn-success btn-soft' if s.auto_approve_nodes == 'true' else 'btn-ghost' }}">
               Auto-Approve New Nodes: {{ 'ON' if s.auto_approve_nodes == 'true' else 'OFF' }}
             </button>
             {% if 'auto_approve_nodes' in managed_keys %}
@@ -101,23 +106,30 @@
           {% if 'enroll_token' in managed_keys %}
           <span class="text-[11px] text-base-content/55">Rotate in Secret / Doppler</span>
           {% else %}
-          <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" onsubmit="return confirm('Rotate enrollment token? New nodes will need the new token.');">
+          <form
+            action="{{ url_for('ui.update_enrollment_settings') }}"
+            method="post"
+            data-confirm="Rotate enrollment token? New nodes will need the new token."
+            data-confirm-title="Rotate Enrollment Token"
+            data-confirm-text="Rotate Token"
+            data-confirm-variant="warning"
+          >
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="rotate_token">
-            <button type="submit" class="btn btn-xs bg-warning/15 text-warning border border-warning/25">Rotate Token</button>
+            <button type="submit" class="btn btn-xs btn-warning btn-soft">Rotate Token</button>
           </form>
           {% endif %}
         </div>
       </section>
 
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
+      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold">Access Log Retention</h2>
           <div class="flex items-center gap-2">
             {% if 'log_retention_days' in managed_keys %}
             <span class="badge badge-xs badge-info badge-outline font-mono">Managed via ConfigMap/Secret</span>
             {% endif %}
-            <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded bg-base-200 border border-base-content/10">access_logs: {{ logs_size|fmt_bytes }}</span>
+            <span class="badge badge-sm badge-ghost font-mono tabular-nums">access_logs: {{ logs_size|fmt_bytes }}</span>
           </div>
         </div>
         <form action="{{ url_for('ui.update_retention') }}" method="post" class="flex flex-wrap items-end gap-3 text-xs">
@@ -146,7 +158,7 @@
         {% endif %}
       </div>
       <div class="flex flex-wrap gap-2">
-        <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-primary gap-1.5">
+        <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
           {{ icon('download', 'w-3.5 h-3.5') }} Export YAML Config
         </a>
       </div>
@@ -207,9 +219,9 @@
     </div>
 
     {% if engine_defaults_error %}
-    <div class="alert alert-error alert-soft text-xs py-2">{{ engine_defaults_error }}</div>
+    <div role="alert" class="alert alert-error alert-soft text-xs py-2">{{ engine_defaults_error }}</div>
     {% elif engine_defaults_saved %}
-    <div class="alert alert-success alert-soft text-xs py-2">
+    <div role="status" class="alert alert-success alert-soft text-xs py-2">
       {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security Engine fleet defaults saved. Engines will sync automatically.' }}
     </div>
     {% endif %}
@@ -282,7 +294,16 @@
       {% if 'fleet_engine_config' not in managed_keys %}
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-content/10">
         <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save Fleet Defaults</button>
-        <button type="submit" name="action" value="reset" onclick="return confirm('Clear all Security Engine fleet defaults?');" class="btn btn-sm btn-ghost border border-base-content/15">Reset Fleet Defaults</button>
+        <button
+          type="submit"
+          name="action"
+          value="reset"
+          data-confirm="Clear all Security Engine fleet defaults?"
+          data-confirm-title="Reset Fleet Defaults"
+          data-confirm-text="Reset Defaults"
+          data-confirm-variant="warning"
+          class="btn btn-sm btn-ghost border border-base-content/15"
+        >Reset Fleet Defaults</button>
       </div>
       {% endif %}
     </form>
@@ -314,22 +335,40 @@
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
+        <div class="min-w-0 p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
           <div class="flex items-center justify-between">
             <span class="font-semibold">SMTP Email</span>
             <button type="submit" name="test_channel" value="smtp" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
           </div>
-          <div class="grid grid-cols-3 gap-2">
-            <input type="text" name="smtp_host" value="{{ s.smtp_host }}" aria-label="SMTP host" placeholder="smtp.example.com" {{ 'readonly' if 'smtp_host' in managed_keys }} class="input input-xs col-span-2 bg-base-100 border border-base-content/10 font-mono">
-            <input type="number" name="smtp_port" value="{{ s.smtp_port }}" aria-label="SMTP port" placeholder="587" {{ 'readonly' if 'smtp_port' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div class="sm:col-span-2">
+              <label for="smtp-host" class="text-[11px] text-base-content/60">SMTP Host</label>
+              <input id="smtp-host" type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" {{ 'readonly' if 'smtp_host' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="smtp-port" class="text-[11px] text-base-content/60">Port</label>
+              <input id="smtp-port" type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" {{ 'readonly' if 'smtp_port' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <input type="text" name="smtp_username" value="{{ s.smtp_username }}" aria-label="SMTP username" placeholder="Username" {{ 'readonly' if 'smtp_username' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10 font-mono">
-            <input type="password" name="smtp_password" aria-label="SMTP password" placeholder="{{ 'Managed via ConfigMap/Secret' if 'smtp_password' in managed_keys else 'Password (leave blank to keep)' }}" {{ 'disabled' if 'smtp_password' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="smtp-username" class="text-[11px] text-base-content/60">Username</label>
+              <input id="smtp-username" type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" {{ 'readonly' if 'smtp_username' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="smtp-password" class="text-[11px] text-base-content/60">Password</label>
+              <input id="smtp-password" type="password" name="smtp_password" placeholder="{{ 'Managed via ConfigMap/Secret' if 'smtp_password' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'smtp_password' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10">
+            </div>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <input type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" aria-label="SMTP from address" placeholder="fairway@example.com" {{ 'readonly' if 'smtp_from_addr' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10 font-mono">
-            <input type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" aria-label="SMTP recipient addresses" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs bg-base-100 border border-base-content/10 font-mono">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="smtp-from" class="text-[11px] text-base-content/60">From Address</label>
+              <input id="smtp-from" type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" {{ 'readonly' if 'smtp_from_addr' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
+            <div>
+              <label for="smtp-to" class="text-[11px] text-base-content/60">Recipient Addresses</label>
+              <input id="smtp-to" type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+            </div>
           </div>
           <label class="label cursor-pointer justify-start gap-2 py-0">
             <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs" {{ 'checked' if s.smtp_use_tls == 'true' }} {{ 'disabled' if 'smtp_use_tls' in managed_keys }}>
@@ -337,13 +376,19 @@
           </label>
         </div>
 
-        <div class="p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
+        <div class="min-w-0 p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
           <div class="flex items-center justify-between">
             <span class="font-semibold">Telegram Bot</span>
             <button type="submit" name="test_channel" value="telegram" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
           </div>
-          <input type="password" name="telegram_bot_token" aria-label="Telegram bot token" placeholder="{{ 'Managed via ConfigMap/Secret' if 'telegram_bot_token' in managed_keys else 'Bot Token (leave blank to keep)' }}" {{ 'disabled' if 'telegram_bot_token' in managed_keys }} class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
-          <input type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" aria-label="Telegram chat ID" placeholder="Chat ID (e.g. -1001234567890)" {{ 'readonly' if 'telegram_chat_id' in managed_keys }} class="input input-xs w-full bg-base-100 border border-base-content/10 font-mono">
+          <div>
+            <label for="telegram-bot-token" class="text-[11px] text-base-content/60">Bot Token</label>
+            <input id="telegram-bot-token" type="password" name="telegram_bot_token" placeholder="{{ 'Managed via ConfigMap/Secret' if 'telegram_bot_token' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'telegram_bot_token' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+          </div>
+          <div>
+            <label for="telegram-chat-id" class="text-[11px] text-base-content/60">Chat ID</label>
+            <input id="telegram-chat-id" type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="e.g. -1001234567890" {{ 'readonly' if 'telegram_chat_id' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+          </div>
         </div>
       </div>
 

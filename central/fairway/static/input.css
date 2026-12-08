@@ -42,10 +42,6 @@
   --noise: 0;
 }
 
-[x-cloak] {
-  display: none !important;
-}
-
 .htmx-indicator {
   display: none !important;
 }
@@ -53,8 +49,4 @@
 .htmx-request .htmx-indicator,
 .htmx-request.htmx-indicator {
   display: inline-flex !important;
-}
-
-.fw-yaml-editor:focus-within {
-  border-color: var(--color-primary);
 }

@@ -7,6 +7,21 @@
 
 {% block content %}
 <div class="space-y-6">
+  <!-- Mobile Time Range Selector (topbar hides switcher below sm) -->
+  <div class="sm:hidden flex items-center justify-between gap-2">
+    <span class="text-xs text-base-content/60 font-medium">Time Window</span>
+    <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
+      {% for rk in ('1h', '24h', '7d') %}
+      <a
+        role="tab"
+        aria-selected="{{ 'true' if range_key == rk else 'false' }}"
+        href="?range={{ rk }}"
+        class="tab font-mono text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/65' }}"
+      >{{ rk }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
   <!-- KPI Stat Row (auto-refresh 10s) -->
   <div
     id="overview-kpis"
@@ -66,14 +81,20 @@
         <h2 class="text-sm font-semibold">Traffic &amp; Threat Timeline</h2>
         <p class="text-xs text-base-content/55">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
       </div>
-      <div class="flex items-center gap-4 text-xs">
+      <div class="flex flex-wrap items-center gap-4 text-xs">
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>Total Requests</span>
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-error"></span>Blocked</span>
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-info"></span>Challenged</span>
         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-warning"></span>Alerts</span>
+        <span id="fairway-timeline-updated" class="font-mono tabular-nums text-[11px] text-base-content/45"></span>
       </div>
     </div>
     <div class="h-64 w-full relative">
+      <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-lg absolute inset-0"></div>
+      <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
+        <span>Unable to load traffic timeline telemetry.</span>
+        <button type="button" id="fairway-timeline-retry" class="btn btn-xs btn-ghost border border-error/30">Retry</button>
+      </div>
       <canvas id="fairway-timeline-chart"></canvas>
     </div>
   </section>
@@ -84,14 +105,14 @@
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Attacker IPs ({{ range_key }})</h3>
-        <a href="{{ url_for('ui.logs', action='blocked') }}" class="text-xs text-primary hover:underline">View all</a>
+        <a href="{{ url_for('ui.logs', action='blocked') }}" class="link link-hover text-xs text-base-content/75">View all</a>
       </div>
       {% if top_ips %}
       <div class="space-y-3">
         {% for item in top_ips %}
         <div class="space-y-1">
           <div class="flex items-center justify-between gap-2 text-xs">
-            <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:text-primary">
+            <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:underline">
               <span>{{ item.country|country_flag }}</span>
               <span class="font-mono tabular-nums font-medium truncate">{{ item.ip }}</span>
             </a>
@@ -100,9 +121,7 @@
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] text-base-content/50 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
           </div>
-          <div class="w-full h-1.5 rounded-full bg-base-content/10 overflow-hidden">
-            <div class="h-full rounded-full bg-error/75" style="width: {{ item.pct }}%"></div>
-          </div>
+          <progress class="progress progress-error h-1.5 w-full" value="{{ item.pct }}" max="100" aria-label="Attack volume share for {{ item.ip }}"></progress>
         </div>
         {% endfor %}
       </div>
@@ -115,17 +134,17 @@
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Triggered Scenarios</h3>
-        <a href="{{ url_for('ui.alerts') }}" class="text-xs text-primary hover:underline">Alerts</a>
+        <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-base-content/75">Alerts</a>
       </div>
       {% if top_scenarios %}
       <div class="space-y-2.5">
         {% for sc in top_scenarios %}
-        <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+        <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="p-1.5 rounded-md bg-warning/15 text-warning border border-warning/25 shrink-0">{{ icon('alert', 'w-3.5 h-3.5') }}</span>
             <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
           </div>
-          <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/25 shrink-0">{{ sc.count|fmt_num }}</span>
+          <span class="badge badge-xs badge-ghost font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
         </a>
         {% endfor %}
       </div>
@@ -138,12 +157,12 @@
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Targeted Hosts</h3>
-        <a href="{{ url_for('ui.logs') }}" class="text-xs text-primary hover:underline">Explorer</a>
+        <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-base-content/75">Explorer</a>
       </div>
       {% if top_hosts %}
       <div class="space-y-2.5">
         {% for h in top_hosts %}
-        <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+        <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
           <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
           <div class="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
             <span class="text-error">{{ h.blocked|fmt_num }}</span>
@@ -162,17 +181,17 @@
     <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Firing Rules ({{ range_key }})</h3>
-        <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="text-xs text-primary hover:underline">Rules</a>
+        <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-base-content/75">Rules</a>
       </div>
       {% if top_firing_rules %}
       <div class="space-y-2.5">
         {% for r in top_firing_rules %}
-        <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-primary/40 transition-colors">
+        <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
           <div class="min-w-0">
             <div class="text-xs font-medium truncate">{{ r.name }}</div>
             <div class="font-mono text-[10px] text-base-content/50 truncate">{{ r.id }}</div>
           </div>
-          <span class="font-mono tabular-nums text-xs px-2 py-0.5 rounded-full bg-error/15 text-error border border-error/25 shrink-0">{{ r.hits|fmt_num }}</span>
+          <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
         </a>
         {% endfor %}
       </div>
@@ -191,37 +210,41 @@
     if (!canvas || typeof Chart === 'undefined') return;
     var ctx = canvas.getContext('2d');
 
+    var skelEl = document.getElementById('fairway-timeline-skeleton');
+    var errEl = document.getElementById('fairway-timeline-error');
+    var retryBtn = document.getElementById('fairway-timeline-retry');
+    var updatedEl = document.getElementById('fairway-timeline-updated');
+
+    function cssToken(name, fallback) {
+      var val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return val || fallback;
+    }
+
+    function colorWithAlpha(cssColor, alpha) {
+      return 'color-mix(in srgb, ' + cssColor + ' ' + Math.round(alpha * 100) + '%, transparent)';
+    }
+
     function getThemePalette() {
       var isLight = document.documentElement.getAttribute('data-theme') === 'corporate';
-      if (isLight) {
-        return {
-          primary: '#0061b9',
-          primaryFill: 'rgba(0, 97, 185, 0.18)',
-          error: '#bc1724',
-          errorFill: 'rgba(188, 23, 36, 0.16)',
-          info: '#006a9a',
-          warning: '#9b5000',
-          tooltipBg: '#ffffff',
-          tooltipBorder: 'rgba(16, 19, 32, 0.16)',
-          tooltipTitle: '#101320',
-          tooltipBody: '#334155',
-          grid: 'rgba(16, 19, 32, 0.08)',
-          ticks: 'rgba(16, 19, 32, 0.65)'
-        };
-      }
+      var primary = cssToken('--color-primary', isLight ? '#0061b9' : '#38bdf8');
+      var error = cssToken('--color-error', isLight ? '#bc1724' : '#fb7085');
+      var info = cssToken('--color-info', isLight ? '#006a9a' : '#0ea5e9');
+      var warning = cssToken('--color-warning', isLight ? '#9b5000' : '#f4bf50');
+      var base100 = cssToken('--color-base-100', isLight ? '#ffffff' : '#0f172a');
+      var baseContent = cssToken('--color-base-content', isLight ? '#101320' : '#e2e8f0');
       return {
-        primary: '#38bdf8',
-        primaryFill: 'rgba(56, 189, 248, 0.24)',
-        error: '#fb7085',
-        errorFill: 'rgba(251, 112, 133, 0.24)',
-        info: '#0ea5e9',
-        warning: '#f4bf50',
-        tooltipBg: '#0f172a',
-        tooltipBorder: 'rgba(148, 163, 184, 0.22)',
-        tooltipTitle: '#e2e8f0',
-        tooltipBody: '#cbd5e1',
-        grid: 'rgba(148, 163, 184, 0.1)',
-        ticks: 'rgba(148, 163, 184, 0.7)'
+        primary: primary,
+        primaryFill: isLight ? 'rgba(0, 97, 185, 0.16)' : 'rgba(56, 189, 248, 0.22)',
+        error: error,
+        errorFill: isLight ? 'rgba(188, 23, 36, 0.14)' : 'rgba(251, 112, 133, 0.22)',
+        info: info,
+        warning: warning,
+        tooltipBg: base100,
+        tooltipBorder: colorWithAlpha(baseContent, 0.18),
+        tooltipTitle: baseContent,
+        tooltipBody: colorWithAlpha(baseContent, 0.8),
+        grid: colorWithAlpha(baseContent, 0.09),
+        ticks: colorWithAlpha(baseContent, 0.65)
       };
     }
 
@@ -337,17 +360,30 @@
 
     function refreshChart() {
       fetch("{{ url_for('ui.ui_timeline', range=range_key) }}")
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
         .then(function (d) {
+          if (skelEl) skelEl.classList.add('hidden');
+          if (errEl) errEl.classList.add('hidden');
           chart.data.labels = d.labels;
           chart.data.datasets[0].data = d.total;
           chart.data.datasets[1].data = d.blocked;
           chart.data.datasets[2].data = d.challenged || [];
           chart.data.datasets[3].data = d.alerts;
           chart.update('none');
+          if (updatedEl) {
+            var now = new Date();
+            updatedEl.textContent = 'Updated ' + now.toTimeString().slice(0, 8);
+          }
         })
-        .catch(function () {});
+        .catch(function () {
+          if (skelEl) skelEl.classList.add('hidden');
+          if (errEl) errEl.classList.remove('hidden');
+        });
     }
+    if (retryBtn) retryBtn.addEventListener('click', refreshChart);
     refreshChart();
     setInterval(refreshChart, 15000);
   })();

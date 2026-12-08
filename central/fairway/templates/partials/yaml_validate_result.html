@@ -1,6 +1,6 @@
 {% if ok %}
-<div class="p-3 rounded-lg bg-success/15 border border-success/25 text-xs space-y-1">
-  <div class="font-semibold text-success">
+<div role="status" class="alert alert-success alert-soft text-xs py-2.5 flex-col items-start gap-1">
+  <div class="font-semibold">
     {{ 'YAML applied and synced to fleet cache.' if applied else 'YAML is valid and ready to apply.' }}
   </div>
   {% if diff %}
@@ -15,9 +15,9 @@
   {% endif %}
 </div>
 {% else %}
-<div class="p-3 rounded-lg bg-error/15 border border-error/25 text-xs space-y-1">
-  <div class="flex items-center justify-between gap-2">
-    <span class="font-semibold text-error">YAML Validation Error</span>
+<div role="alert" class="alert alert-error alert-soft text-xs py-2.5 flex-col items-stretch gap-1.5">
+  <div class="flex items-center justify-between gap-2 w-full">
+    <span class="font-semibold">YAML Validation Error</span>
     {% if error_line %}
     <button
       type="button"
@@ -26,6 +26,6 @@
     >Jump to line {{ error_line }}</button>
     {% endif %}
   </div>
-  <pre class="font-mono text-[11px] text-base-content break-all" style="white-space: pre-wrap">{{ error }}</pre>
+  <pre class="font-mono text-[11px] text-base-content break-all whitespace-pre-wrap">{{ error }}</pre>
 </div>
 {% endif %}

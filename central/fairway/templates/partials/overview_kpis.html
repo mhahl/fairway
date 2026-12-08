@@ -1,29 +1,29 @@
 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-  <a href="{{ url_for('ui.decisions') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.decisions') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-base-content/25 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Active Decisions</div>
     <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-error">{{ active_bans|fmt_num }}</div>
     <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ active_challenges|fmt_num }} challenged &middot; {{ blocklist_cidrs|fmt_num }} feed CIDRs</div>
   </a>
 
-  <a href="{{ url_for('ui.compute_challenge') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.compute_challenge') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-base-content/25 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Compute Challenges ({{ range_key }})</div>
     <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-info">{{ challenged_reqs|fmt_num }}</div>
     <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ challenged_passed|fmt_num }} passed &middot; {{ alerts_count|fmt_num }} alerts</div>
   </a>
 
-  <a href="{{ url_for('ui.logs', action='blocked') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.logs', action='blocked') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-base-content/25 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Blocked ({{ range_key }})</div>
     <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-base-content">{{ blocked_reqs|fmt_num }}</div>
     <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ block_rate }}% block rate</div>
   </a>
 
-  <a href="{{ url_for('ui.logs') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.logs') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-base-content/25 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Requests ({{ range_key }})</div>
-    <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-primary">{{ total_reqs|fmt_num }}</div>
+    <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-base-content">{{ total_reqs|fmt_num }}</div>
     <div class="mt-1 text-xs text-base-content/55">Total inspected HTTP hits</div>
   </a>
 
-  <a href="{{ url_for('ui.nodes') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-primary/40 transition-colors">
+  <a href="{{ url_for('ui.nodes') }}" class="bg-base-100 border border-base-content/10 rounded-xl p-4 hover:border-base-content/25 transition-colors">
     <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Security Engines</div>
     <div class="mt-2 text-2xl font-bold font-mono tabular-nums {{ 'text-success' if active_nodes > 0 and online_nodes == active_nodes else 'text-warning' }}">
       {{ online_nodes }}/{{ active_nodes }}

@@ -11,11 +11,11 @@
 >
   <!-- Header Controls -->
   <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
-    <div role="tablist" class="tabs tabs-border">
-      <a role="tab" href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'active' else 'text-base-content/65' }}">
+    <div role="tablist" aria-label="Decisions view" class="tabs tabs-border">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'active' else 'false' }}" href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'active' else 'text-base-content/65' }}">
         Active Decisions <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_total|fmt_num }}</span>
       </a>
-      <a role="tab" href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'blocklists' else 'text-base-content/65' }}">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'blocklists' else 'false' }}" href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'blocklists' else 'text-base-content/65' }}">
         Blocklist Entries <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ bl_total|fmt_num }}</span>
       </a>
     </div>
@@ -173,11 +173,12 @@
     x-cloak
     x-transition.opacity.duration.150ms
     class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    :class="collapsed ? 'lg:left-[calc(50%+2rem)]' : 'lg:left-[calc(50%+8rem)]'"
     role="region"
     aria-label="Bulk decision actions"
   >
-    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
-      <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedCount + (selectedCount === 1 ? ' selected' : ' selected')"></span>
+    <div class="bg-base-100/95 backdrop-blur-md border border-base-content/20 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+      <span class="badge badge-sm badge-neutral font-mono tabular-nums" x-text="selectedCount + (selectedCount === 1 ? ' selected' : ' selected')"></span>
 
       <select
         x-model="bulkDuration"
@@ -252,10 +253,16 @@
   {% endif %}
 
   <!-- Add Manual Decision Modal -->
-  <div x-show="banModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-    <div @click.outside="banModal = false" class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+  <dialog
+    x-ref="banDialog"
+    class="modal"
+    aria-labelledby="ban-modal-title"
+    x-effect="banModal ? ($refs.banDialog && !$refs.banDialog.open && $refs.banDialog.showModal()) : ($refs.banDialog && $refs.banDialog.open && $refs.banDialog.close())"
+    @close="banModal = false"
+  >
+    <div class="modal-box bg-base-100 border border-base-content/10 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-semibold">Add Manual Decision</h3>
+        <h3 id="ban-modal-title" class="text-base font-semibold">Add Manual Decision</h3>
         <button type="button" @click="banModal = false" aria-label="Close modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
       <form
@@ -281,7 +288,7 @@
           <input type="hidden" name="duration_sec" :value="duration">
           <div class="grid grid-cols-5 gap-1.5 mt-1">
             {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d'), ('0', 'Perm')] %}
-            <button type="button" @click="duration = '{{ sec }}'" class="btn btn-xs border border-base-content/10" :class="duration === '{{ sec }}' ? 'btn-primary' : 'btn-ghost'">{{ lbl }}</button>
+            <button type="button" @click="duration = '{{ sec }}'" class="btn btn-xs border border-base-content/10" :class="duration === '{{ sec }}' ? 'btn-neutral' : 'btn-ghost'">{{ lbl }}</button>
             {% endfor %}
           </div>
         </div>
@@ -289,13 +296,14 @@
           <label for="ban-reason" class="text-xs font-medium text-base-content/75">Reason</label>
           <input id="ban-reason" type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
         </div>
-        <div class="flex justify-end gap-2 pt-2">
+        <div class="modal-action mt-0 flex justify-end gap-2 pt-2">
           <button type="button" @click="banModal = false" class="btn btn-sm btn-ghost">Cancel</button>
           <button type="submit" class="btn btn-sm" :class="decAction === 'challenge' ? 'btn-primary' : 'btn-error'" x-text="decAction === 'challenge' ? 'Challenge Target' : 'Ban Target'"></button>
         </div>
       </form>
     </div>
-  </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
 </div>
 {% endblock %}
 
@@ -574,10 +582,27 @@
       runBulk(op) {
         const ids = this.selectedIds;
         if (!ids.length || this.bulkBusy) return;
-        if (op === 'revoke' && ids.length > 10) {
-          if (!window.confirm('Revoke ' + ids.length + ' active decisions?')) return;
+        const doRun = () => this._submitBulk(op, ids, this.bulkDuration);
+        if (op === 'revoke' || op === 'ban' || op === 'challenge') {
+          const labels = {
+            revoke: { title: 'Revoke Decisions', verb: 'Revoke', confirmText: 'Revoke', variant: 'warning' },
+            ban: { title: 'Apply Bulk Ban', verb: 'Switch to Hard Ban for', confirmText: 'Apply Ban', variant: 'error' },
+            challenge: { title: 'Apply Compute Challenge', verb: 'Switch to Compute Challenge for', confirmText: 'Apply Challenge', variant: 'primary' },
+          };
+          const cfg = labels[op];
+          const msg = cfg.verb + ' ' + ids.length + ' selected active ' + (ids.length === 1 ? 'decision' : 'decisions') + '?';
+          if (typeof window.fairwayConfirm === 'function') {
+            window.fairwayConfirm({
+              title: cfg.title,
+              message: msg,
+              confirmText: cfg.confirmText,
+              variant: cfg.variant,
+              onConfirm: doRun,
+            });
+            return;
+          }
         }
-        this._submitBulk(op, ids, this.bulkDuration);
+        doRun();
       },
     };
   }

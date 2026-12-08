@@ -1,20 +1,21 @@
 {% from 'partials/_icons.html' import icon %}
 {% set is_edit = feed is not none %}
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+<dialog
+  class="modal"
+  aria-labelledby="bl-modal-title"
   x-data="{
     mode: '{{ initial_mode or 'form' }}',
     kind: '{{ feed.kind if is_edit else 'http' }}'
   }"
-  @keydown.escape.window="document.getElementById('blocklists-modal-slot').innerHTML = ''"
+  x-init="$el.showModal()"
+  @close="document.getElementById('blocklists-modal-slot').innerHTML = ''"
 >
   <div
-    @click.outside="document.getElementById('blocklists-modal-slot').innerHTML = ''"
-    class="bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+    class="modal-box bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
   >
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
       <div>
-        <h3 class="text-base font-semibold">{{ 'Edit Blocklist Feed' if is_edit else 'Add Blocklist Feed' }}</h3>
+        <h3 id="bl-modal-title" class="text-base font-semibold">{{ 'Edit Blocklist Feed' if is_edit else 'Add Blocklist Feed' }}</h3>
         {% if is_edit %}
         <p class="font-mono text-[11px] text-base-content/50">{{ feed.id }}</p>
         {% else %}
@@ -22,11 +23,11 @@
         {% endif %}
       </div>
       <div class="flex items-center gap-2">
-        <div class="join border border-base-content/10 rounded-lg bg-base-200 p-0.5 text-xs">
-          <button type="button" @click="mode = 'form'" class="px-2.5 py-1 rounded-md font-medium transition-colors" :class="mode === 'form' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">Form</button>
-          <button type="button" @click="mode = 'yaml'" class="px-2.5 py-1 rounded-md font-mono font-medium transition-colors" :class="mode === 'yaml' ? 'bg-primary text-primary-content' : 'text-base-content/65 hover:text-base-content'">YAML</button>
+        <div role="tablist" aria-label="Blocklist editor mode" class="tabs tabs-box tabs-xs bg-base-200 border border-base-content/10 p-0.5">
+          <button type="button" role="tab" :aria-selected="mode === 'form'" @click="mode = 'form'" class="tab text-xs font-medium" :class="mode === 'form' ? 'tab-active' : 'text-base-content/65 hover:text-base-content'">Form</button>
+          <button type="button" role="tab" :aria-selected="mode === 'yaml'" @click="mode = 'yaml'" class="tab text-xs font-mono font-medium" :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/65 hover:text-base-content'">YAML</button>
         </div>
-        <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+        <button type="button" @click="$el.closest('dialog').close()" aria-label="Close blocklist modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
     </div>
 
@@ -108,7 +109,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label for="bl-modal-action" class="font-medium text-base-content/75">Enforcement Action</label>
           {% set cur_act = (feed.action if is_edit and feed.action else 'ban') %}
@@ -156,7 +157,7 @@
           <span class="text-xs text-base-content/75">Sync immediately on save</span>
         </label>
         <div class="flex gap-2">
-          <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm btn-ghost">Cancel</button>
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Save Changes' if is_edit else 'Add Feed' }}</button>
         </div>
       </div>
@@ -189,10 +190,11 @@
       <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
         <span class="text-[11px] text-base-content/50">Supports <code class="font-mono">kind: http | geo_country | geo_asn</code> and <code class="font-mono">format: lines | csv | json</code>.</span>
         <div class="flex gap-2">
-          <button type="button" @click="document.getElementById('blocklists-modal-slot').innerHTML = ''" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm btn-ghost">Cancel</button>
           <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
         </div>
       </div>
     </form>
   </div>
-</div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>

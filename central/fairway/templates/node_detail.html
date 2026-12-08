@@ -1,6 +1,10 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
+{% block topbar_title %}
+<span class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</span>
+{% endblock %}
+
 {% block content %}
 {% set cfg = node.config or {} %}
 {% set fcfg = fleet_engine_cfg or {} %}
@@ -8,16 +12,17 @@
   <!-- Breadcrumb & Header -->
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div class="space-y-1.5">
-      <div class="flex items-center gap-1.5 text-xs text-base-content/55">
-        <a href="{{ url_for('ui.nodes') }}" class="hover:text-primary transition-colors">Security Engines</a>
-        <span>/</span>
-        <span class="font-mono text-base-content/80">{{ node.name }}</span>
-      </div>
+      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/55">
+        <ul>
+          <li><a href="{{ url_for('ui.nodes') }}" class="hover:text-base-content transition-colors">Security Engines</a></li>
+          <li class="font-mono text-base-content/80">{{ node.name }}</li>
+        </ul>
+      </nav>
       <div class="flex flex-wrap items-center gap-2.5">
         <h1 class="text-lg font-semibold font-mono tracking-tight">{{ node.name }}</h1>
         {% if node.health == 'online' %}
           <span class="badge badge-sm badge-soft badge-success gap-1.5">
-            <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span> Online
+            <span class="status status-xs status-success"></span> Online
           </span>
         {% elif node.health == 'stale' %}
           <span class="badge badge-sm badge-soft badge-warning">Stale</span>
@@ -69,7 +74,7 @@
         </button>
       </form>
       {% else %}
-      <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline" onsubmit="return confirm('Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads.');">
+      <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline" data-confirm="Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads." data-confirm-title="Revoke Security Engine" data-confirm-text="Revoke Engine" data-confirm-variant="warning">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
         <input type="hidden" name="status" value="revoked">
@@ -77,19 +82,19 @@
       </form>
       {% endif %}
 
-      <form method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="inline" onsubmit="return confirm('Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync.');">
+      <form method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="inline" data-confirm="Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync." data-confirm-title="Rotate Engine API Key" data-confirm-text="Rotate Key" data-confirm-variant="warning">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
         <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Rotate Key</button>
       </form>
 
-      <form method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="inline" onsubmit="return confirm('Reset lifetime telemetry counters for {{ node.name }}?');">
+      <form method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="inline" data-confirm="Reset lifetime telemetry counters for {{ node.name }}?" data-confirm-title="Reset Telemetry Counters" data-confirm-text="Reset Counters" data-confirm-variant="warning">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
         <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Reset Counters</button>
       </form>
 
-      <form method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="inline" onsubmit="return confirm('Permanently delete security engine {{ node.name }}?');">
+      <form method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="inline" data-confirm="Permanently delete security engine {{ node.name }}?" data-confirm-title="Delete Security Engine" data-confirm-text="Delete Engine" data-confirm-variant="error">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
         <button type="submit" class="btn btn-xs btn-error btn-soft">Delete</button>
@@ -99,11 +104,11 @@
 
   <!-- Feedback Banner -->
   {% if error_notice %}
-  <div class="alert alert-error alert-soft text-xs py-2.5">
+  <div role="alert" class="alert alert-error alert-soft text-xs py-2.5">
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div class="alert alert-success alert-soft text-xs py-2.5">
+  <div role="status" class="alert alert-success alert-soft text-xs py-2.5">
     <span>
       {% if saved_notice == 'config' %}Engine configuration saved. Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
       {% elif saved_notice == 'reset' %}All per-engine configuration overrides cleared (inheriting Fleet Defaults &amp; node env vars).
@@ -117,25 +122,27 @@
   {% endif %}
 
   <!-- Tabs -->
-  <div class="flex items-center justify-between border-b border-base-content/10">
-    <div role="tablist" class="tabs tabs-border">
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2">
+    <div role="tablist" aria-label="Engine sections" class="tabs tabs-border">
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}"
         href="{{ url_for('ui.node_detail', node_id=node.id, tab='overview') }}"
         class="tab text-xs font-medium {{ 'tab-active text-primary' if active_tab == 'overview' else 'text-base-content/65' }}"
       >Overview &amp; Telemetry</a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if active_tab == 'config' else 'false' }}"
         href="{{ url_for('ui.node_detail', node_id=node.id, tab='config') }}"
         class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if active_tab == 'config' else 'text-base-content/65' }}"
       >
         Configuration
         {% if node.has_custom_config %}
-        <span class="badge badge-xs badge-soft badge-primary font-mono">Custom</span>
+        <span class="badge badge-xs badge-ghost font-mono">Custom</span>
         {% endif %}
       </a>
     </div>
-    <a href="{{ url_for('ui.settings', tab='engines') }}" class="text-[11px] text-primary hover:underline pb-2">
+    <a href="{{ url_for('ui.settings', tab='engines') }}" class="link link-hover text-[11px] text-base-content/75">
       Edit Fleet Defaults &rarr;
     </a>
   </div>
@@ -205,7 +212,7 @@
 
     <!-- Metadata + Top Hosts -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
         <h2 class="text-sm font-semibold">Engine Metadata &amp; Sync</h2>
         <dl class="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
           <div>
@@ -238,10 +245,10 @@
         </dl>
       </section>
 
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold">Top Targeted Hosts (24h)</h2>
-          <a href="{{ url_for('ui.logs', node=node.name) }}" class="text-xs text-primary hover:underline">All logs &rarr;</a>
+          <a href="{{ url_for('ui.logs', node=node.name) }}" class="link link-hover text-xs text-base-content/75">All logs &rarr;</a>
         </div>
         {% if top_hosts %}
         <div class="overflow-x-auto">
@@ -273,10 +280,10 @@
     </div>
 
     <!-- Recent Alerts -->
-    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
+    <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">Recent Alerts</h2>
-        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="text-xs text-primary hover:underline">View all alerts &rarr;</a>
+        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="link link-hover text-xs text-base-content/75">View all alerts &rarr;</a>
       </div>
       {% if recent_alerts %}
       <div class="overflow-x-auto">
@@ -437,7 +444,10 @@
         <button
           type="submit"
           formaction="{{ url_for('ui.reset_node_config', node_id=node.id) }}"
-          onclick="return confirm('Clear all per-engine overrides for {{ node.name }}?');"
+          data-confirm="Clear all per-engine overrides for {{ node.name }}?"
+          data-confirm-title="Reset Engine Overrides"
+          data-confirm-text="Reset Overrides"
+          data-confirm-variant="warning"
           class="btn btn-sm btn-ghost border border-base-content/15"
         >Reset All Overrides</button>
       </div>

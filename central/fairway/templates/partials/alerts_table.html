@@ -8,7 +8,7 @@
         Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'alert' if pg.total == 1 else 'alerts' }}
       </span>
       {% if has_filters %}
-      <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
+      <span class="badge badge-xs badge-ghost">Filtered</span>
       {% endif %}
     </div>
     <span class="text-[11px] text-base-content/55 hidden md:inline">Click any row to open Incident Inspector</span>
@@ -40,10 +40,16 @@
           class="hover:bg-base-200/50 cursor-pointer transition-colors"
         >
           <td>
-            <span class="badge badge-sm badge-soft badge-primary font-mono gap-1.5">
-              {{ icon('alert', 'w-3 h-3') }}
-              {{ a.scenario }}
-            </span>
+            <button
+              type="button"
+              data-drawer-url="{{ drawer_url }}"
+              @click.stop="openDrawer($el.dataset.drawerUrl)"
+              class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[240px] cursor-pointer hover:border-base-content/30 focus-visible:outline focus-visible:outline-primary"
+              aria-label="Inspect alert {{ a.scenario }} for {{ a.ip }}"
+            >
+              {{ icon('alert', 'w-3 h-3 text-warning shrink-0') }}
+              <span class="truncate">{{ a.scenario }}</span>
+            </button>
           </td>
           <td>
             <div class="flex items-center gap-1.5">

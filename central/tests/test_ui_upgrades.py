@@ -332,3 +332,127 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
     assert "YAML Editor" in bl_html
     assert "Managed threat feeds, GeoIP/ASN lists, and custom HTTP blocklists" in bl_html
 
+
+def test_enterprise_ux_audit_remediations(client, fairway_ctx):
+    """Regression checks for enterprise UX, WCAG 2.1 AA, and daisyUI v5 remediation."""
+    import pathlib
+    import re
+
+    from sqlalchemy import select
+    from fairway.models import Decision, Node, Scenario
+
+    templates_dir = pathlib.Path(__file__).resolve().parents[1] / "fairway" / "templates"
+    for tpl in templates_dir.rglob("*.html"):
+        text = tpl.read_text(encoding="utf-8")
+        assert "confirm(" not in text, f"Native confirm() found in {tpl.name}"
+        assert "cdn.jsdelivr.net" not in text and "unpkg.com" not in text
+
+    # 1. Base shell: CodeMirror/contenteditable shortcut guard, native <dialog>, Lucide icons, HTMX error handler
+    root_html = client.get("/").get_data(as_text=True)
+    assert "active.isContentEditable" in root_html
+    assert ".cm-editor" in root_html
+    assert '<dialog' in root_html
+    assert 'id="fairway-cmd-modal"' in root_html
+    assert 'id="fairway-confirm-modal"' in root_html
+    assert "vendor/icons.min.js" in root_html
+    assert 'data-lucide="' in root_html
+    assert "htmx:responseError" in root_html
+    assert "data-confirm" in root_html
+    assert len(re.findall(r"<h1\b", root_html)) == 1
+
+    # 2. Single <h1> on detail & builder pages (topbar uses <span>, <main> owns <h1>)
+    db = fairway_ctx["db"]
+    with db.fairway_tx() as session:
+        now_ts = int(time.time())
+        session.add(
+            Node(
+                id="nd_ux_h1",
+                name="edge-ux-01",
+                api_key_hash="test-hash-ux",
+                status="approved",
+                last_seen=now_ts,
+                created_at=now_ts,
+            )
+        )
+        session.add(
+            Decision(
+                target="198.51.100.77",
+                scope="ip",
+                action="ban",
+                source="manual",
+                reason="ux test",
+                created_at=now_ts,
+                expires_at=now_ts + 3600,
+            )
+        )
+
+    for url in ("/nodes/nd_ux_h1", "/rules/url/new", "/rules/scenarios/new"):
+        html = client.get(url).get_data(as_text=True)
+        assert len(re.findall(r"<h1\b", html)) == 1, f"Expected single <h1> on {url}"
+
+    # 3. Legacy modal routes removed
+    assert client.get("/partials/rules/scenarios/new").status_code == 404
+    assert client.get("/partials/rules/scenarios/nonexistent/edit").status_code == 404
+    assert client.get("/partials/rules/url/nonexistent/edit").status_code == 404
+
+    # 4. Scenario full-page builder parity (advanced matchers, Geo/ASN/CIDR, Auto-Expire)
+    sc_new_html = client.get("/rules/scenarios/new").get_data(as_text=True)
+    for field in ("match_query_regex", "include_countries", "include_asns", "include_cidrs", "expires_in_sec"):
+        assert f'name="{field}"' in sc_new_html
+
+    csrf = _extract_csrf(sc_new_html)
+    resp = client.post(
+        "/rules/scenarios",
+        data={
+            "csrf_token": csrf,
+            "source": "page",
+            "name": "Parity Scenario",
+            "category": "behavioral",
+            "kind": "404_probing",
+            "group_by": "ip",
+            "metric": "count",
+            "action": "ban",
+            "threshold": "10",
+            "window_sec": "60",
+            "ban_duration_sec": "3600",
+            "match_query_regex": "token=bad",
+            "include_countries": "RU, CN",
+            "expires_in_sec": "7200",
+        },
+        headers={"X-CSRF-Token": csrf},
+        follow_redirects=False,
+    )
+    assert resp.status_code in (302, 303)
+    with db.fairway_session() as session:
+        sc_row = session.scalar(select(Scenario).where(Scenario.name == "Parity Scenario"))
+        assert sc_row is not None
+        assert "token=bad" in (sc_row.match_json or "")
+        assert "RU" in (sc_row.include_countries_json or "")
+        assert int(sc_row.expires_at or 0) > now_ts
+
+    # 5. Native <dialog> modals on HTMX partials and static pages
+    for partial_url in (
+        "/partials/blocklists/new",
+        "/partials/blocklists/catalog",
+        "/partials/pow/policies/new",
+        "/partials/rules/presets",
+    ):
+        phtml = client.get(partial_url).get_data(as_text=True)
+        assert "<dialog" in phtml and 'class="modal"' in phtml, f"Missing native dialog in {partial_url}"
+
+    # 6. Single-row Decision Revoke has hx-confirm; PoW YAML Editor tab inside tabs-border; Settings labels
+    dec_html = client.get("/partials/decisions/table").get_data(as_text=True)
+    assert "hx-confirm=" in dec_html
+
+    pow_html = client.get("/pow").get_data(as_text=True)
+    assert "YAML Editor" in pow_html
+    assert 'aria-selected="' in pow_html
+
+    settings_notif = client.get("/settings?tab=notifications").get_data(as_text=True)
+    assert 'for="smtp-host"' in settings_notif
+    assert 'for="telegram-chat-id"' in settings_notif
+
+    settings_gen = client.get("/settings?tab=general").get_data(as_text=True)
+    assert 'data-confirm="' in settings_gen
+
+

@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "build:css": "tailwindcss -i ./fairway/static/input.css -o ./fairway/static/app.css --minify",
-    "build:editor": "esbuild ./fairway/static/yaml_editor.js --bundle --minify --format=iife --outfile=./fairway/static/vendor/yaml-editor.min.js"
+    "build:editor": "esbuild ./fairway/static/yaml_editor.js --bundle --minify --format=iife --outfile=./fairway/static/vendor/yaml-editor.min.js",
+    "build:icons": "esbuild ./fairway/static/icons.js --bundle --minify --format=iife --outfile=./fairway/static/vendor/icons.min.js",
+    "build:pow-css": "NODE_PATH=\"$PWD/node_modules\" tailwindcss --cwd ../caddy -i ../caddy/powpage.input.css -o ../caddy/powpage.css --minify"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -19,6 +21,7 @@
     "daisyui": "^5.8.3",
     "esbuild": "^0.28.2",
     "js-yaml": "^5.5.1",
+    "lucide": "^1.88.0",
     "tailwindcss": "^4.3.5"
   }
 }

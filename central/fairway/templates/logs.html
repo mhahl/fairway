@@ -95,14 +95,14 @@
         class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8"
         :title="livePaused && live ? (pageNum > 1 ? 'Live Tail paused on page 2+ (return to Page 1 to resume)' : 'Live Tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
       >
-        <span class="relative flex h-2 w-2">
+        <span class="inline-grid *:[grid-area:1/1]">
           <span
             x-show="live && !livePaused"
-            class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"
+            class="status status-xs status-success animate-ping"
           ></span>
           <span
-            class="relative inline-flex rounded-full h-2 w-2"
-            :class="live ? (livePaused ? 'bg-warning' : 'bg-success') : 'bg-base-content/30'"
+            class="status status-xs"
+            :class="live ? (livePaused ? 'status-warning' : 'status-success') : 'bg-base-content/30'"
           ></span>
         </span>
         <input
@@ -207,12 +207,13 @@
     x-cloak
     x-transition.opacity.duration.150ms
     class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)]"
+    :class="collapsed ? 'lg:left-[calc(50%+2rem)]' : 'lg:left-[calc(50%+8rem)]'"
     role="region"
     aria-label="Bulk IP actions"
   >
-    <div class="bg-base-100/95 backdrop-blur-md border border-primary/35 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+    <div class="bg-base-100/95 backdrop-blur-md border border-base-content/20 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
       <div class="flex items-center gap-1.5 pr-1">
-        <span class="badge badge-sm badge-primary font-mono tabular-nums" x-text="selectedUniqueIps.length + (selectedUniqueIps.length === 1 ? ' IP' : ' IPs')"></span>
+        <span class="badge badge-sm badge-neutral font-mono tabular-nums" x-text="selectedUniqueIps.length + (selectedUniqueIps.length === 1 ? ' IP' : ' IPs')"></span>
         <span class="text-xs text-base-content/60 whitespace-nowrap" x-text="'(' + selectedRowCount + (selectedRowCount === 1 ? ' row)' : ' rows)')"></span>
       </div>
 
@@ -594,28 +595,43 @@
       runBulkAction(action) {
         const ips = this.selectedUniqueIps;
         if (!ips.length || this.bulkBusy || !window.htmx) return;
-        if (action === 'ban' && ips.length > 10) {
-          if (!window.confirm('Ban ' + ips.length + ' unique IPs across the fleet?')) {
-            return;
-          }
-        }
-        this.bulkBusy = true;
-        Promise.resolve(
-          window.htmx.ajax('POST', __fairwayLogsInit.bulkActionUrl, {
-            swap: 'none',
-            values: {
-              action: action,
-              duration_sec: String(this.bulkDuration),
-              ips: ips.join(','),
-            },
-          })
-        )
-          .then(() => {
-            this.clearSelection();
-          })
-          .finally(() => {
-            this.bulkBusy = false;
+        const execute = () => {
+          this.bulkBusy = true;
+          Promise.resolve(
+            window.htmx.ajax('POST', __fairwayLogsInit.bulkActionUrl, {
+              swap: 'none',
+              values: {
+                action: action,
+                duration_sec: String(this.bulkDuration),
+                ips: ips.join(','),
+              },
+            })
+          )
+            .then(() => {
+              this.clearSelection();
+            })
+            .finally(() => {
+              this.bulkBusy = false;
+            });
+        };
+        const meta = {
+          ban: { title: 'Ban Selected IPs', verb: 'Ban', confirmText: 'Ban IPs', variant: 'error' },
+          challenge: { title: 'Challenge Selected IPs', verb: 'Issue Compute Challenge to', confirmText: 'Challenge IPs', variant: 'primary' },
+          allow: { title: 'Allowlist Selected IPs', verb: 'Allowlist', confirmText: 'Allowlist IPs', variant: 'primary' },
+        };
+        const cfg = meta[action] || { title: 'Confirm Bulk Action', verb: 'Apply action to', confirmText: 'Confirm', variant: 'warning' };
+        const msg = cfg.verb + ' ' + ips.length + ' unique ' + (ips.length === 1 ? 'IP' : 'IPs') + ' across the fleet?';
+        if (typeof window.fairwayConfirm === 'function') {
+          window.fairwayConfirm({
+            title: cfg.title,
+            message: msg,
+            confirmText: cfg.confirmText,
+            variant: cfg.variant,
+            onConfirm: execute,
           });
+          return;
+        }
+        execute();
       },
     };
   }

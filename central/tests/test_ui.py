@@ -327,8 +327,8 @@ def test_rules_and_scenarios_full_crud_presets_and_tester(client, fairway_ctx):
         assert row.count_window_sec == 120
         rule_id = row.id
 
-    # 2. Load Edit modal & submit full edit
-    r_edit_modal = client.get(f"/partials/rules/url/{rule_id}/edit")
+    # 2. Load dedicated URL rule builder & submit full edit
+    r_edit_modal = client.get(f"/rules/url/{rule_id}")
     assert r_edit_modal.status_code == 200
     assert "Custom Referer Trap" in r_edit_modal.get_data(as_text=True)
 
@@ -392,7 +392,7 @@ def test_rules_and_scenarios_full_crud_presets_and_tester(client, fairway_ctx):
     assert "Custom Referer Trap v2 (Copy)" in body_post
 
     # 5. Create, edit, toggle distinct_paths, clone, and delete custom scenario
-    assert client.get("/partials/rules/scenarios/new").status_code == 200
+    assert client.get("/rules/scenarios/new").status_code == 200
     r_sc = client.post(
         "/rules/scenarios",
         data={
@@ -415,7 +415,7 @@ def test_rules_and_scenarios_full_crud_presets_and_tester(client, fairway_ctx):
             select(Scenario.id).where(Scenario.name == "Portal Auth Strict")
         )
         assert sc_id is not None
-    assert client.get(f"/partials/rules/scenarios/{sc_id}/edit").status_code == 200
+    assert client.get(f"/rules/scenarios/{sc_id}").status_code == 200
     r_sc_tog = client.post(
         f"/rules/scenarios/{sc_id}", data={"toggle": "distinct_paths"}, headers=hdrs
     )
@@ -483,10 +483,10 @@ ban_duration_sec: 3600
             select(URLRule.id).where(URLRule.name == "YAML Authored Trap")
         )
         assert rule_id is not None
-    r_modal_yaml = client.get(f"/partials/rules/url/{rule_id}/edit?mode=yaml")
+    r_modal_yaml = client.get(f"/rules/url/{rule_id}?mode=yaml")
     assert r_modal_yaml.status_code == 200
     modal_html = r_modal_yaml.get_data(as_text=True)
-    assert "mode: 'yaml'" in modal_html
+    assert '"mode": "yaml"' in modal_html
     assert "/secret-yaml-trap" in modal_html
 
     r_edit_yaml = client.post(
@@ -2214,13 +2214,13 @@ def test_codemirror_yaml_editors_and_error_jump_to_line(client, fairway_ctx):
     new_rule_page = client.get("/rules/url/new").get_data(as_text=True)
     assert 'id="add-rule-yaml-text"' in new_rule_page and "data-yaml-editor" in new_rule_page
 
-    # 2. All 3 full-page YAML editor tabs + remaining 4 modals carry data-yaml-editor
+    # 2. All 3 full-page YAML editor tabs + builder pages + remaining modals carry data-yaml-editor
     for url, marker in [
         ("/rules?tab=yaml", 'data-yaml-height="tall"'),
         ("/blocklists?tab=yaml", 'data-yaml-height="tall"'),
         ("/pow?tab=yaml", 'data-yaml-height="tall"'),
-        (f"/partials/rules/url/{first_rule_id}/edit", 'id="edit-rule-yaml-text"'),
-        ("/partials/rules/scenarios/new", 'id="sc-yaml-text"'),
+        (f"/rules/url/{first_rule_id}", 'id="edit-rule-yaml-text"'),
+        ("/rules/scenarios/new", 'id="add-scenario-yaml-text"'),
         ("/partials/blocklists/new", 'id="bl-modal-yaml"'),
         ("/partials/pow/policies/new", 'id="pow-yaml-text"'),
     ]:

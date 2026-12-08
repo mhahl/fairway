@@ -1,18 +1,18 @@
 {% if not result.ok %}
-<div class="p-2.5 rounded-lg bg-error/15 border border-error/25 text-xs text-error">
-  Preview failed: {{ result.error }}
+<div role="alert" class="alert alert-error alert-soft text-xs py-2">
+  <span>Preview failed: {{ result.error }}</span>
 </div>
 {% else %}
 <div class="p-3 rounded-lg bg-base-100 border border-base-content/10 space-y-2 text-xs">
   <div class="flex flex-wrap items-center gap-2">
-    <span class="px-2 py-0.5 rounded-full bg-info/15 text-info border border-info/25 font-mono tabular-nums">{{ result.entry_count|fmt_num }} CIDRs parsed</span>
+    <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">{{ result.entry_count|fmt_num }} CIDRs parsed</span>
     {% if result.would_block_ips > 0 %}
-    <span class="px-2 py-0.5 rounded-full bg-warning/15 text-warning border border-warning/25 font-mono tabular-nums">Would block {{ result.would_block_ips|fmt_num }} recent IPs ({{ result.would_block_requests|fmt_num }} reqs/24h)</span>
+    <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">Would block {{ result.would_block_ips|fmt_num }} recent IPs ({{ result.would_block_requests|fmt_num }} reqs/24h)</span>
     {% else %}
-    <span class="px-2 py-0.5 rounded-full bg-success/15 text-success border border-success/25">0 recent client IPs impacted (checked {{ result.recent_ips_checked|fmt_num }})</span>
+    <span class="badge badge-xs badge-soft badge-success">0 recent client IPs impacted (checked {{ result.recent_ips_checked|fmt_num }})</span>
     {% endif %}
     {% if result.allowlisted_exempt_ips > 0 %}
-    <span class="px-2 py-0.5 rounded-full bg-base-200 border border-base-content/10 font-mono tabular-nums">{{ result.allowlisted_exempt_ips }} exempt by allowlist</span>
+    <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ result.allowlisted_exempt_ips }} exempt by allowlist</span>
     {% endif %}
   </div>
 
@@ -27,7 +27,7 @@
     <div class="text-[11px] text-base-content/55">Top matched recent client IPs (24h):</div>
     <div class="flex flex-wrap gap-1.5">
       {% for m in result.matched_samples %}
-      <span class="px-2 py-0.5 rounded font-mono text-[11px] border {{ 'bg-success/15 text-success border-success/25' if m.allowlisted else 'bg-warning/15 text-warning border-warning/25' }}">
+      <span class="badge badge-xs badge-soft font-mono {{ 'badge-success' if m.allowlisted else 'badge-warning' }}">
         {{ m.ip }} &sub; {{ m.cidr }} ({{ m.hits }} hits{{ ', allowlisted' if m.allowlisted else '' }})
       </span>
       {% endfor %}

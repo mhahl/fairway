@@ -120,22 +120,28 @@
               hx-vals="{{ {'toggle': 'mode', 'p': pg.page, 'per_page': pg.per_page}|tojson|forceescape }}"
               hx-target="#pow-policies-wrap"
               title="Click to switch between Auto and Interactive mode"
-              class="badge badge-xs cursor-pointer font-mono {% if p.mode == 'interactive' %} badge-soft badge-secondary {% else %} badge-ghost {% endif %}"
+              class="badge badge-xs cursor-pointer font-mono {% if p.mode == 'interactive' %} badge-soft badge-info {% else %} badge-ghost {% endif %}"
             >{{ p.mode }}</button>
           </td>
           <td>
             <div class="flex flex-wrap items-center gap-1">
               {% if p.include_hosts %}
-                {% for h in p.include_hosts %}
-                <span class="badge badge-xs badge-soft badge-primary font-mono">{{ h }}</span>
+                {% for h in p.include_hosts[:3] %}
+                <span class="badge badge-xs badge-ghost font-mono max-w-[180px] truncate" title="{{ h }}">{{ h }}</span>
                 {% endfor %}
+                {% if p.include_hosts|length > 3 %}
+                <span class="badge badge-xs badge-ghost font-mono text-base-content/55" title="{{ p.include_hosts[3:]|join(', ') }}">+{{ p.include_hosts|length - 3 }}</span>
+                {% endif %}
               {% else %}
                 <span class="badge badge-xs badge-ghost font-mono">* (all hosts)</span>
               {% endif %}
               {% if p.exclude_hosts %}
-                {% for eh in p.exclude_hosts %}
-                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded host">!{{ eh }}</span>
+                {% for eh in p.exclude_hosts[:3] %}
+                <span class="badge badge-xs badge-soft badge-error font-mono max-w-[180px] truncate" title="Excluded host: {{ eh }}">!{{ eh }}</span>
                 {% endfor %}
+                {% if p.exclude_hosts|length > 3 %}
+                <span class="badge badge-xs badge-soft badge-error font-mono" title="Excluded: {{ p.exclude_hosts[3:]|join(', ') }}">+{{ p.exclude_hosts|length - 3 }}</span>
+                {% endif %}
               {% endif %}
             </div>
           </td>

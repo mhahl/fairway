@@ -413,8 +413,8 @@ def test_ui_create_edit_clone_bulk_and_live_tester_advanced_rules(client, fairwa
         assert row.rate_limit_window_sec == 60
         assert row.expires_at > int(time.time())
 
-    # 2. Render Edit modal partial
-    r_modal = client.get(f"/partials/rules/url/{rule_id}/edit")
+    # 2. Render dedicated full-page URL rule builder
+    r_modal = client.get(f"/rules/url/{rule_id}")
     assert r_modal.status_code == 200
     assert b"Geo-block admin except AU" in r_modal.data
     assert b"AS64512" in r_modal.data

@@ -1,7 +1,7 @@
 {% from 'partials/_icons.html' import icon %}
 {% if error %}
-<div class="p-3 rounded-lg bg-error/15 border border-error/25 text-xs text-error">
-  {{ error }}
+<div role="alert" class="alert alert-error alert-soft text-xs py-2.5">
+  <span>{{ error }}</span>
 </div>
 {% elif result %}
 <div class="p-3.5 rounded-lg bg-base-200/60 border border-base-content/10 space-y-2.5 text-xs">
@@ -9,11 +9,11 @@
     <div class="flex flex-wrap items-center gap-2">
       <span class="font-mono font-semibold">{{ result.ip }}</span>
       {% if result.allowlisted %}
-      <span class="px-2 py-0.5 rounded-full text-[11px] bg-success/15 text-success border border-success/25">Allowlisted (Exempt)</span>
+      <span class="badge badge-xs badge-soft badge-success">Allowlisted (Exempt)</span>
       {% elif result.enabled_match_count > 0 or result.decision_matches %}
-      <span class="px-2 py-0.5 rounded-full text-[11px] bg-error/15 text-error border border-error/25">Blocked at Edge</span>
+      <span class="badge badge-xs badge-soft badge-error">Blocked at Edge</span>
       {% else %}
-      <span class="px-2 py-0.5 rounded-full text-[11px] bg-success/15 text-success border border-success/25">Not Blocked</span>
+      <span class="badge badge-xs badge-soft badge-success">Not Blocked</span>
       {% endif %}
     </div>
 
@@ -55,7 +55,7 @@
     <div class="text-[11px] uppercase tracking-wider text-base-content/50">Active Decisions ({{ result.decision_matches|length }})</div>
     <div class="flex flex-wrap gap-1.5">
       {% for d in result.decision_matches %}
-      <span class="px-2 py-0.5 rounded bg-warning/15 text-warning border border-warning/25 font-mono text-[11px]">{{ d.target }} · {{ d.source }} ({{ d.reason or 'ban' }})</span>
+      <span class="badge badge-xs badge-soft badge-warning font-mono">{{ d.target }} · {{ d.source }} ({{ d.reason or 'ban' }})</span>
       {% endfor %}
     </div>
   </div>
@@ -66,7 +66,7 @@
     <div class="text-[11px] uppercase tracking-wider text-base-content/50">Matching Allowlists / Trusted Proxies</div>
     <div class="flex flex-wrap gap-1.5">
       {% for a in result.allowlist_matches %}
-      <span class="px-2 py-0.5 rounded bg-success/15 text-success border border-success/25 font-mono text-[11px]">{{ a.cidr }} ({{ a.kind }}{% if a.note %}: {{ a.note }}{% endif %})</span>
+      <span class="badge badge-xs badge-soft badge-success font-mono">{{ a.cidr }} ({{ a.kind }}{% if a.note %}: {{ a.note }}{% endif %})</span>
       {% endfor %}
     </div>
   </div>

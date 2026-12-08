@@ -9,11 +9,13 @@
     <div role="tablist" class="tabs tabs-border">
       <a
         role="tab"
+        aria-selected="{{ 'true' if not yaml_view else 'false' }}"
         href="{{ url_for('ui.blocklists', tab='visual') }}"
         class="tab text-xs font-medium {{ 'tab-active text-primary' if not yaml_view else 'text-base-content/65' }}"
       >Threat Feeds</a>
       <a
         role="tab"
+        aria-selected="{{ 'true' if yaml_view else 'false' }}"
         href="{{ url_for('ui.blocklists', tab='yaml') }}"
         class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if yaml_view else 'text-base-content/65' }}"
       >YAML Editor</a>

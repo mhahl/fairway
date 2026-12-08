@@ -13,13 +13,13 @@
     <button
       type="button"
       @click="setHealth('{{ key }}')"
-      class="text-left bg-base-100 rounded-xl p-3 border transition-colors cursor-pointer {{ 'border-primary/30 bg-primary/15' if health_filter == key else 'border-base-content/10 hover:border-primary/40' }}"
+      class="text-left bg-base-100 rounded-xl p-3 border transition-colors cursor-pointer {{ 'border-base-content/35 bg-base-200/70' if health_filter == key else 'border-base-content/10 hover:border-base-content/25' }}"
       title="Filter by {{ label }} nodes (click again to clear)"
     >
       <div class="flex items-center justify-between">
         <span class="text-[11px] uppercase tracking-wider text-base-content/55">{{ label }}</span>
         {% if health_filter == key %}
-        <span class="badge badge-xs badge-soft badge-primary font-mono">filtered</span>
+        <span class="badge badge-xs badge-ghost font-mono">filtered</span>
         {% endif %}
       </div>
       <div class="mt-1 text-xl font-bold font-mono tabular-nums {{ color_cls }}">{{ counts[key] }}</div>
@@ -29,9 +29,9 @@
 
   <!-- Pending Approval Callout Banner -->
   {% if counts.pending > 0 %}
-  <div class="bg-base-100 border border-info/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <div role="status" class="bg-base-100 border border-info/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-2.5 text-xs">
-      <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0"></span>
+      <span class="status status-xs status-info shrink-0"></span>
       <span>
         <strong class="font-semibold">{{ counts.pending }} security engine{{ 's' if counts.pending != 1 else '' }}</strong> awaiting manual approval before receiving edge policies.
       </span>
@@ -42,7 +42,7 @@
       hx-include="#nodes-filter-form"
       hx-target="#nodes-table-wrap"
       hx-disabled-elt="this"
-      class="btn btn-xs btn-primary gap-1"
+      class="btn btn-xs btn-neutral gap-1"
     >
       <span class="htmx-indicator loading loading-spinner loading-xs"></span>
       Approve All Pending ({{ counts.pending }})
@@ -55,10 +55,10 @@
   <div class="flex flex-wrap items-center justify-between gap-2 px-2 text-xs text-base-content/65">
     <div class="flex items-center gap-2">
       {% if synced_active == active_total %}
-      <span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
+      <span class="status status-xs status-success shrink-0"></span>
       <span>Policy convergence: <strong class="text-success font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active engine{{ 's' if active_total != 1 else '' }} synced to <code class="font-mono">{{ fleet_etag }}</code></span>
       {% else %}
-      <span class="w-2 h-2 rounded-full bg-warning shrink-0"></span>
+      <span class="status status-xs status-warning shrink-0"></span>
       <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono">{{ fleet_etag }}</code></span>
       {% endif %}
     </div>
@@ -97,7 +97,7 @@
             <td class="whitespace-nowrap">
               {% if n.health == 'online' %}
                 <span class="badge badge-xs badge-soft badge-success gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span> Online
+                  <span class="status status-xs status-success"></span> Online
                 </span>
               {% elif n.health == 'stale' %}
                 <span class="badge badge-xs badge-soft badge-warning">Stale</span>
@@ -111,9 +111,9 @@
             </td>
             <td>
               <div class="flex items-center gap-1.5">
-                <a href="{{ detail_url }}" @click.stop class="font-mono text-xs font-semibold text-base-content hover:text-primary transition-colors">{{ n.name }}</a>
+                <a href="{{ detail_url }}" @click.stop class="font-mono text-xs font-semibold text-base-content hover:underline transition-colors">{{ n.name }}</a>
                 {% if n.has_custom_config %}
-                <span class="badge badge-xs badge-soft badge-primary font-mono" title="Has per-engine config overrides">Custom</span>
+                <span class="badge badge-xs badge-ghost font-mono" title="Has per-engine config overrides">Custom</span>
                 {% endif %}
               </div>
               <div class="font-mono tabular-nums text-[10px] text-base-content/50">{{ n.description or n.id }}</div>
@@ -121,7 +121,7 @@
             <td class="whitespace-nowrap">
               <div class="flex flex-col items-start gap-1 font-mono text-[11px]">
                 <span class="badge badge-xs badge-ghost font-mono">caddy {{ n.caddy_version or '?' }}</span>
-                <span class="badge badge-xs badge-soft badge-primary font-mono">fairway {{ n.plugin_version or '?' }}</span>
+                <span class="badge badge-xs badge-ghost font-mono">fairway {{ n.plugin_version or '?' }}</span>
               </div>
             </td>
             <td class="whitespace-nowrap">
@@ -224,13 +224,16 @@
     ) }}
     {% elif total_nodes > 0 %}
     <div class="py-16 px-6 text-center space-y-3">
+      <div class="w-12 h-12 rounded-xl bg-base-200 text-base-content/65 border border-base-content/10 flex items-center justify-center mx-auto">
+        {{ icon('server', 'w-6 h-6') }}
+      </div>
       <h3 class="text-sm font-semibold">No security engines match your filter</h3>
       <p class="text-xs text-base-content/60">Try clearing your search or status filter.</p>
-      <a href="{{ url_for('ui.nodes') }}" class="btn btn-sm btn-ghost border border-base-content/15">Reset Filters</a>
+      <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Reset Filters</button>
     </div>
     {% else %}
     <div class="py-16 px-6 text-center space-y-3">
-      <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
+      <div class="w-12 h-12 rounded-xl bg-base-200 text-base-content/75 border border-base-content/10 flex items-center justify-center mx-auto">
         {{ icon('server', 'w-6 h-6') }}
       </div>
       <h3 class="text-sm font-semibold">No Caddy nodes enrolled yet</h3>

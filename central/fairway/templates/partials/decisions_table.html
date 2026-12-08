@@ -9,7 +9,7 @@
           Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'decision' if pg.total == 1 else 'decisions' }}
         </span>
         {% if has_filters %}
-        <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
+        <span class="badge badge-xs badge-ghost">Filtered</span>
         {% endif %}
       </div>
       <span class="text-[11px] text-base-content/55 hidden md:inline">
@@ -87,8 +87,8 @@
                 {% else %}
                 <span class="badge badge-xs badge-soft badge-error font-mono">ban</span>
                 {% endif %}
-                <span class="badge badge-xs badge-soft badge-primary">{{ d.source }}</span>
-                <span class="font-mono tabular-nums text-xs text-base-content/85">{{ d.scenario or d.reason }}</span>
+                <span class="badge badge-xs badge-ghost">{{ d.source }}</span>
+                <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[260px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
               </div>
               {% if d.reason and d.scenario and d.reason != d.scenario %}
               <div class="text-[11px] text-base-content/55 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
@@ -105,6 +105,7 @@
                 <button
                   type="button"
                   hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
+                  hx-confirm="Revoke active {{ d.action }} decision for {{ d.target }}?"
                   hx-target="#decisions-table-wrap"
                   class="btn btn-xs btn-ghost border border-base-content/15 hover:border-success/40 hover:text-success"
                 >Revoke</button>
