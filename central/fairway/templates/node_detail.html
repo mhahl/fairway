@@ -56,48 +56,137 @@
     </div>
 
     <!-- Quick Actions -->
-    <div class="flex flex-wrap items-center gap-2">
-      <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1.5">
+    <div
+      class="flex flex-wrap items-center gap-2"
+      x-data="{ actionsOpen: false }"
+      @keydown.escape.window="actionsOpen = false"
+    >
+      <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
         {{ icon('terminal', 'w-3.5 h-3.5') }} Access Logs
       </a>
-      <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1.5">
+      <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
         {{ icon('alert', 'w-3.5 h-3.5') }} Alerts
       </a>
 
-      {% if node.status in ('pending', 'revoked') %}
+      {% if node.status == 'pending' %}
       <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
         <input type="hidden" name="status" value="active">
-        <button type="submit" class="btn btn-xs btn-success btn-soft">
-          {{ 'Approve Engine' if node.status == 'pending' else 'Re-activate' }}
+        <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+          {{ icon('check', 'w-3.5 h-3.5') }} Approve Engine
         </button>
-      </form>
-      {% else %}
-      <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline" data-confirm="Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads." data-confirm-title="Revoke Security Engine" data-confirm-text="Revoke Engine" data-confirm-variant="warning">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="detail">
-        <input type="hidden" name="status" value="revoked">
-        <button type="submit" class="btn btn-xs btn-warning btn-soft">Revoke</button>
       </form>
       {% endif %}
 
-      <form method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="inline" data-confirm="Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync." data-confirm-title="Rotate Engine API Key" data-confirm-text="Rotate Key" data-confirm-variant="warning">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="detail">
-        <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Rotate Key</button>
-      </form>
+      <div class="relative" @click.outside="actionsOpen = false">
+        <button
+          type="button"
+          @click="actionsOpen = !actionsOpen"
+          class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+          aria-haspopup="menu"
+          :aria-expanded="actionsOpen"
+        >
+          <span>Actions</span>
+          {{ icon('chevron-down', 'w-3.5 h-3.5 text-base-content/60') }}
+        </button>
 
-      <form method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="inline" data-confirm="Reset lifetime telemetry counters for {{ node.name }}?" data-confirm-title="Reset Telemetry Counters" data-confirm-text="Reset Counters" data-confirm-variant="warning">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="detail">
-        <button type="submit" class="btn btn-xs btn-ghost border border-base-content/15">Reset Counters</button>
-      </form>
+        <div
+          x-show="actionsOpen"
+          x-cloak
+          x-transition.opacity.duration.100ms
+          role="menu"
+          aria-label="Security engine actions"
+          class="absolute right-0 mt-1.5 w-48 z-40"
+        >
+          <ul class="menu menu-xs w-full bg-base-100 border border-base-content/15 rounded-box shadow-xl p-1.5 gap-0.5">
+            {% if node.status == 'revoked' %}
+            <li>
+              <button
+                type="submit"
+                form="node-action-reactivate"
+                @click="actionsOpen = false"
+                class="gap-2 text-success hover:bg-success/10"
+              >
+                {{ icon('check', 'w-3.5 h-3.5') }}
+                <span>Re-activate Engine</span>
+              </button>
+            </li>
+            {% elif node.status != 'pending' %}
+            <li>
+              <button
+                type="submit"
+                form="node-action-revoke"
+                @click="actionsOpen = false"
+                class="gap-2 text-warning hover:bg-warning/10"
+              >
+                {{ icon('ban', 'w-3.5 h-3.5') }}
+                <span>Revoke Engine</span>
+              </button>
+            </li>
+            {% endif %}
+            <li>
+              <button
+                type="submit"
+                form="node-action-rotate-key"
+                @click="actionsOpen = false"
+                class="gap-2"
+              >
+                {{ icon('refresh', 'w-3.5 h-3.5 text-base-content/60') }}
+                <span>Rotate API Key</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="submit"
+                form="node-action-reset-counters"
+                @click="actionsOpen = false"
+                class="gap-2"
+              >
+                {{ icon('refresh', 'w-3.5 h-3.5 text-base-content/60') }}
+                <span>Reset Counters</span>
+              </button>
+            </li>
+            <li class="my-1 border-t border-base-content/10 pointer-events-none" aria-hidden="true"></li>
+            <li>
+              <button
+                type="submit"
+                form="node-action-delete"
+                @click="actionsOpen = false"
+                class="gap-2 text-error hover:bg-error/10"
+              >
+                {{ icon('trash', 'w-3.5 h-3.5') }}
+                <span>Delete Engine</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
 
-      <form method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="inline" data-confirm="Permanently delete security engine {{ node.name }}?" data-confirm-title="Delete Security Engine" data-confirm-text="Delete Engine" data-confirm-variant="error">
+      {% if node.status == 'revoked' %}
+      <form id="node-action-reactivate" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="detail">
-        <button type="submit" class="btn btn-xs btn-error btn-soft">Delete</button>
+        <input type="hidden" name="status" value="active">
+      </form>
+      {% elif node.status != 'pending' %}
+      <form id="node-action-revoke" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden" data-confirm="Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads." data-confirm-title="Revoke Security Engine" data-confirm-text="Revoke Engine" data-confirm-variant="warning">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+        <input type="hidden" name="status" value="revoked">
+      </form>
+      {% endif %}
+      <form id="node-action-rotate-key" method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="hidden" data-confirm="Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync." data-confirm-title="Rotate Engine API Key" data-confirm-text="Rotate Key" data-confirm-variant="warning">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+      </form>
+      <form id="node-action-reset-counters" method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="hidden" data-confirm="Reset lifetime telemetry counters for {{ node.name }}?" data-confirm-title="Reset Telemetry Counters" data-confirm-text="Reset Counters" data-confirm-variant="warning">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
+      </form>
+      <form id="node-action-delete" method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="hidden" data-confirm="Permanently delete security engine {{ node.name }}?" data-confirm-title="Delete Security Engine" data-confirm-text="Delete Engine" data-confirm-variant="error">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source" value="detail">
       </form>
     </div>
   </div>

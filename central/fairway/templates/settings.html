@@ -93,14 +93,28 @@
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
-          <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline">
+          <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline-flex items-center gap-2">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="toggle_auto">
-            <button type="submit" {{ 'disabled' if 'auto_approve_nodes' in managed_keys }} class="btn btn-xs border border-base-content/15 {{ 'btn-success btn-soft' if s.auto_approve_nodes == 'true' else 'btn-ghost' }}">
-              Auto-Approve New Nodes: {{ 'ON' if s.auto_approve_nodes == 'true' else 'OFF' }}
-            </button>
+            <label
+              class="label gap-2 py-0 {{ 'opacity-60 cursor-not-allowed' if 'auto_approve_nodes' in managed_keys else 'cursor-pointer' }}"
+              title="{{ 'Managed via ConfigMap/Secret' if 'auto_approve_nodes' in managed_keys else 'Toggle automatic approval for newly enrolled security engines' }}"
+            >
+              <input
+                type="checkbox"
+                class="toggle toggle-xs toggle-success"
+                aria-label="Auto-approve new security engines"
+                {{ 'checked' if s.auto_approve_nodes == 'true' }}
+                {{ 'disabled' if 'auto_approve_nodes' in managed_keys }}
+                onchange="this.form.submit()"
+              >
+              <span class="text-xs font-medium text-base-content">Auto-Approve New Nodes</span>
+              <span class="text-[11px] font-mono {{ 'text-success' if s.auto_approve_nodes == 'true' else 'text-base-content/55' }}">
+                {{ 'ON' if s.auto_approve_nodes == 'true' else 'Manual' }}
+              </span>
+            </label>
             {% if 'auto_approve_nodes' in managed_keys %}
-            <span class="ml-1 text-[11px] text-base-content/50">Managed via ConfigMap/Secret</span>
+            <span class="text-[11px] text-base-content/50">Managed via ConfigMap/Secret</span>
             {% endif %}
           </form>
           {% if 'enroll_token' in managed_keys %}

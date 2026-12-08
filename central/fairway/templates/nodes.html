@@ -23,13 +23,23 @@
       <form method="post" action="{{ url_for('ui.update_nodes_enrollment') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="action" value="toggle_auto">
-        <button
-          type="submit"
-          title="Click to toggle automatic node approval"
-          class="badge badge-sm badge-soft cursor-pointer transition-colors {{ 'badge-success' if auto_approve else 'badge-warning' }}"
+        <label
+          class="label gap-2 py-1 px-2.5 rounded-lg bg-base-100 border border-base-content/15 h-8 transition-colors {{ 'opacity-60 cursor-not-allowed' if auto_approve_managed else 'cursor-pointer hover:border-base-content/30' }}"
+          title="{{ 'Managed via ConfigMap/Secret' if auto_approve_managed else ('New security engines are approved automatically. Toggle off to require manual approval.' if auto_approve else 'New security engines wait for manual approval. Toggle on to approve automatically.') }}"
         >
-          {{ 'Auto-Approve: ON' if auto_approve else 'Manual Approval' }}
-        </button>
+          <input
+            type="checkbox"
+            class="toggle toggle-xs toggle-success"
+            aria-label="Auto-approve new security engines"
+            {{ 'checked' if auto_approve }}
+            {{ 'disabled' if auto_approve_managed }}
+            onchange="this.form.submit()"
+          >
+          <span class="text-xs font-medium text-base-content whitespace-nowrap">Auto-Approve</span>
+          <span class="text-[11px] font-mono {{ 'text-success' if auto_approve else 'text-base-content/55' }}">
+            {{ 'ON' if auto_approve else 'Manual' }}
+          </span>
+        </label>
       </form>
     </div>
 

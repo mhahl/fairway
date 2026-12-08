@@ -2469,6 +2469,7 @@ def _query_nodes():
         "q": q,
         "enroll_token": enroll_token,
         "auto_approve": auto_approve,
+        "auto_approve_managed": "auto_approve_nodes" in db.managed_setting_keys(),
         "fleet_etag": fleet_etag,
     }
 
