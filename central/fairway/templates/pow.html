@@ -10,42 +10,42 @@
   }"
 >
   <!-- Header Actions & Unified Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
-    <div role="tablist" class="tabs tabs-border">
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
+    <div role="tablist" class="tabs tabs-border -mb-px">
       <a
         role="tab"
         aria-selected="{{ 'true' if tab == 'policies' else 'false' }}"
         href="{{ url_for('ui.compute_challenge', tab='policies') }}"
-        class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'policies' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'policies' else 'text-base-content/70' }}"
       >
-        Challenge Policies <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_policies }}</span>
+        Challenge policies <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_policies }}</span>
       </a>
       <a
         role="tab"
         aria-selected="{{ 'true' if tab == 'settings' else 'false' }}"
         href="{{ url_for('ui.compute_challenge', tab='settings') }}"
-        class="tab text-xs font-medium {{ 'tab-active text-primary' if tab == 'settings' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium {{ 'tab-active text-primary' if tab == 'settings' else 'text-base-content/70' }}"
       >
-        Settings &amp; Secret
+        Settings &amp; secret
       </a>
       <a
         role="tab"
         aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}"
         href="{{ url_for('ui.compute_challenge', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
-        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/70' }}"
       >
-        YAML Editor
+        YAML editor
       </a>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2 pb-2">
       <a
         href="{{ url_for('ui.pow_challenge_preview') }}"
         target="_blank"
         rel="noopener"
-        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+        class="btn btn-sm gap-1.5"
       >
-        {{ icon('external', 'w-3.5 h-3.5') }} Preview Challenge
+        {{ icon('external', 'w-3.5 h-3.5 stroke-[1.5]') }} Preview challenge
       </a>
       {% if tab == 'policies' %}
       <button
@@ -54,7 +54,7 @@
         hx-target="#pow-modal-slot"
         class="btn btn-sm btn-primary gap-1.5"
       >
-        {{ icon('plus', 'w-4 h-4') }} Add Challenge Policy
+        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add challenge policy
       </button>
       {% endif %}
     </div>
@@ -62,42 +62,42 @@
 
   {% if tab == 'policies' %}
   <!-- 24h Compute Challenge Telemetry KPI Strip -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Challenges Issued (24h)</div>
-      <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-info">{{ issued_24h|fmt_num }}</div>
-      <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ enabled_policies }}/{{ total_policies }} policies active</div>
+  <div class="stats stats-vertical md:stats-horizontal w-full border border-base-300 bg-base-100">
+    <div class="stat">
+      <div class="stat-title font-mono text-xs uppercase tracking-wider">Challenges issued (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-accent">{{ issued_24h|fmt_num }}</div>
+      <div class="stat-desc font-mono tabular-nums">{{ enabled_policies }}/{{ total_policies }} policies active</div>
     </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Solved &amp; Passed (24h)</div>
-      <div class="mt-2 text-2xl font-bold font-mono tabular-nums text-success">{{ passed_24h|fmt_num }}</div>
-      <div class="mt-1 text-xs text-base-content/55 font-mono tabular-nums">{{ pass_rate }}% pass rate</div>
+    <div class="stat">
+      <div class="stat-title font-mono text-xs uppercase tracking-wider">Solved &amp; passed (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-success">{{ passed_24h|fmt_num }}</div>
+      <div class="stat-desc font-mono tabular-nums">{{ pass_rate }}% pass rate</div>
     </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Failed Verifications (24h)</div>
-      <div class="mt-2 text-2xl font-bold font-mono tabular-nums {{ 'text-error' if failed_24h > 0 else 'text-base-content' }}">{{ failed_24h|fmt_num }}</div>
-      <div class="mt-1 text-xs text-base-content/55">Invalid, expired, or replayed</div>
+    <div class="stat">
+      <div class="stat-title font-mono text-xs uppercase tracking-wider">Failed verifications (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-error' if failed_24h > 0 else 'text-base-content' }}">{{ failed_24h|fmt_num }}</div>
+      <div class="stat-desc">Invalid, expired, or replayed</div>
     </div>
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-4">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Other Challenge Sources</div>
-      <div class="mt-2 flex flex-wrap items-center gap-2 font-mono tabular-nums text-sm font-semibold">
+    <div class="stat">
+      <div class="stat-title font-mono text-xs uppercase tracking-wider">Other challenge sources</div>
+      <div class="stat-value text-base font-mono tabular-nums flex flex-wrap items-center gap-2 mt-1.5">
         <a href="{{ url_for('ui.rules') }}" class="text-primary hover:underline">{{ challenge_rules_count }} rules</a>
-        <span class="text-base-content/30">&middot;</span>
+        <span class="text-base-content/35">&middot;</span>
         <a href="{{ url_for('ui.blocklists') }}" class="text-primary hover:underline">{{ challenge_feeds_count }} feeds</a>
-        <span class="text-base-content/30">&middot;</span>
+        <span class="text-base-content/35">&middot;</span>
         <a href="{{ url_for('ui.decisions', action='challenge') }}" class="text-primary hover:underline">{{ challenge_decisions_count }} IPs</a>
       </div>
-      <div class="mt-1 text-xs text-base-content/55">URL rules, GeoIP/ASN feeds &amp; decisions</div>
+      <div class="stat-desc">URL rules, GeoIP/ASN feeds &amp; decisions</div>
     </div>
   </div>
 
   <!-- Precedence Hint -->
-  <div class="bg-base-100 border border-base-content/10 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/65">
+  <div class="rounded-box bg-base-100 border border-base-300 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/75">
     <span>
-      <strong class="text-base-content font-semibold">Policy Precedence:</strong>
+      <strong class="text-base-content font-semibold">Policy precedence:</strong>
       Most-specific host match wins (<code class="font-mono">exact host</code> &gt; <code class="font-mono">*.wildcard</code> &gt; <code class="font-mono">catch-all</code>), tie-broken by highest difficulty. The winning policy owns its exemptions and difficulty.
     </span>
-    <span class="font-mono text-[11px] text-base-content/50">Default: D{{ s.pow_default_difficulty or 4 }} &middot; {{ (s.pow_default_mode or 'auto')|capitalize }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
+    <span class="font-mono tabular-nums text-[11px] text-accent">Default: D{{ s.pow_default_difficulty or 4 }} &middot; {{ (s.pow_default_mode or 'auto')|capitalize }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
   </div>
 
   <!-- Full-Width Challenge Policies Table -->
@@ -106,138 +106,147 @@
   </div>
 
   {% elif tab == 'settings' %}
-  <!-- Global Challenge Defaults & Branding (Full Width) -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-    <div>
-      <h2 class="text-sm font-semibold">Global Challenge Defaults &amp; Interstitial Branding</h2>
-      <p class="text-xs text-base-content/55">Applies to challenge URL rules, IP/CIDR decisions, challenge blocklists, and interstitial UI across all edge nodes.</p>
-    </div>
+  <!-- Global Challenge Defaults & Branding -->
+  <section class="card card-border bg-base-100 border-base-300">
+    <div class="card-body p-5 gap-4">
+      <div>
+        <h2 class="sg-heading text-sm font-bold">Global challenge defaults &amp; interstitial branding</h2>
+        <p class="text-xs text-base-content/65">Applies to challenge URL rules, IP/CIDR decisions, challenge blocklists, and interstitial UI across all edge nodes.</p>
+      </div>
 
-    <form hx-post="{{ url_for('ui.update_pow_settings') }}" hx-swap="none" class="space-y-4 text-xs">
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-        <div>
-          <label for="pow-default-diff" class="font-medium text-base-content/75">Default Difficulty (leading hex zeros)</label>
-          <select id="pow-default-diff" name="pow_default_difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            {% set cur_diff = (s.pow_default_difficulty or '4')|int %}
-            {% for d, hint in [
-              (1, 'D1 (4 bits · instant, testing)'),
-              (2, 'D2 (8 bits · < 5ms)'),
-              (3, 'D3 (12 bits · ~15ms)'),
-              (4, 'D4 (16 bits · ~0.15s, Recommended)'),
-              (5, 'D5 (20 bits · ~2s, High Protection)'),
-              (6, 'D6 (24 bits · ~25s, Extreme)'),
-              (7, 'D7 (28 bits · minutes)'),
-              (8, 'D8 (32 bits · max)')
-            ] %}
-            <option value="{{ d }}" {{ 'selected' if cur_diff == d }}>{{ hint }}</option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <div>
-          <label for="pow-default-mode" class="font-medium text-base-content/75">Default Challenge Mode</label>
-          {% set cur_mode = s.pow_default_mode or 'auto' %}
-          <select id="pow-default-mode" name="pow_default_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background challenge)</option>
-            <option value="interactive" {{ 'selected' if cur_mode == 'interactive' }}>Interactive (click to verify)</option>
-          </select>
-        </div>
-
-        <div>
-          <label for="pow-chal-ttl" class="font-medium text-base-content/75">Challenge Expiry (seconds)</label>
-          <input id="pow-chal-ttl" type="number" name="pow_challenge_ttl_sec" value="{{ s.pow_challenge_ttl_sec or 300 }}" min="30" max="3600" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-
-        <div>
-          <div class="flex items-center justify-between gap-2">
-            <label for="pow-cookie-ttl" class="font-medium text-base-content/75">Pass Cookie TTL (sec)</label>
-            <div class="flex gap-1">
-              {% for sec, lbl in [('3600', '1h'), ('43200', '12h'), ('86400', '24h'), ('604800', '7d')] %}
-              <button type="button" @click="cookieTtl = '{{ sec }}'" class="px-1.5 py-0.5 rounded text-[10px] font-mono border border-base-content/15" :class="cookieTtl === '{{ sec }}' ? 'bg-primary/15 text-primary border-primary/30' : 'bg-base-200'">{{ lbl }}</button>
+      <form hx-post="{{ url_for('ui.update_pow_settings') }}" hx-swap="none" class="space-y-4 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          <fieldset class="fieldset">
+            <label for="pow-default-diff" class="label text-xs font-medium text-base-content/80">Default difficulty (leading hex zeros)</label>
+            <select id="pow-default-diff" name="pow_default_difficulty" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
+              {% set cur_diff = (s.pow_default_difficulty or '4')|int %}
+              {% for d, hint in [
+                (1, 'D1 (4 bits · instant, testing)'),
+                (2, 'D2 (8 bits · < 5ms)'),
+                (3, 'D3 (12 bits · ~15ms)'),
+                (4, 'D4 (16 bits · ~0.15s, recommended)'),
+                (5, 'D5 (20 bits · ~2s, high protection)'),
+                (6, 'D6 (24 bits · ~25s, extreme)'),
+                (7, 'D7 (28 bits · minutes)'),
+                (8, 'D8 (32 bits · max)')
+              ] %}
+              <option value="{{ d }}" {{ 'selected' if cur_diff == d }}>{{ hint }}</option>
               {% endfor %}
+            </select>
+          </fieldset>
+
+          <fieldset class="fieldset">
+            <label for="pow-default-mode" class="label text-xs font-medium text-base-content/80">Default challenge mode</label>
+            {% set cur_mode = s.pow_default_mode or 'auto' %}
+            <select id="pow-default-mode" name="pow_default_mode" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background challenge)</option>
+              <option value="interactive" {{ 'selected' if cur_mode == 'interactive' }}>Interactive (click to verify)</option>
+            </select>
+          </fieldset>
+
+          <fieldset class="fieldset">
+            <label for="pow-chal-ttl" class="label text-xs font-medium text-base-content/80">Challenge expiry (seconds)</label>
+            <input id="pow-chal-ttl" type="number" name="pow_challenge_ttl_sec" value="{{ s.pow_challenge_ttl_sec or 300 }}" min="30" max="3600" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+
+          <fieldset class="fieldset">
+            <div class="flex items-center justify-between gap-2">
+              <label for="pow-cookie-ttl" class="label text-xs font-medium text-base-content/80">Pass cookie TTL (sec)</label>
+              <div class="flex gap-1">
+                {% for sec, lbl in [('3600', '1h'), ('43200', '12h'), ('86400', '24h'), ('604800', '7d')] %}
+                <button type="button" @click="cookieTtl = '{{ sec }}'" class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer" :class="cookieTtl === '{{ sec }}' ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75'">{{ lbl }}</button>
+                {% endfor %}
+              </div>
             </div>
-          </div>
-          <input id="pow-cookie-ttl" type="number" name="pow_cookie_ttl_sec" x-model="cookieTtl" min="60" max="2592000" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <input id="pow-cookie-ttl" type="number" name="pow_cookie_ttl_sec" x-model="cookieTtl" min="60" max="2592000" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
         </div>
-      </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div>
-          <label for="pow-page-title" class="font-medium text-base-content/75">Challenge Page Title</label>
-          <input id="pow-page-title" type="text" name="pow_page_title" value="{{ s.pow_page_title or 'Verifying your browser' }}" maxlength="120" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <fieldset class="fieldset">
+            <label for="pow-page-title" class="label text-xs font-medium text-base-content/80">Challenge page title</label>
+            <input id="pow-page-title" type="text" name="pow_page_title" value="{{ s.pow_page_title or 'Verifying your browser' }}" maxlength="120" class="input input-sm w-full bg-base-100 border-base-300">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="pow-page-sub" class="label text-xs font-medium text-base-content/80">Challenge page subtitle</label>
+            <input id="pow-page-sub" type="text" name="pow_page_subtitle" value="{{ s.pow_page_subtitle or 'Please wait while we verify your browser.' }}" maxlength="240" class="input input-sm w-full bg-base-100 border-base-300">
+          </fieldset>
         </div>
-        <div>
-          <label for="pow-page-sub" class="font-medium text-base-content/75">Challenge Page Subtitle</label>
-          <input id="pow-page-sub" type="text" name="pow_page_subtitle" value="{{ s.pow_page_subtitle or 'Please wait while we verify your browser.' }}" maxlength="240" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
-        </div>
-      </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-content/10">
-        <a
-          href="{{ url_for('ui.pow_challenge_preview') }}"
-          target="_blank"
-          rel="noopener"
-          class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
-        >
-          {{ icon('external', 'w-3.5 h-3.5') }} Open Live Preview
-        </a>
-        <button type="submit" class="btn btn-sm btn-primary">Save Challenge Settings</button>
-      </div>
-    </form>
+        <!-- Settings Form Footer: Left-aligned Save primary action -->
+        <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-base-300">
+          <button type="submit" class="btn btn-sm btn-primary">Save challenge settings</button>
+          <a
+            href="{{ url_for('ui.pow_challenge_preview') }}"
+            target="_blank"
+            rel="noopener"
+            class="btn btn-sm bg-base-100 border-base-300 gap-1.5"
+          >
+            {{ icon('external', 'w-3.5 h-3.5 stroke-[1.5]') }} Open live preview
+          </a>
+        </div>
+      </form>
+    </div>
   </section>
 
-  <!-- Fleet Signing Secret & Per-Site Caddyfile (min-w-0 prevents <pre> from squashing sibling column) -->
+  <!-- Fleet Signing Secret & Per-Site Caddyfile -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-    <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-      <div>
-        <h2 class="text-sm font-semibold">Fleet Challenge Signing Secret</h2>
-        <p class="text-xs text-base-content/55 mt-1">
-          Synced securely over <code class="font-mono">/api/v1/sync</code> so pass cookies work across every edge node. Cookies are host-only and bound to <code class="font-mono">Host + User-Agent + /24 (IPv4) or /64 (IPv6)</code>. Never included in YAML exports.
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <input
-          id="pow-secret-field"
-          :type="showSecret ? 'text' : 'password'"
-          readonly
-          value="{{ s.pow_secret }}"
-          aria-label="Fleet Challenge Signing Secret"
-          class="input input-sm flex-1 min-w-0 bg-base-200 border border-base-content/10 font-mono text-xs"
-        >
-        <button type="button" @click="showSecret = !showSecret" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0" x-text="showSecret ? 'Hide' : 'Reveal'"></button>
-        <button type="button" data-copy="{{ s.pow_secret }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0">Copy</button>
-      </div>
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-content/10 text-xs">
-        <span class="text-base-content/55">Rotating invalidates all active <code class="font-mono">_fairway_pow</code> cookies on next sync.</span>
-        <form
-          action="{{ url_for('ui.rotate_pow_secret') }}"
-          method="post"
-          data-confirm="Rotate fleet challenge signing secret? All currently verified browsers will re-solve the challenge on next sync."
-          data-confirm-title="Rotate Signing Secret"
-          data-confirm-text="Rotate Secret"
-          data-confirm-variant="warning"
-        >
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="btn btn-xs btn-warning btn-soft shrink-0">Rotate Secret</button>
-        </form>
+    <section class="min-w-0 card card-border bg-base-100 border-base-300">
+      <div class="card-body p-5 gap-4">
+        <div>
+          <h2 class="sg-heading text-sm font-bold">Fleet challenge signing secret</h2>
+          <p class="text-xs text-base-content/65 mt-1">
+            Synced securely over <code class="font-mono">/api/v1/sync</code> so pass cookies work across every edge node. Cookies are host-only and bound to <code class="font-mono">Host + User-Agent + /24 (IPv4) or /64 (IPv6)</code>. Never included in YAML exports.
+          </p>
+        </div>
+        <fieldset class="fieldset">
+          <label for="pow-secret-field" class="label text-xs font-medium text-base-content/80">Signing secret</label>
+          <div class="flex items-center gap-2">
+            <input
+              id="pow-secret-field"
+              :type="showSecret ? 'text' : 'password'"
+              readonly
+              value="{{ s.pow_secret }}"
+              class="input input-sm flex-1 min-w-0 bg-base-100 border-base-300 font-mono text-xs"
+            >
+            <button type="button" @click="showSecret = !showSecret" class="btn btn-sm bg-base-100 border-base-300 shrink-0" x-text="showSecret ? 'Hide' : 'Reveal'"></button>
+            <button type="button" data-copy="{{ s.pow_secret }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm bg-base-100 border-base-300 shrink-0">Copy</button>
+          </div>
+        </fieldset>
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300 text-xs">
+          <span class="text-base-content/65">Rotating invalidates all active <code class="font-mono">_fairway_pow</code> cookies on next sync.</span>
+          <form
+            action="{{ url_for('ui.rotate_pow_secret') }}"
+            method="post"
+            data-confirm="Rotate fleet challenge signing secret? All currently verified browsers will re-solve the challenge on next sync."
+            data-confirm-title="Rotate signing secret"
+            data-confirm-text="Rotate secret"
+            data-confirm-variant="warning"
+          >
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-xs btn-warning btn-soft shrink-0">Rotate secret</button>
+          </form>
+        </div>
       </div>
     </section>
 
-    <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold">Per-Site Caddyfile Directive</h2>
-        <span class="text-[11px] font-mono text-base-content/50">Optional local override</span>
-      </div>
-      <p class="text-xs text-base-content/55">
-        Enable Compute Challenge directly on a Caddy site block (applies when no central Compute Challenge policy matches the host):
-      </p>
-      <pre class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto text-base-content/80">protected.example.com {
+    <section class="min-w-0 card card-border bg-base-100 border-base-300">
+      <div class="card-body p-5 gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="sg-heading text-sm font-bold">Per-site Caddyfile directive</h2>
+          <span class="badge badge-xs badge-ghost font-mono">Optional local override</span>
+        </div>
+        <p class="text-xs text-base-content/65">
+          Enable compute challenge directly on a Caddy site block (applies when no central compute challenge policy matches the host):
+        </p>
+        <pre class="p-3.5 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] overflow-x-auto"><code>protected.example.com {
     fairway {
         challenge 4 interactive
         exempt_path /api/webhooks/ /rss.xml
     }
     reverse_proxy app:8080
-}</pre>
+}</code></pre>
+      </div>
     </section>
   </div>
 

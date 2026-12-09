@@ -366,7 +366,7 @@ def test_ui_pow_console_and_workflows(client, fairway_ctx):
     assert prev.status_code == 200
     assert b"fairway-pow-preview-cfg" in prev.data
     assert b"Verifying your browser" in prev.data
-    assert b"Back to Compute Challenge" in prev.data
+    assert b"Back to compute challenge" in prev.data
 
     prev_inter = client.get("/pow/preview?mode=interactive")
     assert prev_inter.status_code == 200

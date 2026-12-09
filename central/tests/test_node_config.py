@@ -194,7 +194,7 @@ def test_wire_sync_config_etag_and_me_config_endpoint(client, fairway_ctx):
     r_page = client.get("/nodes/nd_cfg_1?tab=config")
     assert r_page.status_code == 200
     html = r_page.get_data(as_text=True)
-    assert "Config: Synced" in html
+    assert "Config: synced" in html
     assert "Primary EU Edge" in html
     assert "/webhooks/*" in html
 

@@ -123,10 +123,11 @@ def test_all_pages_render_zero_cdn_and_csrf_enforced(client, fairway_ctx):
         assert resp.status_code == 200, f"{path} returned {resp.status_code}"
         text = resp.get_data(as_text=True)
         assert not cdn_re.search(text), f"External CDN link found in {path}"
-        assert "sigaint" not in text.lower(), f"Sigaint branding found in {path}"
+        visible_text = re.sub(r"sigaint-(?:dark|light)(?:-hc)?", "", text, flags=re.IGNORECASE)
+        assert "sigaint" not in visible_text.lower(), f"Sigaint branding found in {path}"
         if path == "/":
             csrf_token = _extract_csrf(text)
-            assert "savedTheme = 'night'" in text
+            assert "savedTheme = 'sigaint-dark'" in text
             assert "[x-cloak]" in text
 
     # Timeline JSON endpoint
@@ -454,7 +455,7 @@ def test_first_class_yaml_editing_tab_and_modals(client, fairway_ctx):
     r_yaml_tab = client.get("/rules?tab=yaml&scope=rules")
     assert r_yaml_tab.status_code == 200
     yaml_page = r_yaml_tab.get_data(as_text=True)
-    assert "Declarative YAML Ruleset Editor" in yaml_page
+    assert "Declarative YAML ruleset editor" in yaml_page
     assert "rule_env_probe" in yaml_page
 
     # 2. Single URL rule YAML create + edit (pins rule ID) + validation error
@@ -632,7 +633,7 @@ def test_blocklists_management_full_flow(client, fairway_ctx, monkeypatch):
     assert r_bl.status_code == 200
     bl_html = r_bl.get_data(as_text=True)
     assert "0 ranges" in bl_html
-    assert "Check IP against Blocklists" in bl_html
+    assert "Check IP against blocklists" in bl_html
 
     # 2. Create custom feed with sync_now=1 + duplicate name returns clean 400 toast (not 500)
     monkeypatch.setattr("fairway.feeds._stream_feed_lines", lambda url: ["203.0.113.0/24", "198.51.100.5"])
@@ -701,7 +702,7 @@ def test_blocklists_management_full_flow(client, fairway_ctx, monkeypatch):
     )
     assert r_chk.status_code == 200
     chk_html = r_chk.get_data(as_text=True)
-    assert "Blocked at Edge" in chk_html
+    assert "Blocked at edge" in chk_html
     assert "203.0.113.0/24" in chk_html
     assert "Lab Custom Feed v2" in chk_html
 
@@ -746,7 +747,7 @@ def test_blocklists_management_full_flow(client, fairway_ctx, monkeypatch):
         rules_before = int(session.scalar(select(func.count()).select_from(URLRule)) or 0)
     r_yaml_tab = client.get("/blocklists?tab=yaml")
     assert r_yaml_tab.status_code == 200
-    assert "Blocklists YAML Configuration" in r_yaml_tab.get_data(as_text=True)
+    assert "Blocklists YAML configuration" in r_yaml_tab.get_data(as_text=True)
 
     bl_doc = """
 version: 1
@@ -905,7 +906,7 @@ def test_security_engines_filters_drawer_actions_and_enrollment(client, fairway_
     assert r_nodes.status_code == 200
     html = r_nodes.get_data(as_text=True)
     assert f"Fleet ETag: {fleet_etag}" in html
-    assert "Approve All Pending (1)" in html
+    assert "Approve all pending (1)" in html
     assert "Re-activate" in html
     assert "(2.5%)" in html
     assert "1 alerts" in html
@@ -926,7 +927,7 @@ def test_security_engines_filters_drawer_actions_and_enrollment(client, fairway_
     r_detail = client.get("/nodes/nd_on")
     assert r_detail.status_code == 200
     d_html = r_detail.get_data(as_text=True)
-    assert "Overview &amp; Telemetry" in d_html
+    assert "Overview &amp; telemetry" in d_html
     assert "app.example.com" in d_html
     assert "203.0.113.55" in d_html
     assert "50.0%" in d_html
@@ -975,7 +976,7 @@ def test_security_engines_filters_drawer_actions_and_enrollment(client, fairway_
     assert r_tog.status_code == 302
     assert db.get_setting("auto_approve_nodes") == "false"
     # Enroll modal reflects Manual Approval mode
-    assert "Manual Approval Required" in client.get("/nodes").get_data(as_text=True)
+    assert "Manual approval required" in client.get("/nodes").get_data(as_text=True)
 
 
 def test_yaml_unchecked_replace_preserves_existing_rules_and_blocklists(client, fairway_ctx):
@@ -2127,26 +2128,26 @@ def test_settings_tabs_and_redirects(client, fairway_ctx):
     # Default / invalid tab renders General tab
     for url in ("/settings", "/settings?tab=general", "/settings?tab=bogus"):
         html = client.get(url).get_data(as_text=True)
-        assert "Fleet Enrollment" in html
-        assert "Access Log Retention" in html
-        assert "Automation API Tokens" not in html
+        assert "Fleet enrollment" in html
+        assert "Access log retention" in html
+        assert "Automation API tokens" not in html
 
     # Each dedicated tab renders only its section
     al_html = client.get("/settings?tab=allowlists").get_data(as_text=True)
-    assert "Allowlists &amp; Trusted Proxies" in al_html
-    assert "Fleet Enrollment" not in al_html
+    assert "Allowlists &amp; trusted proxies" in al_html
+    assert "Fleet enrollment" not in al_html
 
     eng_html = client.get("/settings?tab=engines").get_data(as_text=True)
-    assert "Security Engine Fleet Defaults" in eng_html
-    assert "Fleet Enrollment" not in eng_html
+    assert "Security engine fleet defaults" in eng_html
+    assert "Fleet enrollment" not in eng_html
 
     notif_html = client.get("/settings?tab=notifications").get_data(as_text=True)
     assert "Notifications (SMTP &amp; Telegram)" in notif_html
-    assert "Fleet Enrollment" not in notif_html
+    assert "Fleet enrollment" not in notif_html
 
     tok_html = client.get("/settings?tab=tokens").get_data(as_text=True)
-    assert "Automation API Tokens" in tok_html
-    assert "Fleet Enrollment" not in tok_html
+    assert "Automation API tokens" in tok_html
+    assert "Fleet enrollment" not in tok_html
 
     # POST handlers redirect back to their originating tab
     r_eng = client.post(

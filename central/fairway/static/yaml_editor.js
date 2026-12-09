@@ -1,6 +1,6 @@
 /**
  * Fairway Web Console — CodeMirror 6 YAML Editor with live AST highlighting,
- * js-yaml diagnostics, Night/Corporate theme sync, and transparent textarea binding.
+ * js-yaml diagnostics, Sigaint v3.0 theme sync, and transparent textarea binding.
  */
 
 import { EditorState, Compartment } from '@codemirror/state';
@@ -42,33 +42,34 @@ const EDITORS = new WeakMap();
 const ACTIVE_RECORDS = new Set();
 
 function isDarkTheme() {
-  return document.documentElement.getAttribute('data-theme') !== 'corporate';
+  const t = document.documentElement.getAttribute('data-theme');
+  return t !== 'sigaint-light' && t !== 'sigaint-light-hc';
 }
 
 function buildSyntaxStyle(dark) {
   if (dark) {
     return HighlightStyle.define([
-      { tag: tags.propertyName, color: '#7dd3fc', fontWeight: '500' },
-      { tag: tags.string, color: '#86efac' },
-      { tag: [tags.number, tags.float, tags.integer], color: '#fcd34d' },
-      { tag: [tags.bool, tags.atom, tags.null], color: '#c4b5fd', fontWeight: '600' },
-      { tag: tags.comment, color: '#94a3b8', fontStyle: 'italic' },
-      { tag: [tags.meta, tags.documentMeta], color: '#38bdf8', fontWeight: '600' },
-      { tag: [tags.labelName, tags.special(tags.string)], color: '#fda4af' },
-      { tag: tags.punctuation, color: '#94a3b8' },
-      { tag: tags.invalid, color: '#f87171', textDecoration: 'underline wavy' },
+      { tag: tags.propertyName, color: '#58A6FF', fontWeight: '500' },
+      { tag: tags.string, color: '#3FB950' },
+      { tag: [tags.number, tags.float, tags.integer], color: '#22D3EE' },
+      { tag: [tags.bool, tags.atom, tags.null], color: '#A371F7', fontWeight: '600' },
+      { tag: tags.comment, color: '#6B7E96', fontStyle: 'italic' },
+      { tag: [tags.meta, tags.documentMeta], color: '#22D3EE', fontWeight: '600' },
+      { tag: [tags.labelName, tags.special(tags.string)], color: '#67E8F9' },
+      { tag: tags.punctuation, color: '#8B9BB0' },
+      { tag: tags.invalid, color: '#F85149', textDecoration: 'underline wavy' },
     ]);
   }
   return HighlightStyle.define([
-    { tag: tags.propertyName, color: '#0369a1', fontWeight: '600' },
-    { tag: tags.string, color: '#15803d' },
-    { tag: [tags.number, tags.float, tags.integer], color: '#b45309' },
-    { tag: [tags.bool, tags.atom, tags.null], color: '#6d28d9', fontWeight: '600' },
-    { tag: tags.comment, color: '#64748b', fontStyle: 'italic' },
-    { tag: [tags.meta, tags.documentMeta], color: '#0284c7', fontWeight: '600' },
-    { tag: [tags.labelName, tags.special(tags.string)], color: '#be123c' },
-    { tag: tags.punctuation, color: '#475569' },
-    { tag: tags.invalid, color: '#dc2626', textDecoration: 'underline wavy' },
+    { tag: tags.propertyName, color: '#0B63CE', fontWeight: '600' },
+    { tag: tags.string, color: '#157347' },
+    { tag: [tags.number, tags.float, tags.integer], color: '#0E7490' },
+    { tag: [tags.bool, tags.atom, tags.null], color: '#6D42C7', fontWeight: '600' },
+    { tag: tags.comment, color: '#526071', fontStyle: 'italic' },
+    { tag: [tags.meta, tags.documentMeta], color: '#0E7490', fontWeight: '600' },
+    { tag: [tags.labelName, tags.special(tags.string)], color: '#0E7490' },
+    { tag: tags.punctuation, color: '#526071' },
+    { tag: tags.invalid, color: '#C81E32', textDecoration: 'underline wavy' },
   ]);
 }
 
@@ -81,11 +82,12 @@ function buildEditorTheme(dark, heightMode) {
   return EditorView.theme(
     {
       '&': {
-        backgroundColor: 'var(--color-base-300)',
+        backgroundColor: dark ? 'var(--color-neutral)' : 'var(--color-base-100)',
         color: 'var(--color-base-content)',
         fontSize: '12px',
         fontFamily:
-          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+          "var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)",
+        fontVariantNumeric: 'tabular-nums',
         ...heightRule,
       },
       '.cm-scroller': {
@@ -102,23 +104,19 @@ function buildEditorTheme(dark, heightMode) {
       },
       '.cm-gutters': {
         backgroundColor: 'var(--color-base-200)',
-        color: dark ? 'rgba(226, 232, 240, 0.42)' : 'rgba(15, 23, 42, 0.45)',
-        borderRight: dark
-          ? '1px solid rgba(255, 255, 255, 0.08)'
-          : '1px solid rgba(15, 23, 42, 0.09)',
+        color: dark ? '#6B7E96' : '#526071',
+        borderRight: '1px solid var(--color-base-300)',
         userSelect: 'none',
       },
       '.cm-activeLineGutter': {
-        backgroundColor: dark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(2, 132, 199, 0.1)',
+        backgroundColor: dark ? 'rgba(88, 166, 255, 0.14)' : 'rgba(11, 99, 206, 0.08)',
         color: 'var(--color-base-content)',
       },
       '.cm-activeLine': {
-        backgroundColor: dark ? 'rgba(255, 255, 255, 0.035)' : 'rgba(15, 23, 42, 0.035)',
+        backgroundColor: dark ? 'rgba(88, 166, 255, 0.08)' : 'rgba(11, 99, 206, 0.06)',
       },
       '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
-        backgroundColor: dark
-          ? 'rgba(56, 189, 248, 0.24) !important'
-          : 'rgba(37, 99, 235, 0.18) !important',
+        backgroundColor: dark ? '#1A3A5C !important' : '#D9ECFF !important',
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: 'var(--color-primary)',
@@ -134,9 +132,7 @@ function buildEditorTheme(dark, heightMode) {
       '.cm-panels': {
         backgroundColor: 'var(--color-base-200)',
         color: 'var(--color-base-content)',
-        borderBottom: dark
-          ? '1px solid rgba(255, 255, 255, 0.1)'
-          : '1px solid rgba(15, 23, 42, 0.1)',
+        borderBottom: '1px solid var(--color-base-300)',
       },
       '.cm-search': {
         padding: '6px 10px',
@@ -149,9 +145,7 @@ function buildEditorTheme(dark, heightMode) {
       '.cm-textfield': {
         backgroundColor: 'var(--color-base-100)',
         color: 'var(--color-base-content)',
-        border: dark
-          ? '1px solid rgba(255, 255, 255, 0.16)'
-          : '1px solid rgba(15, 23, 42, 0.16)',
+        border: '1px solid var(--color-base-300)',
         borderRadius: '6px',
         padding: '2px 8px',
         fontSize: '12px',
@@ -160,9 +154,7 @@ function buildEditorTheme(dark, heightMode) {
         backgroundImage: 'none',
         backgroundColor: 'var(--color-base-100)',
         color: 'var(--color-base-content)',
-        border: dark
-          ? '1px solid rgba(255, 255, 255, 0.16)'
-          : '1px solid rgba(15, 23, 42, 0.16)',
+        border: '1px solid var(--color-base-300)',
         borderRadius: '6px',
         padding: '2px 8px',
         cursor: 'pointer',
@@ -173,10 +165,9 @@ function buildEditorTheme(dark, heightMode) {
       '.cm-tooltip': {
         backgroundColor: 'var(--color-base-100)',
         color: 'var(--color-base-content)',
-        border: dark
-          ? '1px solid rgba(255, 255, 255, 0.15)'
-          : '1px solid rgba(15, 23, 42, 0.15)',
+        border: '1px solid var(--color-base-300)',
         borderRadius: '8px',
+        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
       },
       '.cm-diagnostic-error': {
         borderLeft: '3px solid var(--color-error)',
@@ -234,7 +225,7 @@ function enhanceTextarea(textarea) {
   const wrapComp = new Compartment();
 
   const shell = document.createElement('div');
-  shell.className = 'fw-yaml-editor rounded-lg border border-base-content/10 focus-within:border-primary transition-colors overflow-hidden bg-base-300';
+  shell.className = 'fw-yaml-editor rounded-box border border-base-300 focus-within:border-primary transition-colors overflow-hidden bg-base-100';
 
   const host = document.createElement('div');
   host.className = 'fw-yaml-cm-host';
@@ -242,7 +233,7 @@ function enhanceTextarea(textarea) {
 
   const statusBar = document.createElement('div');
   statusBar.className =
-    'fw-yaml-status px-3 py-1.5 bg-base-200/80 border-t border-base-content/10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-base-content/60';
+    'fw-yaml-status px-3 py-1.5 bg-base-200 border-t border-base-300 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-base-content/65';
 
   const leftGroup = document.createElement('div');
   leftGroup.className = 'flex items-center gap-3';

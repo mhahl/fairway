@@ -3,11 +3,12 @@ WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY fairway/static/input.css ./fairway/static/input.css
+COPY fairway/static/sigaint-daisyui-plugin.css ./fairway/static/sigaint-daisyui-plugin.css
 COPY fairway/static/yaml_editor.js ./fairway/static/yaml_editor.js
 COPY fairway/static/icons.js ./fairway/static/icons.js
 COPY fairway/templates ./fairway/templates
 COPY fairway/ui.py ./fairway/ui.py
-RUN npm run build:css && npm run build:editor && npm run build:icons
+RUN npm run build:fonts && npm run build:css && npm run build:editor && npm run build:icons
 
 FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 AS oauth2-proxy
 
@@ -22,6 +23,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=oauth2-proxy /bin/oauth2-proxy /usr/local/bin/oauth2-proxy
 COPY fairway ./fairway
 COPY --from=css-builder /build/fairway/static/app.css ./fairway/static/app.css
+COPY --from=css-builder /build/fairway/static/fonts ./fairway/static/fonts
 COPY --from=css-builder /build/fairway/static/vendor/yaml-editor.min.js ./fairway/static/vendor/yaml-editor.min.js
 COPY --from=css-builder /build/fairway/static/vendor/icons.min.js ./fairway/static/vendor/icons.min.js
 COPY seed ./seed

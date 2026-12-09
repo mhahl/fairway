@@ -1,0 +1,385 @@
+/* ==========================================================================
+ * Sigaint Design System v3.0 — Generated File (DO NOT EDIT DIRECTLY)
+ * Source: tokens/*.tokens.json | Build: npm run build:tokens
+ * Architecture: GitHub Primer Functional Tokens (Arctic Blue & Obsidian)
+ * ========================================================================== */
+
+/* PACKAGE BUILD ONLY — Tailwind CSS v4 + DaisyUI v5 (@plugin syntax)
+ * Usage in your main app.css:
+ *   @import "tailwindcss";
+ *   @import "./path/to/sigaint-daisyui-plugin.css";
+ *
+ * Includes:
+ *   - All 4 WCAG AA/AAA Sigaint themes (sigaint-light, sigaint-dark, sigaint-light-hc, sigaint-dark-hc)
+ *   - Tailwind v4 @theme font tokens (font-display, font-sans, font-mono)
+ *   - Unlayered Primer Component Calibration Layer (beats DaisyUI v5 @layer utilities cleanly)
+ *   - .sg-* engineering helpers (OS-adaptive Light/Dark .sg-accent-top & CSP-safe .sg-grid-bg)
+ *
+ * Consoles defaulting to dark with a manual switcher: set <html data-theme="sigaint-dark">
+ * and add the pre-paint <head> FOUC script documented in ai/component-recipes.md — never hand-edit this file.
+ */
+
+@plugin "daisyui" {
+  themes: false;
+}
+
+@theme {
+  --font-display: 'Arboria', 'Plus Jakarta Sans', 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+@plugin "daisyui/theme" {
+  name: "sigaint-light";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: #FFFFFF;
+  --color-base-200: #F6F8FA;
+  --color-base-300: #D0D9E2;
+  --root-bg: var(--color-base-200);
+  --sg-surface-header: #FAFBFD;
+  --sg-surface-subtle: var(--sg-surface-header);
+  --color-base-content: #0D131A;
+  --color-primary: #0B63CE;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #0E7490;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #0E7490;
+  --color-accent-content: #FFFFFF;
+  --color-neutral: #070A0E;
+  --color-neutral-content: #E6EDF3;
+  --color-info: #0B63CE;
+  --color-info-content: #FFFFFF;
+  --color-success: #157347;
+  --color-success-content: #FFFFFF;
+  --color-warning: #9A5B00;
+  --color-warning-content: #FFFFFF;
+  --color-error: #C81E32;
+  --color-error-content: #FFFFFF;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.5rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "sigaint-dark";
+  default: false;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: #131920;
+  --color-base-200: #0B0F14;
+  --color-base-300: #27313E;
+  --root-bg: var(--color-base-200);
+  --sg-surface-header: #1C242E;
+  --sg-surface-subtle: var(--sg-surface-header);
+  --color-base-content: #E6EDF3;
+  --color-primary: #1765D8;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #0891B2;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #22D3EE;
+  --color-accent-content: #04151A;
+  --color-neutral: #070A0E;
+  --color-neutral-content: #E6EDF3;
+  --color-info: #58A6FF;
+  --color-info-content: #04101F;
+  --color-success: #3FB950;
+  --color-success-content: #041509;
+  --color-warning: #E3B341;
+  --color-warning-content: #1A1100;
+  --color-error: #F85149;
+  --color-error-content: #1A0406;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.5rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "sigaint-light-hc";
+  default: false;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: #FFFFFF;
+  --color-base-200: #F2F5F8;
+  --color-base-300: #526071;
+  --root-bg: var(--color-base-200);
+  --sg-surface-header: #FFFFFF;
+  --sg-surface-subtle: var(--sg-surface-header);
+  --color-base-content: #05080D;
+  --color-primary: #054EA8;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #155E75;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #155E75;
+  --color-accent-content: #FFFFFF;
+  --color-neutral: #070A0E;
+  --color-neutral-content: #E6EDF3;
+  --color-info: #054EA8;
+  --color-info-content: #FFFFFF;
+  --color-success: #0F5334;
+  --color-success-content: #FFFFFF;
+  --color-warning: #734200;
+  --color-warning-content: #FFFFFF;
+  --color-error: #881322;
+  --color-error-content: #FFFFFF;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.5rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "sigaint-dark-hc";
+  default: false;
+  prefersdark: false;
+  color-scheme: "dark";
+  --color-base-100: #0C1117;
+  --color-base-200: #030508;
+  --color-base-300: #5B6D82;
+  --root-bg: var(--color-base-200);
+  --sg-surface-header: #131920;
+  --sg-surface-subtle: var(--sg-surface-header);
+  --color-base-content: #FFFFFF;
+  --color-primary: #1765D8;
+  --color-primary-content: #FFFFFF;
+  --color-secondary: #0891B2;
+  --color-secondary-content: #FFFFFF;
+  --color-accent: #67E8F9;
+  --color-accent-content: #04151A;
+  --color-neutral: #000000;
+  --color-neutral-content: #FFFFFF;
+  --color-info: #79C0FF;
+  --color-info-content: #04101F;
+  --color-success: #56D364;
+  --color-success-content: #041509;
+  --color-warning: #F0C65A;
+  --color-warning-content: #1A1100;
+  --color-error: #FF7B72;
+  --color-error-content: #1A0406;
+  --radius-selector: 0.375rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.5rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* 0. Viewport default canvas synced to DaisyUI --root-bg / --page-scroll-bg */
+:root,
+[data-theme] {
+  --root-bg: var(--color-base-200);
+}
+
+/* 0B. 3rd Surface Token (--sg-surface-header / --sg-surface-subtle) for table headers, footers & card sub-bars */
+:root,
+[data-theme="sigaint-light"],
+:root:has(input.theme-controller[value="sigaint-light"]:checked) {
+  --sg-surface-header: #FAFBFD;
+  --sg-surface-subtle: var(--sg-surface-header);
+}
+[data-theme="sigaint-light-hc"],
+:root:has(input.theme-controller[value="sigaint-light-hc"]:checked) {
+  --sg-surface-header: #FFFFFF;
+  --sg-surface-subtle: var(--sg-surface-header);
+}
+[data-theme="sigaint-dark"],
+:root:has(input.theme-controller[value="sigaint-dark"]:checked) {
+  --sg-surface-header: #1C242E;
+  --sg-surface-subtle: var(--sg-surface-header);
+}
+[data-theme="sigaint-dark-hc"],
+:root:has(input.theme-controller[value="sigaint-dark-hc"]:checked) {
+  --sg-surface-header: #131920;
+  --sg-surface-subtle: var(--sg-surface-header);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --sg-surface-header: #1C242E;
+    --sg-surface-subtle: var(--sg-surface-header);
+  }
+}
+
+/* 1. Authentic GitHub Primer NavList active & mousedown (:active) states:
+ *    Override DaisyUI's --menu-active-bg/fg (prevents pitch-black #070A0E flash on :active mousedown)
+ *    + calm neutral row fill (~8% base-content) + detached 4px x 24px Arctic Blue vertical pill
+ *    at left: -8px on parent <li>::before (zero curved corners; never collides with .tooltip on <a>)
+ */
+.menu {
+  --menu-active-bg: color-mix(in oklab, var(--color-base-content) 8%, transparent);
+  --menu-active-fg: var(--color-base-content);
+}
+.menu :where(li) {
+  position: relative;
+}
+.menu :where(li):has(> :is(.menu-active, [aria-current="page"]))::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 24px;
+  border-radius: 6px;
+  background-color: var(--color-primary);
+  pointer-events: none;
+}
+.menu :where(li > a, li > button, li > details > summary):is(.menu-active, [aria-current="page"]) {
+  background-color: var(--menu-active-bg);
+  color: var(--menu-active-fg);
+  font-weight: 600;
+}
+.menu :where(li > a, li > button, li > details > summary):is(.menu-active, [aria-current="page"]) svg {
+  color: var(--color-base-content);
+}
+
+/* 2. Primer Underline Tabs (.tabs-border) — Arctic Blue active bar */
+.tabs-border .tab:is(.tab-active, [aria-selected="true"], input:checked),
+.tabs-border .tab:has(input:checked) {
+  color: var(--color-base-content);
+  font-weight: 600;
+  --tab-border-color: var(--color-primary);
+}
+.tabs-border .tab:is(.tab-active, [aria-selected="true"], input:checked)::before,
+.tabs-border .tab:has(input:checked)::before {
+  background-color: var(--color-primary);
+}
+
+/* 3. Segmented / Boxed Tabs (.tabs-box) — keep DaisyUI default track bg so bg-base-100 overrides win */
+.tabs-box:not(.border-0, .border-transparent) {
+  border: 1px solid var(--color-base-300);
+}
+.tabs-box .tab:is(.tab-active, [aria-selected="true"], input:checked),
+.tabs-box .tab:has(input:checked) {
+  background-color: color-mix(in oklab, var(--color-primary) 16%, var(--color-base-100));
+  color: var(--color-base-content);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
+}
+
+/* 4. Flat --depth: 0 Primer 1px hairline defaults (.card-border & neutral .btn) */
+.card-border:not(.border-primary, .border-secondary, .border-accent, .border-info, .border-success, .border-warning, .border-error, .border-neutral, .border-transparent) {
+  border-color: var(--color-base-300);
+}
+.btn:not(.btn-primary, .btn-secondary, .btn-accent, .btn-info, .btn-success, .btn-warning, .btn-error, .btn-ghost, .btn-link, .btn-soft, .btn-outline) {
+  --btn-bg: var(--color-base-100);
+  --btn-fg: var(--color-base-content);
+  --btn-border: var(--color-base-300);
+}
+.btn:not(.btn-primary, .btn-secondary, .btn-accent, .btn-info, .btn-success, .btn-warning, .btn-error, .btn-ghost, .btn-link, .btn-soft, .btn-outline):hover {
+  --btn-bg: color-mix(in oklab, var(--color-base-content) 6%, var(--color-base-100));
+  --btn-border: color-mix(in oklab, var(--color-base-content) 24%, var(--color-base-300));
+}
+
+/* 5. Ghost badges (.badge-ghost) — legible on bg-base-200 canvas, headers & sidebars */
+.badge-ghost {
+  background-color: color-mix(in oklab, var(--color-base-content) 8%, transparent);
+  border-color: var(--color-base-300);
+  color: var(--color-base-content);
+}
+
+/* 6. Form control focus border transitions to Arctic Blue */
+:is(.input, .select, .textarea):not(.input-error, .select-error, .textarea-error, .input-success, .select-success, .textarea-success):is(:focus, :focus-within) {
+  border-color: var(--color-primary);
+  outline-color: var(--color-primary);
+}
+
+/* 6B. Table headers, footers & card sub-bars — 3rd Surface Step (--sg-surface-header) */
+.table :where(thead),
+.table.table-pin-rows :where(thead tr) {
+  background-color: var(--sg-surface-header);
+  color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+  border-bottom: 1px solid var(--color-base-300);
+}
+[data-theme="sigaint-light-hc"] .table :where(thead),
+[data-theme="sigaint-dark-hc"] .table :where(thead),
+:root:has(input.theme-controller[value="sigaint-light-hc"]:checked) .table :where(thead),
+:root:has(input.theme-controller[value="sigaint-dark-hc"]:checked) .table :where(thead) {
+  color: color-mix(in oklab, var(--color-base-content) 80%, transparent);
+}
+.table :where(thead th) {
+  background-color: transparent;
+  font-weight: 600;
+  border-bottom-color: var(--color-base-300);
+}
+.table :where(tfoot) {
+  background-color: var(--sg-surface-header);
+  border-top: 1px solid var(--color-base-300);
+}
+.sg-table-bar,
+.sg-box-bar {
+  background-color: var(--sg-surface-header);
+}
+
+/* 7. Sigaint Primer Engineering Helpers (.sg-*) — Default Light (matches default: true), Dark via theme or prefers-color-scheme */
+.sg-heading {
+  font-family: var(--font-display, var(--fontStack-display, 'Arboria', 'Plus Jakarta Sans', 'Montserrat', sans-serif));
+  letter-spacing: -0.015em;
+}
+.sg-tabular {
+  font-variant-numeric: tabular-nums;
+}
+.sg-accent-top {
+  position: relative;
+  overflow: hidden;
+}
+.sg-accent-top::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, #0B63CE 0%, #0E7490 100%);
+}
+[data-theme="sigaint-dark"] .sg-accent-top::before,
+[data-theme="sigaint-dark-hc"] .sg-accent-top::before,
+:root:has(input.theme-controller[value="sigaint-dark"]:checked) .sg-accent-top::before,
+:root:has(input.theme-controller[value="sigaint-dark-hc"]:checked) .sg-accent-top::before {
+  background: linear-gradient(90deg, #3B9EFF 0%, #22D3EE 100%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .sg-accent-top::before {
+    background: linear-gradient(90deg, #3B9EFF 0%, #22D3EE 100%);
+  }
+}
+.sg-subbrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.sg-subbrand-divider {
+  width: 1px;
+  height: 1.25rem;
+  background-color: var(--color-base-300);
+}
+/* Logo-free CSP-safe engineering grid backdrop (Light default; Dark via explicit data-theme or OS prefers-color-scheme) */
+.sg-grid-bg {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96' fill='none'%3E%3Cpath d='M24 0V96M48 0V96M72 0V96M0 24H96M0 48H96M0 72H96' stroke='%23E5ECF2' stroke-width='1' opacity='0.85'/%3E%3Cpath d='M96 0V96M0 96H96' stroke='%23D0D9E2' stroke-width='1' opacity='0.9'/%3E%3Ccircle cx='48' cy='48' r='1.25' fill='%230B63CE' opacity='0.28'/%3E%3C/svg%3E");
+  background-size: 96px 96px;
+}
+[data-theme="sigaint-dark"] .sg-grid-bg,
+[data-theme="sigaint-dark-hc"] .sg-grid-bg,
+:root:has(input.theme-controller[value="sigaint-dark"]:checked) .sg-grid-bg,
+:root:has(input.theme-controller[value="sigaint-dark-hc"]:checked) .sg-grid-bg {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96' fill='none'%3E%3Cpath d='M24 0V96M48 0V96M72 0V96M0 24H96M0 48H96M0 72H96' stroke='%231B232D' stroke-width='1' opacity='0.65'/%3E%3Cpath d='M96 0V96M0 96H96' stroke='%2327313E' stroke-width='1' opacity='0.8'/%3E%3Ccircle cx='48' cy='48' r='1.25' fill='%2358A6FF' opacity='0.35'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .sg-grid-bg {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96' fill='none'%3E%3Cpath d='M24 0V96M48 0V96M72 0V96M0 24H96M0 48H96M0 72H96' stroke='%231B232D' stroke-width='1' opacity='0.65'/%3E%3Cpath d='M96 0V96M0 96H96' stroke='%2327313E' stroke-width='1' opacity='0.8'/%3E%3Ccircle cx='48' cy='48' r='1.25' fill='%2358A6FF' opacity='0.35'/%3E%3C/svg%3E");
+  }
+}

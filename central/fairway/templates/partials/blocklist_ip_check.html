@@ -1,19 +1,19 @@
 {% from 'partials/_icons.html' import icon %}
 {% if error %}
-<div role="alert" class="alert alert-error alert-soft text-xs py-2.5">
+<div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5">
   <span>{{ error }}</span>
 </div>
 {% elif result %}
-<div class="p-3.5 rounded-lg bg-base-200/60 border border-base-content/10 space-y-2.5 text-xs">
+<div class="p-3.5 rounded-box bg-base-200 border border-base-300 space-y-2.5 text-xs">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="font-mono font-semibold">{{ result.ip }}</span>
+      <span class="font-mono tabular-nums font-semibold">{{ result.ip }}</span>
       {% if result.allowlisted %}
-      <span class="badge badge-xs badge-soft badge-success">Allowlisted (Exempt)</span>
+      <span class="badge badge-xs badge-soft badge-success">Allowlisted (exempt)</span>
       {% elif result.enabled_match_count > 0 or result.decision_matches %}
-      <span class="badge badge-xs badge-soft badge-error">Blocked at Edge</span>
+      <span class="badge badge-xs badge-soft badge-error">Blocked at edge</span>
       {% else %}
-      <span class="badge badge-xs badge-soft badge-success">Not Blocked</span>
+      <span class="badge badge-xs badge-soft badge-success">Not blocked</span>
       {% endif %}
     </div>
 
@@ -21,24 +21,24 @@
     <button
       type="button"
       hx-post="{{ url_for('ui.add_allowlist', quick=1) }}"
-      hx-vals='{"cidr": "{{ result.ip }}", "kind": "allow", "note": "Allowlisted from Blocklist IP check"}'
+      hx-vals='{"cidr": "{{ result.ip }}", "kind": "allow", "note": "Allowlisted from blocklist IP check"}'
       hx-swap="none"
-      class="btn btn-xs btn-ghost border border-base-content/15 hover:text-success"
-    >+ Allowlist {{ result.ip }}</button>
+      class="btn btn-xs hover:text-success"
+    >Allowlist {{ result.ip }}</button>
     {% endif %}
   </div>
 
   {% if result.matches %}
   <div class="space-y-1">
-    <div class="text-[11px] uppercase tracking-wider text-base-content/50">Matching Blocklist Feeds ({{ result.matches|length }})</div>
+    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Matching blocklist feeds ({{ result.matches|length }})</div>
     <div class="flex flex-wrap gap-1.5">
       {% for m in result.matches %}
       <a
         href="{{ url_for('ui.decisions', tab='blocklists', feed=m.feed_id, q=result.ip) }}"
-        class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] {{ 'bg-error/15 border-error/25 text-error' if m.enabled else 'bg-base-100 border-base-content/10 text-base-content/60' }}"
+        class="badge badge-sm gap-1.5 {{ 'badge-soft badge-error' if m.enabled else 'badge-ghost text-base-content/65' }}"
       >
         <span class="font-medium">{{ m.feed_name }}</span>
-        <code class="font-mono">{{ m.target }}</code>
+        <code class="font-mono tabular-nums">{{ m.target }}</code>
         {% if not m.enabled %}
         <span class="text-[10px]">(disabled)</span>
         {% endif %}
@@ -47,15 +47,15 @@
     </div>
   </div>
   {% else %}
-  <p class="text-base-content/60">No matching IP or CIDR found across any configured blocklist.</p>
+  <p class="text-base-content/70">No matching IP or CIDR found across any configured blocklist.</p>
   {% endif %}
 
   {% if result.decision_matches %}
   <div class="space-y-1">
-    <div class="text-[11px] uppercase tracking-wider text-base-content/50">Active Decisions ({{ result.decision_matches|length }})</div>
+    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Active decisions ({{ result.decision_matches|length }})</div>
     <div class="flex flex-wrap gap-1.5">
       {% for d in result.decision_matches %}
-      <span class="badge badge-xs badge-soft badge-warning font-mono">{{ d.target }} · {{ d.source }} ({{ d.reason or 'ban' }})</span>
+      <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ d.target }} · {{ d.source }} ({{ d.reason or 'ban' }})</span>
       {% endfor %}
     </div>
   </div>
@@ -63,10 +63,10 @@
 
   {% if result.allowlist_matches %}
   <div class="space-y-1">
-    <div class="text-[11px] uppercase tracking-wider text-base-content/50">Matching Allowlists / Trusted Proxies</div>
+    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Matching allowlists / trusted proxies</div>
     <div class="flex flex-wrap gap-1.5">
       {% for a in result.allowlist_matches %}
-      <span class="badge badge-xs badge-soft badge-success font-mono">{{ a.cidr }} ({{ a.kind }}{% if a.note %}: {{ a.note }}{% endif %})</span>
+      <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums">{{ a.cidr }} ({{ a.kind }}{% if a.note %}: {{ a.note }}{% endif %})</span>
       {% endfor %}
     </div>
   </div>

@@ -5,7 +5,7 @@
 <tr
   data-rule-row
   data-rule-id="{{ r.id }}"
-  class="transition-colors hover:bg-base-200/45 {{ 'opacity-60' if not r.enabled }}"
+  class="transition-colors hover:bg-base-200/70 {{ 'opacity-60' if not r.enabled }}"
   :class="isSelected($el.dataset.ruleId) ? 'bg-primary/10 opacity-100' : ''"
 >
   <td class="w-8 pr-1">
@@ -21,18 +21,18 @@
   <td class="max-w-[320px]">
     <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}" class="font-medium text-xs hover:text-primary hover:underline transition-colors">{{ r.name }}</a>
     {% if r.summary %}
-    <div class="text-[11px] text-base-content/60 mt-0.5 leading-snug">{{ r.summary }}</div>
+    <div class="text-[11px] text-base-content/65 mt-0.5 leading-snug">{{ r.summary }}</div>
     {% endif %}
     <div class="flex flex-wrap items-center gap-1.5 mt-1">
       {% if r.origin == 'custom' %}
       <span class="badge badge-xs badge-ghost font-medium">Custom</span>
       {% else %}
-      <span class="badge badge-xs badge-ghost text-base-content/70">Built-in · {{ r.pack_label }}</span>
+      <span class="badge badge-xs badge-ghost text-base-content/75">Built-in · {{ r.pack_label }}</span>
       {% if r.is_modified %}
       <span class="badge badge-xs badge-soft badge-warning">Modified</span>
       {% endif %}
       {% endif %}
-      <span class="font-mono text-[10px] text-base-content/45" title="Rule ID: {{ r.id }} · Category: {{ r.category }}">{{ r.category }}</span>
+      <span class="font-mono text-[10px] text-base-content/55" title="Rule ID: {{ r.id }} · Category: {{ r.category }}">{{ r.category }}</span>
     </div>
   </td>
   <td class="max-w-[320px]">
@@ -41,10 +41,10 @@
       <span class="badge badge-xs badge-soft badge-error font-mono" title="Negated pattern match">NOT</span>
       {% endif %}
       {% if r.match_type == 'missing' and not r.patterns %}
-      <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px]">(missing)</code>
+      <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-[11px]">(missing)</code>
       {% endif %}
       {% for p in r.patterns[:2] %}
-      <code class="px-1.5 py-0.5 rounded bg-base-300 border border-base-content/10 font-mono text-[11px] truncate max-w-[180px]" title="{{ p }}">{{ p }}</code>
+      <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-[11px] truncate max-w-[180px]" title="{{ p }}">{{ p }}</code>
       {% endfor %}
       {% if r.patterns|length > 2 %}
       <span class="badge badge-xs badge-ghost font-mono text-[10px]" title="{{ r.patterns[2:]|join(', ') }}">+{{ r.patterns|length - 2 }}</span>
@@ -65,7 +65,7 @@
     {% if r.rate_limit_requests and r.rate_limit_window_sec %}{% set _ = scope_parts.append('Rate limit: ' ~ r.rate_limit_requests ~ '/' ~ (r.rate_limit_window_sec|fmt_dur)) %}{% endif %}
     {% if r.expires_at %}{% set _ = scope_parts.append('Expires: ' ~ ('expired' if r.is_expired else (r.expires_at|fmt_ttl))) %}{% endif %}
     <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
-      <span class="font-mono text-base-content/55">
+      <span class="font-mono text-base-content/60">
         {{ r.target }}{% if r.target in ('header', 'cookie') and r.header_name %}:{{ r.header_name }}{% endif %} · {{ r.match_type }}
       </span>
       {% if scope_parts %}
@@ -77,9 +77,9 @@
     </div>
   </td>
   <td class="whitespace-nowrap">
-    {% set act_cls = 'badge-success' if r.action == 'allow' else ('badge-info' if r.action == 'challenge' else ('badge-ghost text-base-content/70' if r.action == 'log_only' else ('badge-warning' if r.action == 'block' else 'badge-error'))) %}
+    {% set act_cls = 'badge-success' if r.action == 'allow' else ('badge-info' if r.action == 'challenge' else ('badge-ghost text-base-content/75' if r.action == 'log_only' else ('badge-warning' if r.action == 'block' else 'badge-error'))) %}
     <span class="badge badge-xs badge-soft {{ act_cls }} font-medium" title="Raw action: {{ r.action }}">{{ r.action|human_action }}</span>
-    <div class="mt-1 text-[11px] text-base-content/60">
+    <div class="mt-1 text-[11px] text-base-content/65 font-mono tabular-nums">
       {% if r.action == 'allow' %}
         Bypass rules &amp; challenge
       {% elif r.action == 'block' %}
@@ -98,7 +98,7 @@
   <td class="whitespace-nowrap">
     <a
       href="{{ url_for('ui.alerts', q=r.id) }}"
-      class="badge badge-xs font-mono tabular-nums {% if r.hits_24h > 0 %} badge-soft badge-error {% else %} badge-ghost text-base-content/55 {% endif %}"
+      class="badge badge-xs font-mono tabular-nums {% if r.hits_24h > 0 %} badge-soft badge-error {% else %} badge-ghost text-base-content/60 {% endif %}"
       title="{{ r.hits_24h }} edge hits · {{ r.alerts_24h }} alerts in 24h"
     >{{ r.hits_24h|fmt_num }}</a>
   </td>
@@ -132,8 +132,8 @@
         href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}"
         class="btn btn-ghost btn-xs btn-square text-base-content/65 hover:text-primary"
         aria-label="Edit rule {{ r.name }}"
-        title="Edit rule (Builder / YAML)"
-      >{{ icon('edit', 'w-3.5 h-3.5') }}</a>
+        title="Edit rule (builder / YAML)"
+      >{{ icon('edit', 'w-3.5 h-3.5 stroke-[1.5]') }}</a>
       <button
         type="button"
         data-rule-id="{{ r.id }}"
@@ -149,15 +149,15 @@
         aria-haspopup="menu"
         :aria-expanded="ruleMenu.open && ruleMenu.id === $el.dataset.ruleId"
         title="More actions"
-      >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
+      >{{ icon('more-horizontal', 'w-4 h-4 stroke-[1.5]') }}</button>
     </div>
   </td>
 </tr>
 {% endmacro %}
 
 {% macro render_url_rule_thead() %}
-<thead>
-  <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+<thead class="text-xs">
+  <tr>
     <th class="w-8 pr-1">
       <input
         type="checkbox"
@@ -169,10 +169,10 @@
       >
     </th>
     <th>Rule</th>
-    <th>Patterns &amp; Scope</th>
+    <th>Patterns &amp; scope</th>
     <th>Action &amp; TTL</th>
-    <th>24h Hits</th>
-    <th>Dry-Run</th>
+    <th>24h hits</th>
+    <th>Dry-run</th>
     <th>Enabled</th>
     <th class="text-right">Actions</th>
   </tr>
@@ -197,118 +197,120 @@
 {% if sc.expires_at %}{% set _ = sc_scopes.append('Expires: ' ~ ('expired' if sc.is_expired else (sc.expires_at|fmt_ttl))) %}{% endif %}
 {% set sc_act_cls = 'badge-info' if sc.action == 'challenge' else ('badge-warning' if sc.action == 'log_only' else 'badge-error') %}
 
-<div class="bg-base-100 border border-base-content/10 hover:border-base-content/20 transition-colors rounded-xl p-4 flex flex-col justify-between gap-3 {{ 'opacity-65' if not sc.enabled }}">
-  <div class="space-y-2.5">
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-2">
-          <a href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}" class="text-sm font-semibold truncate hover:text-primary hover:underline">{{ sc.name }}</a>
-          <a
-            href="{{ url_for('ui.alerts', q=sc.id) }}"
-            class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-warning' if sc.alerts_24h > 0 else 'badge-ghost text-base-content/55' }}"
-            title="Alerts triggered in last 24h"
-          >{{ sc.alerts_24h|fmt_num }} alerts / 24h</a>
+<div class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors {{ 'opacity-65' if not sc.enabled }}">
+  <div class="card-body p-4 justify-between gap-3">
+    <div class="space-y-2.5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}" class="sg-heading text-sm font-bold truncate hover:text-primary hover:underline">{{ sc.name }}</a>
+            <a
+              href="{{ url_for('ui.alerts', q=sc.id) }}"
+              class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-warning' if sc.alerts_24h > 0 else 'badge-ghost text-base-content/60' }}"
+              title="Alerts triggered in last 24h"
+            >{{ sc.alerts_24h|fmt_num }} alerts / 24h</a>
+          </div>
+          {% if sc.summary %}
+          <p class="text-xs text-base-content/70 mt-1 leading-snug">{{ sc.summary }}</p>
+          {% endif %}
         </div>
-        {% if sc.summary %}
-        <p class="text-xs text-base-content/65 mt-1 leading-snug">{{ sc.summary }}</p>
-        {% endif %}
-      </div>
 
-      <div class="flex items-center gap-2 shrink-0">
-        <label class="label cursor-pointer gap-1.5 py-0" title="Log matches without enforcing bans or challenges">
-          <span class="text-[11px] text-warning">Dry-Run</span>
+        <div class="flex items-center gap-2 shrink-0">
+          <label class="label cursor-pointer gap-1.5 py-0" title="Log matches without enforcing bans or challenges">
+            <span class="text-[11px] text-warning">Dry-run</span>
+            <input
+              type="checkbox"
+              aria-label="Dry-run mode for {{ sc.name }}"
+              hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
+              hx-include="#rules-filter-form"
+              hx-vals='{"toggle":"dry_run"}'
+              hx-target="#rules-content-wrap"
+              class="toggle toggle-xs toggle-warning"
+              {{ 'checked' if sc.dry_run }}
+            >
+          </label>
           <input
             type="checkbox"
-            aria-label="Dry-run mode for {{ sc.name }}"
+            aria-label="Enable {{ sc.name }}"
             hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
             hx-include="#rules-filter-form"
-            hx-vals='{"toggle":"dry_run"}'
+            hx-vals='{"toggle":"enabled"}'
             hx-target="#rules-content-wrap"
-            class="toggle toggle-xs toggle-warning"
-            {{ 'checked' if sc.dry_run }}
+            class="toggle toggle-sm"
+            {{ 'checked' if sc.enabled }}
           >
-        </label>
-        <input
-          type="checkbox"
-          aria-label="Enable {{ sc.name }}"
-          hx-post="{{ url_for('ui.update_scenario', scenario_id=sc.id) }}"
-          hx-include="#rules-filter-form"
-          hx-vals='{"toggle":"enabled"}'
-          hx-target="#rules-content-wrap"
-          class="toggle toggle-sm"
-          {{ 'checked' if sc.enabled }}
-        >
+        </div>
+      </div>
+
+      <!-- Plain-English Trigger & Origin Summary -->
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span class="badge badge-xs badge-soft {{ sc_act_cls }} font-medium" title="Raw action: {{ sc.action }}">{{ sc.action|human_action }}</span>
+        <span class="font-mono tabular-nums text-base-content/80">
+          {{ sc.threshold }} hits / {{ sc.window_sec|fmt_dur }} &rarr; {{ sc.ban_duration_sec|fmt_dur }}
+        </span>
+        <span class="text-base-content/35">&middot;</span>
+        {% if sc.origin == 'custom' %}
+        <span class="badge badge-xs badge-ghost font-medium">Custom</span>
+        {% else %}
+        <span class="badge badge-xs badge-ghost text-base-content/75">Built-in · {{ sc.pack_label }}</span>
+        {% if sc.is_modified %}
+        <span class="badge badge-xs badge-soft badge-warning">Modified</span>
+        {% endif %}
+        {% endif %}
+        {% if sc_scopes %}
+        <span
+          class="badge badge-xs badge-soft {{ 'badge-error' if sc.is_expired else 'badge-info' }} font-mono"
+          title="{{ sc_scopes|join(' | ') }}"
+        >Scoped (+{{ sc_scopes|length }})</span>
+        {% endif %}
       </div>
     </div>
 
-    <!-- Plain-English Trigger & Origin Summary -->
-    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span class="badge badge-xs badge-soft {{ sc_act_cls }} font-medium" title="Raw action: {{ sc.action }}">{{ sc.action|human_action }}</span>
-      <span class="font-mono tabular-nums text-base-content/75">
-        {{ sc.threshold }} hits / {{ sc.window_sec|fmt_dur }} &rarr; {{ sc.ban_duration_sec|fmt_dur }}
-      </span>
-      <span class="text-base-content/30">&middot;</span>
-      {% if sc.origin == 'custom' %}
-      <span class="badge badge-xs badge-ghost font-medium">Custom</span>
-      {% else %}
-      <span class="badge badge-xs badge-ghost text-base-content/70">Built-in · {{ sc.pack_label }}</span>
-      {% if sc.is_modified %}
-      <span class="badge badge-xs badge-soft badge-warning">Modified</span>
-      {% endif %}
-      {% endif %}
-      {% if sc_scopes %}
-      <span
-        class="badge badge-xs badge-soft {{ 'badge-error' if sc.is_expired else 'badge-info' }} font-mono"
-        title="{{ sc_scopes|join(' | ') }}"
-      >Scoped (+{{ sc_scopes|length }})</span>
-      {% endif %}
-    </div>
-  </div>
-
-  <!-- Compact Card Footer -->
-  <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-base-content/10 text-[11px]">
-    <div class="flex flex-wrap items-center gap-2 text-base-content/50 font-mono">
-      <span>{{ sc.kind }}</span>
-      {% if sc.group_by and sc.group_by != 'ip' %}<span>&middot; by:{{ sc.group_by }}</span>{% endif %}
-      {% if sc.distinct_paths %}<span>&middot; distinct paths</span>{% endif %}
-      {% if sc.ignore_static_assets %}<span>&middot; ignore statics</span>{% endif %}
-    </div>
-    <div class="flex items-center gap-1">
-      {% if sc.is_modified %}
-      <button
-        type="button"
-        hx-post="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}"
-        hx-include="#rules-filter-form"
-        hx-target="#rules-content-wrap"
-        hx-confirm="Reset built-in scenario '{{ sc.name }}' to its default?"
-        class="btn btn-xs btn-ghost btn-square text-warning hover:bg-warning/15"
-        aria-label="Reset scenario {{ sc.name }} to default"
-        title="Reset to built-in default"
-      >{{ icon('refresh', 'w-3.5 h-3.5') }}</button>
-      {% endif %}
-      <button
-        type="button"
-        hx-post="{{ url_for('ui.clone_scenario', scenario_id=sc.id) }}"
-        hx-include="#rules-filter-form"
-        hx-target="#rules-content-wrap"
-        class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
-        aria-label="Clone scenario {{ sc.name }}"
-        title="Clone scenario (Dry-Run)"
-      >{{ icon('copy', 'w-3.5 h-3.5') }}</button>
-      <button
-        type="button"
-        hx-delete="{{ url_for('ui.delete_scenario', scenario_id=sc.id) }}"
-        hx-include="#rules-filter-form"
-        hx-target="#rules-content-wrap"
-        hx-confirm="Delete scenario '{{ sc.name }}'?"
-        class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-error"
-        aria-label="Delete scenario {{ sc.name }}"
-        title="Delete scenario"
-      >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
-      <a
-        href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}"
-        class="btn btn-xs btn-ghost border border-base-content/15 text-base-content/80 hover:text-primary gap-1"
-      >{{ icon('edit', 'w-3 h-3') }} Edit</a>
+    <!-- Compact Card Footer -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-base-300 text-[11px]">
+      <div class="flex flex-wrap items-center gap-2 text-base-content/60 font-mono">
+        <span>{{ sc.kind }}</span>
+        {% if sc.group_by and sc.group_by != 'ip' %}<span>&middot; by:{{ sc.group_by }}</span>{% endif %}
+        {% if sc.distinct_paths %}<span>&middot; distinct paths</span>{% endif %}
+        {% if sc.ignore_static_assets %}<span>&middot; ignore statics</span>{% endif %}
+      </div>
+      <div class="flex items-center gap-1">
+        {% if sc.is_modified %}
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          hx-confirm="Reset built-in scenario '{{ sc.name }}' to its default?"
+          class="btn btn-xs btn-ghost btn-square text-warning hover:bg-warning/15"
+          aria-label="Reset scenario {{ sc.name }} to default"
+          title="Reset to built-in default"
+        >{{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+        {% endif %}
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.clone_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
+          aria-label="Clone scenario {{ sc.name }}"
+          title="Clone scenario (dry-run)"
+        >{{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+        <button
+          type="button"
+          hx-delete="{{ url_for('ui.delete_scenario', scenario_id=sc.id) }}"
+          hx-include="#rules-filter-form"
+          hx-target="#rules-content-wrap"
+          hx-confirm="Delete scenario '{{ sc.name }}'?"
+          class="btn btn-xs btn-ghost btn-square text-base-content/60 hover:text-error"
+          aria-label="Delete scenario {{ sc.name }}"
+          title="Delete scenario"
+        >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+        <a
+          href="{{ url_for('ui.edit_scenario_page', scenario_id=sc.id) }}"
+          class="btn btn-xs bg-base-100 border-base-300 text-base-content hover:text-primary gap-1"
+        >{{ icon('edit', 'w-3 h-3 stroke-[1.5]') }} Edit</a>
+      </div>
     </div>
   </div>
 </div>
@@ -317,12 +319,12 @@
 {% if tab == 'url_rules' %}
   {% if url_rules %}
   <div class="space-y-3">
-    <div class="px-3.5 py-2 rounded-xl border border-base-content/10 bg-base-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="px-3.5 py-2 rounded-box border border-base-300 bg-base-100 flex flex-wrap items-center justify-between gap-2 text-xs">
       <span class="font-mono tabular-nums text-base-content/75">
         Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'URL rule' if pg.total == 1 else 'URL rules' }}
       </span>
-      <span class="text-[11px] text-base-content/55 hidden md:inline">
-        Select rules for bulk Enable, Dry-Run, or Action changes · Shift+click supported
+      <span class="text-[11px] text-base-content/60 hidden md:inline">
+        Select rules for bulk enable, dry-run, or action changes · Shift+click supported
       </span>
     </div>
 
@@ -331,16 +333,16 @@
       <details
         data-rule-group
         data-group-key="{{ grp.key }}"
-        class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden group"
+        class="rounded-box bg-base-100 border border-base-300 overflow-hidden group"
         {{ 'open' if grp.default_open }}
       >
-        <summary class="px-4 py-3 bg-base-200/45 hover:bg-base-200/70 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
+        <summary class="px-4 py-3 bg-base-200 hover:bg-base-200/80 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="text-base-content/50 transition-transform group-open:rotate-90 text-[10px]">&#9654;</span>
+            <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
             {% if grp.origin == 'custom' %}
             <span class="badge badge-xs badge-ghost font-mono">Custom</span>
             {% else %}
-            <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in Pack</span>
+            <span class="badge badge-xs badge-ghost font-mono text-base-content/75">Built-in pack</span>
             {% endif %}
             <span class="text-xs font-semibold">{{ grp.label }}</span>
             <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ grp.enabled_count }}/{{ grp.total }} enabled</span>
@@ -359,8 +361,8 @@
               hx-include="#rules-filter-form"
               hx-vals='{{ {"op": "enable", "ids": grp.ids_csv}|tojson }}'
               hx-target="#rules-content-wrap"
-              class="btn btn-xs btn-ghost border border-base-content/15 text-[11px]"
-            >Enable All</button>
+              class="btn btn-xs bg-base-100 border-base-300 text-[11px]"
+            >Enable all</button>
             {% endif %}
             {% if grp.enabled_count > 0 %}
             <button
@@ -370,15 +372,15 @@
               hx-vals='{{ {"op": "disable", "ids": grp.ids_csv}|tojson }}'
               hx-target="#rules-content-wrap"
               hx-confirm="Disable all {{ grp.total }} rules in '{{ grp.label }}'?"
-              class="btn btn-xs btn-ghost border border-base-content/15 text-[11px] text-warning"
-            >Disable All</button>
+              class="btn btn-xs bg-base-100 border-base-300 text-[11px] text-warning"
+            >Disable all</button>
             {% endif %}
           </div>
         </summary>
-        <div class="overflow-x-auto border-t border-base-content/10" @scroll.passive="closeRuleMenu()">
+        <div class="overflow-x-auto border-t border-base-300" @scroll.passive="closeRuleMenu()">
           <table class="table table-sm table-pin-rows w-full">
             {{ render_url_rule_thead() }}
-            <tbody class="divide-y divide-base-content/5">
+            <tbody class="divide-y divide-base-300/60">
               {% for r in grp.entries %}
               {{ render_url_rule_row(r) }}
               {% endfor %}
@@ -388,14 +390,14 @@
       </details>
       {% endfor %}
     {% else %}
-      <div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+      <div class="rounded-box bg-base-100 border border-base-300 overflow-hidden">
         <div
           class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto"
           @scroll.passive="closeRuleMenu()"
         >
           <table class="table table-sm table-pin-rows w-full">
             {{ render_url_rule_thead() }}
-            <tbody class="divide-y divide-base-content/5">
+            <tbody class="divide-y divide-base-300/60">
               {% for r in url_rules %}
               {{ render_url_rule_row(r) }}
               {% endfor %}
@@ -424,23 +426,23 @@
     ) }}
   </div>
   {% else %}
-  <div class="bg-base-100 border border-base-content/10 rounded-xl py-16 px-6 text-center space-y-3">
-    <div class="w-12 h-12 rounded-xl bg-base-200 text-base-content/60 border border-base-content/10 flex items-center justify-center mx-auto">
-      {{ icon('sliders', 'w-6 h-6') }}
+  <div class="rounded-box border border-base-300 bg-base-100 py-12 px-6 text-center space-y-3">
+    <div class="text-base-content/50 flex justify-center">
+      {{ icon('sliders', 'w-6 h-6 stroke-[1.5]') }}
     </div>
-    <h3 class="text-sm font-semibold">No URL rules match your filter</h3>
-    <p class="text-xs text-base-content/60">Clear active filters, add a custom URL/header rule, or install a curated preset pack.</p>
-    <div class="flex flex-wrap justify-center gap-2">
-      <button type="button" x-show="hasActiveFilters" x-cloak @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
-      <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary">Add URL Rule</a>
-      <button type="button" hx-get="{{ url_for('ui.partial_presets_modal') }}" hx-target="#rules-modal-slot" class="btn btn-sm btn-ghost border border-base-content/15">Preset Packs</button>
+    <h2 class="sg-heading text-base font-bold">No URL rules match your filter</h2>
+    <p class="text-xs text-base-content/70 max-w-md mx-auto">Reset active filters, create a custom URL/header rule, or install a curated preset pack.</p>
+    <div class="flex flex-wrap justify-center gap-2 pt-1">
+      <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary">Add URL rule</a>
+      <button type="button" hx-get="{{ url_for('ui.partial_presets_modal') }}" hx-target="#rules-modal-slot" class="btn btn-sm bg-base-100 border-base-300">Preset packs</button>
+      <button type="button" x-show="hasActiveFilters" x-cloak @click="clearFilters()" class="btn btn-sm btn-ghost">Reset filters</button>
     </div>
   </div>
   {% endif %}
 {% elif tab == 'scenarios' %}
   <div class="space-y-4">
-    <!-- Escalation Policy Banner -->
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+    <!-- Escalation Policy Strip -->
+    <div class="rounded-box bg-base-100 border border-base-300 p-4 flex flex-wrap items-center justify-between gap-4">
       <label class="label cursor-pointer gap-3 py-0">
         <input
           type="checkbox"
@@ -452,8 +454,8 @@
           {{ 'checked' if progressive_bans }}
         >
         <div>
-          <div class="text-xs font-semibold">Progressive Repeat-Offender Escalation</div>
-          <div class="text-[11px] text-base-content/55">Multiplies ban duration 1&times; &rarr; 4&times; &rarr; 12&times; (max 7d) within 24h</div>
+          <div class="text-xs font-semibold">Progressive repeat-offender escalation</div>
+          <div class="text-[11px] text-base-content/65 font-mono tabular-nums">Multiplies ban duration 1&times; &rarr; 4&times; &rarr; 12&times; (max 7d) within 24h</div>
         </div>
       </label>
 
@@ -468,8 +470,8 @@
           {{ 'checked' if subnet_escalation_enabled }}
         >
         <div>
-          <div class="text-xs font-semibold">Opt-in /24 Subnet Escalation</div>
-          <div class="text-[11px] text-base-content/55">Auto-bans /24 (/48 IPv6) for 2h when &ge; 5 distinct IPs trigger within 10m</div>
+          <div class="text-xs font-semibold">Opt-in /24 subnet escalation</div>
+          <div class="text-[11px] text-base-content/65 font-mono tabular-nums">Auto-bans /24 (/48 IPv6) for 2h when &ge; 5 distinct IPs trigger within 10m</div>
         </div>
       </label>
     </div>
@@ -481,16 +483,16 @@
         <details
           data-rule-group
           data-group-key="{{ grp.key }}"
-          class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden group"
+          class="rounded-box bg-base-100 border border-base-300 overflow-hidden group"
           {{ 'open' if grp.default_open }}
         >
-          <summary class="px-4 py-3 bg-base-200/45 hover:bg-base-200/70 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
+          <summary class="px-4 py-3 bg-base-200 hover:bg-base-200/80 transition-colors cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 select-none">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-base-content/50 transition-transform group-open:rotate-90 text-[10px]">&#9654;</span>
+              <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
               {% if grp.origin == 'custom' %}
               <span class="badge badge-xs badge-ghost font-mono">Custom</span>
               {% else %}
-              <span class="badge badge-xs badge-ghost font-mono text-base-content/70">Built-in Pack</span>
+              <span class="badge badge-xs badge-ghost font-mono text-base-content/75">Built-in pack</span>
               {% endif %}
               <span class="text-xs font-semibold">{{ grp.label }}</span>
               <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ grp.enabled_count }}/{{ grp.total }} enabled</span>
@@ -509,8 +511,8 @@
                 hx-include="#rules-filter-form"
                 hx-vals='{{ {"op": "enable", "ids": grp.ids_csv}|tojson }}'
                 hx-target="#rules-content-wrap"
-                class="btn btn-xs btn-ghost border border-base-content/15 text-[11px]"
-              >Enable All</button>
+                class="btn btn-xs bg-base-100 border-base-300 text-[11px]"
+              >Enable all</button>
               {% endif %}
               {% if grp.enabled_count > 0 %}
               <button
@@ -520,12 +522,12 @@
                 hx-vals='{{ {"op": "disable", "ids": grp.ids_csv}|tojson }}'
                 hx-target="#rules-content-wrap"
                 hx-confirm="Disable all {{ grp.total }} scenarios in '{{ grp.label }}'?"
-                class="btn btn-xs btn-ghost border border-base-content/15 text-[11px] text-warning"
-              >Disable All</button>
+                class="btn btn-xs bg-base-100 border-base-300 text-[11px] text-warning"
+              >Disable all</button>
               {% endif %}
             </div>
           </summary>
-          <div class="p-4 border-t border-base-content/10 grid grid-cols-1 md:grid-cols-2 gap-4 bg-base-200/20">
+          <div class="p-4 border-t border-base-300 grid grid-cols-1 md:grid-cols-2 gap-4 bg-base-100">
             {% for sc in grp.entries %}
             {{ render_scenario_card(sc) }}
             {% endfor %}
@@ -559,103 +561,105 @@
         card=True
       ) }}
     {% else %}
-    <div class="bg-base-100 border border-base-content/10 rounded-xl py-16 px-6 text-center space-y-3">
-      <div class="w-12 h-12 rounded-xl bg-base-200 text-base-content/60 border border-base-content/10 flex items-center justify-center mx-auto">
-        {{ icon('sliders', 'w-6 h-6') }}
+    <div class="rounded-box border border-base-300 bg-base-100 py-12 px-6 text-center space-y-3">
+      <div class="text-base-content/50 flex justify-center">
+        {{ icon('sliders', 'w-6 h-6 stroke-[1.5]') }}
       </div>
-      <h3 class="text-sm font-semibold">No behavioral scenarios match your filter</h3>
-      <p class="text-xs text-base-content/60">Adjust your search or create a new behavioral detection scenario.</p>
-      <div class="flex flex-wrap justify-center gap-2">
-        <button type="button" x-show="hasActiveFilters" x-cloak @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
-        <a href="{{ url_for('ui.new_scenario_page') }}" class="btn btn-sm btn-primary">Add Scenario</a>
+      <h2 class="sg-heading text-base font-bold">No behavioral scenarios match your filter</h2>
+      <p class="text-xs text-base-content/70">Adjust your search or create a new behavioral detection scenario.</p>
+      <div class="flex flex-wrap justify-center gap-2 pt-1">
+        <a href="{{ url_for('ui.new_scenario_page') }}" class="btn btn-sm btn-primary">Add scenario</a>
+        <button type="button" x-show="hasActiveFilters" x-cloak @click="clearFilters()" class="btn btn-sm btn-ghost">Reset filters</button>
       </div>
     </div>
     {% endif %}
   </div>
 {% else %}
   <!-- First-Class YAML Editor Tab -->
-  <div class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
-      <div>
-        <h2 class="text-sm font-semibold">Declarative YAML Ruleset Editor</h2>
-        <p class="text-xs text-base-content/55">Edit rules and scenarios directly in YAML with instant RE2 &amp; schema validation and live diff preview.</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="YAML scope" class="tabs tabs-box tabs-xs bg-base-200 border border-base-content/10">
-          <a
-            role="tab"
-            aria-selected="{{ 'true' if yaml_scope == 'rules' else 'false' }}"
-            href="{{ url_for('ui.rules', tab='yaml', scope='rules') }}"
-            class="tab text-xs font-medium {{ 'tab-active' if yaml_scope == 'rules' else 'text-base-content/65' }}"
-          >Rules &amp; Scenarios</a>
-          <a
-            role="tab"
-            aria-selected="{{ 'true' if yaml_scope == 'full' else 'false' }}"
-            href="{{ url_for('ui.rules', tab='yaml', scope='full') }}"
-            class="tab text-xs font-medium {{ 'tab-active' if yaml_scope == 'full' else 'text-base-content/65' }}"
-          >Full Config</a>
+  <div class="card card-border bg-base-100 border-base-300">
+    <div class="card-body p-5 gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 pb-3">
+        <div>
+          <h2 class="sg-heading text-sm font-bold">Declarative YAML ruleset editor</h2>
+          <p class="text-xs text-base-content/65">Edit rules and scenarios directly in YAML with instant RE2 &amp; schema validation and live diff preview.</p>
         </div>
-        <label class="btn btn-xs btn-ghost border border-base-content/15 gap-1 cursor-pointer">
-          {{ icon('upload', 'w-3 h-3') }} Load File
-          <input
-            type="file"
-            accept=".yaml,.yml"
-            class="hidden"
-            onchange="if(this.files && this.files[0]){ var f=this.files[0]; var r=new FileReader(); r.onload=function(e){ var el=document.getElementById('yaml-main-editor'); el.value=e.target.result; if(window.FairwayYamlEditor){ window.FairwayYamlEditor.syncFromTextarea(el); } window.dispatchEvent(new CustomEvent('showtoast',{detail:{message:'Loaded '+f.name+' into editor. Review and click Apply YAML.',level:'success'}})); }; r.readAsText(f); this.value=''; }"
-          >
-        </label>
-        <button type="button" onclick="copyText(document.getElementById('yaml-main-editor').value, this)" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-          {{ icon('copy', 'w-3 h-3') }} Copy
-        </button>
-        <a href="{{ url_for('ui.export_rules_yaml', scope=yaml_scope) }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-          {{ icon('download', 'w-3 h-3') }} Download
-        </a>
+        <div class="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="YAML scope" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+            <a
+              role="tab"
+              aria-selected="{{ 'true' if yaml_scope == 'rules' else 'false' }}"
+              href="{{ url_for('ui.rules', tab='yaml', scope='rules') }}"
+              class="tab text-xs font-medium {{ 'tab-active' if yaml_scope == 'rules' else 'text-base-content/70' }}"
+            >Rules &amp; scenarios</a>
+            <a
+              role="tab"
+              aria-selected="{{ 'true' if yaml_scope == 'full' else 'false' }}"
+              href="{{ url_for('ui.rules', tab='yaml', scope='full') }}"
+              class="tab text-xs font-medium {{ 'tab-active' if yaml_scope == 'full' else 'text-base-content/70' }}"
+            >Full config</a>
+          </div>
+          <label class="btn btn-xs bg-base-100 border-base-300 gap-1 cursor-pointer">
+            {{ icon('upload', 'w-3 h-3 stroke-[1.5]') }} Load file
+            <input
+              type="file"
+              accept=".yaml,.yml"
+              class="hidden"
+              onchange="if(this.files && this.files[0]){ var f=this.files[0]; var r=new FileReader(); r.onload=function(e){ var el=document.getElementById('yaml-main-editor'); el.value=e.target.result; if(window.FairwayYamlEditor){ window.FairwayYamlEditor.syncFromTextarea(el); } window.dispatchEvent(new CustomEvent('showtoast',{detail:{message:'Loaded '+f.name+' into editor. Review and click Apply YAML.',level:'success'}})); }; r.readAsText(f); this.value=''; }"
+            >
+          </label>
+          <button type="button" onclick="copyText(document.getElementById('yaml-main-editor').value, this)" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+            {{ icon('copy', 'w-3 h-3 stroke-[1.5]') }} Copy
+          </button>
+          <a href="{{ url_for('ui.export_rules_yaml', scope=yaml_scope) }}" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+            {{ icon('download', 'w-3 h-3 stroke-[1.5]') }} Download
+          </a>
+        </div>
       </div>
+
+      <form
+        hx-post="{{ url_for('ui.apply_rules_yaml_editor') }}"
+        hx-target="#yaml-editor-status"
+        class="space-y-3"
+      >
+        <input type="hidden" name="scope" value="{{ yaml_scope }}">
+        <textarea
+          id="yaml-main-editor"
+          name="yaml_text"
+          data-yaml-editor
+          data-yaml-height="tall"
+          rows="24"
+          spellcheck="false"
+          aria-label="Fairway YAML configuration editor"
+          class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs"
+        >{{ yaml_doc }}</textarea>
+
+        <div id="yaml-editor-status"></div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300 text-xs">
+          <label class="label cursor-pointer gap-2 py-0">
+            <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs checkbox-warning">
+            <span class="text-base-content/80">
+              {% if yaml_scope == 'rules' %}
+                Replace URL rules &amp; scenarios (leaves blocklists &amp; allowlists untouched)
+              {% else %}
+                Replace all sections (blocklists, URL rules, scenarios &amp; allowlists)
+              {% endif %}
+            </span>
+          </label>
+
+          <div class="flex items-center gap-2">
+            <a href="{{ url_for('ui.rules', tab='yaml', scope=yaml_scope) }}" class="btn btn-sm bg-base-100 border-base-300">Reload</a>
+            <button
+              type="button"
+              hx-post="{{ url_for('ui.validate_rules_yaml_editor') }}"
+              hx-include="closest form"
+              hx-target="#yaml-editor-status"
+              class="btn btn-sm bg-base-100 border-base-300"
+            >Validate &amp; diff</button>
+            <button type="submit" class="btn btn-sm btn-primary">Apply YAML</button>
+          </div>
+        </div>
+      </form>
     </div>
-
-    <form
-      hx-post="{{ url_for('ui.apply_rules_yaml_editor') }}"
-      hx-target="#yaml-editor-status"
-      class="space-y-3"
-    >
-      <input type="hidden" name="scope" value="{{ yaml_scope }}">
-      <textarea
-        id="yaml-main-editor"
-        name="yaml_text"
-        data-yaml-editor
-        data-yaml-height="tall"
-        rows="24"
-        spellcheck="false"
-        aria-label="Fairway YAML configuration editor"
-        class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
-      >{{ yaml_doc }}</textarea>
-
-      <div id="yaml-editor-status"></div>
-
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10 text-xs">
-        <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs checkbox-warning">
-          <span class="text-base-content/75">
-            {% if yaml_scope == 'rules' %}
-              Replace URL rules &amp; scenarios (leaves blocklists &amp; allowlists untouched)
-            {% else %}
-              Replace all sections (blocklists, URL rules, scenarios &amp; allowlists)
-            {% endif %}
-          </span>
-        </label>
-
-        <div class="flex items-center gap-2">
-          <a href="{{ url_for('ui.rules', tab='yaml', scope=yaml_scope) }}" class="btn btn-sm btn-ghost border border-base-content/15">Reload</a>
-          <button
-            type="button"
-            hx-post="{{ url_for('ui.validate_rules_yaml_editor') }}"
-            hx-include="closest form"
-            hx-target="#yaml-editor-status"
-            class="btn btn-sm btn-ghost border border-base-content/15"
-          >Validate &amp; Diff</button>
-          <button type="submit" class="btn btn-sm btn-primary">Apply YAML</button>
-        </div>
-      </div>
-    </form>
   </div>
 {% endif %}

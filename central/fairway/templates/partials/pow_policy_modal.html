@@ -7,27 +7,27 @@
   x-init="$el.showModal()"
   @close="document.getElementById('pow-modal-slot').innerHTML = ''"
 >
-  <div class="modal-box bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-3">
+  <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-lg">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 pb-3">
       <div>
-        <h3 id="pow-modal-title" class="text-base font-semibold">{{ 'Edit Compute Challenge Policy' if is_edit else 'Add Compute Challenge Policy' }}</h3>
+        <h3 id="pow-modal-title" class="sg-heading text-base font-bold">{{ 'Edit compute challenge policy' if is_edit else 'Add compute challenge policy' }}</h3>
         {% if is_edit %}
-        <p class="font-mono text-[11px] text-base-content/50">{{ policy.id }}</p>
+        <p class="font-mono text-[11px] text-base-content/60">{{ policy.id }}</p>
         {% else %}
-        <p class="text-xs text-base-content/55">Protect specific hosts or all sites with lightweight browser Compute Challenges.</p>
+        <p class="text-xs text-base-content/65">Protect specific hosts or all sites with lightweight browser compute challenges.</p>
         {% endif %}
       </div>
       <div class="flex items-center gap-2">
-        <div role="tablist" aria-label="Policy editor mode" class="join">
+        <div role="tablist" aria-label="Policy editor mode" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
           <button
             type="button"
             role="tab"
             :aria-selected="mode === 'form'"
             @click="mode = 'form'"
-            class="join-item btn btn-xs gap-1.5 font-medium"
-            :class="mode === 'form' ? 'btn-primary' : 'bg-base-200 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-300'"
+            class="tab gap-1.5 text-xs"
+            :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
           >
-            {{ icon('sliders', 'w-3.5 h-3.5') }}
+            {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
             <span>Form</span>
           </button>
           <button
@@ -35,10 +35,10 @@
             role="tab"
             :aria-selected="mode === 'yaml'"
             @click="mode = 'yaml'"
-            class="join-item btn btn-xs gap-1.5 font-medium"
-            :class="mode === 'yaml' ? 'btn-primary' : 'bg-base-200 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-300'"
+            class="tab gap-1.5 text-xs"
+            :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
           >
-            {{ icon('terminal', 'w-3.5 h-3.5') }}
+            {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }}
             <span>YAML</span>
           </button>
         </div>
@@ -55,50 +55,50 @@
       class="space-y-3 text-xs"
     >
       <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-        <div class="md:col-span-2">
-          <label for="pow-pol-name" class="font-medium text-base-content/75">Policy Name</label>
-          <input id="pow-pol-name" type="text" name="name" value="{{ policy.name if is_edit else '' }}" required placeholder="Git Forge Compute Challenge" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
-        </div>
-        <div>
-          <label for="pow-pol-diff" class="font-medium text-base-content/75">Difficulty (1&ndash;8)</label>
-          <select id="pow-pol-diff" name="difficulty" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+        <fieldset class="fieldset md:col-span-2">
+          <label for="pow-pol-name" class="label text-xs font-medium text-base-content/80">Policy name</label>
+          <input id="pow-pol-name" type="text" name="name" value="{{ policy.name if is_edit else '' }}" required placeholder="Git forge compute challenge" class="input input-sm w-full bg-base-100 border-base-300">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="pow-pol-diff" class="label text-xs font-medium text-base-content/80">Difficulty (1&ndash;8)</label>
+          <select id="pow-pol-diff" name="difficulty" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
             {% set pd = policy.difficulty if is_edit else 4 %}
             {% for d, lbl in [(1,'D1 (test)'), (2,'D2 (<5ms)'), (3,'D3 (~15ms)'), (4,'D4 (~0.15s)'), (5,'D5 (~2s)'), (6,'D6 (~25s)'), (7,'D7'), (8,'D8')] %}
             <option value="{{ d }}" {{ 'selected' if pd == d }}>{{ lbl }}</option>
             {% endfor %}
           </select>
-        </div>
-        <div>
-          <label for="pow-pol-mode" class="font-medium text-base-content/75">Challenge Mode</label>
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="pow-pol-mode" class="label text-xs font-medium text-base-content/80">Challenge mode</label>
           {% set pm = policy.mode if is_edit else 'auto' %}
-          <select id="pow-pol-mode" name="mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+          <select id="pow-pol-mode" name="mode" class="select select-sm w-full bg-base-100 border-base-300">
             <option value="auto" {{ 'selected' if pm != 'interactive' }}>Auto (silent challenge)</option>
             <option value="interactive" {{ 'selected' if pm == 'interactive' }}>Interactive (click to verify)</option>
           </select>
-        </div>
+        </fieldset>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label for="pow-pol-inc" class="font-medium text-base-content/75">Include Hosts (blank = catch-all; supports *.example.com)</label>
-          <input id="pow-pol-inc" type="text" name="include_hosts" value="{{ policy.include_hosts|join(', ') if is_edit else '' }}" placeholder="git.example.com, *.wiki.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div>
-          <label for="pow-pol-exc" class="font-medium text-base-content/75">Exclude Hosts (comma-separated)</label>
-          <input id="pow-pol-exc" type="text" name="exclude_hosts" value="{{ policy.exclude_hosts|join(', ') if is_edit else '' }}" placeholder="api.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
+        <fieldset class="fieldset">
+          <label for="pow-pol-inc" class="label text-xs font-medium text-base-content/80">Include hosts (blank = catch-all; supports *.example.com)</label>
+          <input id="pow-pol-inc" type="text" name="include_hosts" value="{{ policy.include_hosts|join(', ') if is_edit else '' }}" placeholder="git.example.com, *.wiki.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="pow-pol-exc" class="label text-xs font-medium text-base-content/80">Exclude hosts (comma-separated)</label>
+          <input id="pow-pol-exc" type="text" name="exclude_hosts" value="{{ policy.exclude_hosts|join(', ') if is_edit else '' }}" placeholder="api.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+        </fieldset>
       </div>
 
-      <div>
-        <label for="pow-pol-expaths" class="font-medium text-base-content/75">Exempt Path Prefixes (one per line or comma-separated)</label>
-        <textarea id="pow-pol-expaths" name="exempt_paths" rows="4" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">{{ (policy.exempt_paths if is_edit else default_exempt_paths)|join('\n') }}</textarea>
-        <p class="mt-1 text-[11px] text-base-content/50">Use this to exempt webhooks, public APIs, RSS feeds, or health probes from strict challenge checks.</p>
-      </div>
+      <fieldset class="fieldset">
+        <label for="pow-pol-expaths" class="label text-xs font-medium text-base-content/80">Exempt path prefixes (one per line or comma-separated)</label>
+        <textarea id="pow-pol-expaths" name="exempt_paths" rows="4" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono">{{ (policy.exempt_paths if is_edit else default_exempt_paths)|join('\n') }}</textarea>
+        <p class="label text-[11px] text-base-content/60">Use this to exempt webhooks, public APIs, RSS feeds, or health probes from strict challenge checks.</p>
+      </fieldset>
 
-      <div>
-        <label for="pow-pol-exuas" class="font-medium text-base-content/75">Exempt User-Agent Substrings (optional, comma-separated)</label>
-        <input id="pow-pol-exuas" type="text" name="exempt_user_agents" value="{{ policy.exempt_user_agents|join(', ') if is_edit else '' }}" placeholder="UptimeKuma, RSSReader" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-      </div>
+      <fieldset class="fieldset">
+        <label for="pow-pol-exuas" class="label text-xs font-medium text-base-content/80">Exempt User-Agent substrings (optional, comma-separated)</label>
+        <input id="pow-pol-exuas" type="text" name="exempt_user_agents" value="{{ policy.exempt_user_agents|join(', ') if is_edit else '' }}" placeholder="UptimeKuma, RSSReader" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+      </fieldset>
 
       <div class="flex flex-wrap gap-5 pt-1">
         <label class="label cursor-pointer gap-2 py-0">
@@ -107,13 +107,13 @@
         </label>
         <label class="label cursor-pointer gap-2 py-0">
           <input type="checkbox" name="dry_run" value="1" class="toggle toggle-xs toggle-warning" {{ 'checked' if is_edit and policy.dry_run }}>
-          <span class="text-warning">Dry-Run (log without challenging)</span>
+          <span class="text-warning">Dry-run (log without challenging)</span>
         </label>
       </div>
 
-      <div class="flex justify-end gap-2 pt-3 border-t border-base-content/10">
-        <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm btn-ghost">Cancel</button>
-        <button type="submit" class="btn btn-sm btn-primary">{{ 'Save Policy' if is_edit else 'Create Policy' }}</button>
+      <div class="modal-action mt-0 flex justify-end gap-2 pt-3 border-t border-base-300">
+        <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">{{ 'Save policy' if is_edit else 'Create policy' }}</button>
       </div>
     </form>
 
@@ -127,8 +127,8 @@
       class="space-y-3 text-xs"
     >
       <div class="flex items-center justify-between">
-        <label for="pow-yaml-text" class="font-medium text-base-content/75">Challenge Policy YAML Definition</label>
-        <button type="button" @click="copyText($refs.powPolYaml.value, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy YAML</button>
+        <label for="pow-yaml-text" class="font-medium text-base-content/80">Challenge policy YAML definition</label>
+        <button type="button" @click="copyText($refs.powPolYaml.value, $el)" class="btn btn-xs bg-base-100 border-base-300">Copy YAML</button>
       </div>
       <textarea
         id="pow-yaml-text"
@@ -138,13 +138,13 @@
         data-yaml-height="modal"
         rows="15"
         spellcheck="false"
-        class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+        class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs"
       >{{ policy_yaml }}</textarea>
       <div id="pow-policy-yaml-error"></div>
-      <div class="flex items-center justify-between pt-2 border-t border-base-content/10">
-        <span class="text-[11px] text-base-content/50">Supports a single policy mapping or a <code class="font-mono">pow_policies:</code> list.</span>
+      <div class="modal-action mt-0 flex items-center justify-between pt-3 border-t border-base-300">
+        <span class="text-[11px] text-base-content/60">Supports a single policy mapping or a <code class="font-mono">pow_policies:</code> list.</span>
         <div class="flex gap-2">
-          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm btn-ghost">Cancel</button>
+          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
           <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
         </div>
       </div>

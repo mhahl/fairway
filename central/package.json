@@ -2,10 +2,12 @@
   "name": "fairway-central-ui",
   "private": true,
   "scripts": {
+    "build:fonts": "mkdir -p ./fairway/static/fonts && cp ./node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 ./node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2 ./node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 ./fairway/static/fonts/",
     "build:css": "tailwindcss -i ./fairway/static/input.css -o ./fairway/static/app.css --minify",
     "build:editor": "esbuild ./fairway/static/yaml_editor.js --bundle --minify --format=iife --outfile=./fairway/static/vendor/yaml-editor.min.js",
     "build:icons": "esbuild ./fairway/static/icons.js --bundle --minify --format=iife --outfile=./fairway/static/vendor/icons.min.js",
-    "build:pow-css": "NODE_PATH=\"$PWD/node_modules\" tailwindcss --cwd ../caddy -i ../caddy/powpage.input.css -o ../caddy/powpage.css --minify"
+    "build:pow-css": "NODE_PATH=\"$PWD/node_modules\" tailwindcss --cwd ../caddy -i ../caddy/powpage.input.css -o ../caddy/powpage.css --minify",
+    "build:all": "npm run build:fonts && npm run build:css && npm run build:editor && npm run build:icons && npm run build:pow-css"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -16,6 +18,9 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
     "@tailwindcss/cli": "^4.3.5",
     "daisyui": "^5.8.3",

@@ -17,14 +17,14 @@
   <!-- Top Action & Status Bar -->
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="badge badge-sm badge-ghost font-mono" title="Current compiled edge policy ETag">
+      <span class="badge badge-sm badge-soft badge-accent font-mono tabular-nums" title="Current compiled edge policy ETag">
         Fleet ETag: {{ fleet_etag or 'pending' }}
       </span>
       <form method="post" action="{{ url_for('ui.update_nodes_enrollment') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="action" value="toggle_auto">
         <label
-          class="label gap-2 py-1 px-2.5 rounded-lg bg-base-100 border border-base-content/15 h-8 transition-colors {{ 'opacity-60 cursor-not-allowed' if auto_approve_managed else 'cursor-pointer hover:border-base-content/30' }}"
+          class="label gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8 transition-colors {{ 'opacity-60 cursor-not-allowed' if auto_approve_managed else 'cursor-pointer hover:border-primary/60' }}"
           title="{{ 'Managed via ConfigMap/Secret' if auto_approve_managed else ('New security engines are approved automatically. Toggle off to require manual approval.' if auto_approve else 'New security engines wait for manual approval. Toggle on to approve automatically.') }}"
         >
           <input
@@ -35,8 +35,8 @@
             {{ 'disabled' if auto_approve_managed }}
             onchange="this.form.submit()"
           >
-          <span class="text-xs font-medium text-base-content whitespace-nowrap">Auto-Approve</span>
-          <span class="text-[11px] font-mono {{ 'text-success' if auto_approve else 'text-base-content/55' }}">
+          <span class="text-xs font-medium text-base-content whitespace-nowrap">Auto-approve</span>
+          <span class="text-[11px] font-mono {{ 'text-success' if auto_approve else 'text-base-content/60' }}">
             {{ 'ON' if auto_approve else 'Manual' }}
           </span>
         </label>
@@ -45,13 +45,9 @@
 
     <div class="flex flex-wrap items-center gap-2">
       <label
-        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-100 border border-base-content/10 h-8"
+        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8"
         :title="livePoll ? (nodeMenu.open ? 'Auto-refresh paused while using row menu' : 'Auto-refreshing every 10s') : 'Auto-refresh paused'"
       >
-        <span class="inline-grid *:[grid-area:1/1]">
-          <span x-show="livePoll && !nodeMenu.open" class="status status-xs status-success animate-ping"></span>
-          <span class="status status-xs" :class="livePoll ? (nodeMenu.open ? 'status-warning' : 'status-success') : 'bg-base-content/30'"></span>
-        </span>
         <input
           type="checkbox"
           x-model="livePoll"
@@ -69,14 +65,14 @@
         hx-include="#nodes-filter-form"
         hx-target="#nodes-table-wrap"
         hx-disabled-elt="this"
-        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+        class="btn btn-sm gap-1.5"
       >
         <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-        {{ icon('refresh', 'w-3.5 h-3.5') }} Refresh
+        {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Refresh
       </button>
 
       <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
-        {{ icon('plus', 'w-4 h-4') }} Enroll New Caddy Node
+        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Enroll new Caddy node
       </button>
     </div>
   </div>
@@ -88,19 +84,19 @@
     hx-get="{{ url_for('ui.partial_nodes_table') }}"
     hx-target="#nodes-table-wrap"
     hx-trigger="submit, keyup changed delay:250ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"
+    class="rounded-box bg-base-100 border border-base-300 p-3 flex flex-wrap items-center justify-between gap-3"
   >
     <input type="hidden" name="health" :value="healthFilter">
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
-      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
         x-model="q"
         aria-label="Filter security engines by name, ID, version, or ETag"
-        placeholder="Filter by node name, ID, Caddy/plugin version, or ETag..."
+        placeholder="Filter by node name, ID, Caddy/plugin version, or ETag…"
         class="grow min-w-0"
       >
       <button
@@ -108,21 +104,21 @@
         x-show="q.length > 0"
         x-cloak
         @click="q = ''; triggerFilter(true)"
-        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
-      >{{ icon('x', 'w-3 h-3') }}</button>
+      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
     </label>
     <div class="flex items-center gap-2 text-xs">
       <template x-if="healthFilter">
         <button
           type="button"
           @click="setHealth(healthFilter)"
-          class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+          class="btn btn-xs bg-base-100 border-base-300 gap-1"
         >
-          Status: <span class="font-mono uppercase" x-text="healthFilter"></span> {{ icon('x', 'w-3 h-3') }}
+          Status: <span class="font-mono uppercase" x-text="healthFilter"></span> {{ icon('x', 'w-3 h-3 stroke-[1.5]') }}
         </button>
       </template>
-      <a href="{{ url_for('ui.settings') }}" class="link link-hover text-xs text-base-content/75">Token &amp; Settings &rarr;</a>
+      <a href="{{ url_for('ui.settings') }}" class="link link-hover text-xs text-primary">Token &amp; settings &rarr;</a>
     </div>
   </form>
 
@@ -147,58 +143,58 @@
     role="menu"
     aria-label="Security engine actions"
   >
-    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+    <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
         <span class="font-mono text-[11px] text-base-content/75 truncate" x-text="nodeMenu.name"></span>
         <span class="badge badge-xs badge-ghost font-mono text-[10px]" x-text="nodeMenu.status"></span>
       </li>
       <li>
         <a :href="nodeMenu.detailUrl" @click="closeNodeMenu()" class="gap-2">
-          {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>Engine Details</span>
+          {{ icon('eye', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>Engine details</span>
         </a>
       </li>
       <li>
         <a :href="nodeMenu.detailUrl + '?tab=config'" @click="closeNodeMenu()" class="gap-2">
-          {{ icon('settings', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>Configure Engine</span>
+          {{ icon('settings', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>Configure engine</span>
         </a>
       </li>
       <li>
         <a :href="logsUrl + '?node=' + encodeURIComponent(nodeMenu.name)" @click="closeNodeMenu()" class="gap-2">
-          {{ icon('terminal', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>View Access Logs</span>
+          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>View access logs</span>
         </a>
       </li>
       <li>
         <a :href="alertsUrl + '?node=' + encodeURIComponent(nodeMenu.name)" @click="closeNodeMenu()" class="gap-2">
-          {{ icon('alert', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>View Alerts</span>
+          {{ icon('alert', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>View alerts</span>
         </a>
       </li>
-      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li x-show="nodeMenu.status === 'pending'">
         <button type="button" @click="updateNodeStatus('active')" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5') }}
-          <span>Approve Engine</span>
+          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Approve engine</span>
         </button>
       </li>
       <li x-show="nodeMenu.status === 'revoked'">
         <button type="button" @click="updateNodeStatus('active')" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5') }}
-          <span>Re-activate Engine</span>
+          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Re-activate engine</span>
         </button>
       </li>
       <li x-show="nodeMenu.status === 'active'">
         <button type="button" @click="updateNodeStatus('revoked')" class="gap-2 text-warning hover:bg-warning/15">
-          {{ icon('ban', 'w-3.5 h-3.5') }}
-          <span>Revoke Engine</span>
+          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Revoke engine</span>
         </button>
       </li>
       <li>
         <button type="button" @click="deleteNode()" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('trash', 'w-3.5 h-3.5') }}
-          <span>Delete Engine</span>
+          {{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Delete engine</span>
         </button>
       </li>
     </ul>
@@ -212,66 +208,66 @@
     x-effect="enrollModal ? ($refs.enrollDialog && !$refs.enrollDialog.open && $refs.enrollDialog.showModal()) : ($refs.enrollDialog && $refs.enrollDialog.open && $refs.enrollDialog.close())"
     @close="enrollModal = false"
   >
-    <div class="modal-box bg-base-100 border border-base-content/10 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl">
-      <div class="flex items-start justify-between gap-3 border-b border-base-content/10 pb-3">
+    <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-lg">
+      <div class="flex items-start justify-between gap-3 border-b border-base-300 pb-3">
         <div>
           <div class="flex flex-wrap items-center gap-2">
-            <h3 id="enroll-modal-title" class="text-base font-semibold">Enroll New Caddy Security Engine</h3>
+            <h3 id="enroll-modal-title" class="sg-heading text-base font-bold">Enroll new Caddy security engine</h3>
             <span class="badge badge-xs badge-soft {{ 'badge-success' if auto_approve else 'badge-warning' }}">
-              {{ 'Auto-Approve ON' if auto_approve else 'Manual Approval Required' }}
+              {{ 'Auto-approve ON' if auto_approve else 'Manual approval required' }}
             </span>
           </div>
-          <p class="text-xs text-base-content/55 mt-0.5">Drop-in deployment with automatic credential storage in <code class="font-mono">/data/fairway/credentials.json</code>.</p>
+          <p class="text-xs text-base-content/65 mt-0.5">Drop-in deployment with automatic credential storage in <code class="font-mono">/data/fairway/credentials.json</code>.</p>
         </div>
         <button type="button" @click="enrollModal = false" aria-label="Close enrollment modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label for="enroll-node-name" class="text-xs font-medium text-base-content/75">Node Name</label>
+        <fieldset class="fieldset">
+          <label for="enroll-node-name" class="label text-xs font-medium text-base-content/80">Node name</label>
           <input
             id="enroll-node-name"
             type="text"
             x-model="nodeName"
             placeholder="edge-eu-01"
-            class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono"
+            class="input input-sm w-full bg-base-100 border-base-300 font-mono"
           >
-          <p x-show="!validNodeName()" x-cloak class="mt-1 text-[11px] text-error">
+          <p x-show="!validNodeName()" x-cloak class="mt-1 text-xs text-error">
             Must be 1–64 characters: letters, digits, <code class="font-mono">.</code>, <code class="font-mono">_</code>, or <code class="font-mono">-</code> (no spaces).
           </p>
-        </div>
-        <div>
-          <label for="enroll-variant" class="text-xs font-medium text-base-content/75">Image Variant</label>
-          <select id="enroll-variant" x-model="variant" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="enroll-variant" class="label text-xs font-medium text-base-content/80">Image variant</label>
+          <select id="enroll-variant" x-model="variant" class="select select-sm w-full bg-base-100 border-base-300">
             <option value="base">Base (fairway-caddy:latest)</option>
             <option value="cloudflare">Cloudflare DNS (latest-cloudflare)</option>
             <option value="desec">deSEC DNS (latest-desec)</option>
           </select>
-        </div>
+        </fieldset>
       </div>
 
       <!-- Optional Edge Tuning -->
-      <div class="rounded-lg bg-base-200/50 border border-base-content/10 px-3 py-2 space-y-2 text-xs">
+      <div class="rounded-box bg-base-200 border border-base-300 px-3 py-2.5 space-y-2 text-xs">
         <div class="flex items-center justify-between">
-          <button type="button" @click="showTuning = !showTuning" class="font-medium text-base-content/80 hover:underline">
+          <button type="button" @click="showTuning = !showTuning" class="font-medium text-primary hover:underline cursor-pointer">
             <span x-text="showTuning ? 'Hide optional edge tuning' : '+ Optional edge tuning (sync/flush intervals, static logging)'"></span>
           </button>
           <label class="label cursor-pointer gap-2 py-0">
             <input type="checkbox" x-model="showToken" class="checkbox checkbox-xs">
-            <span class="text-[11px] text-base-content/70">Reveal token</span>
+            <span class="text-[11px] text-base-content/75">Reveal token</span>
           </label>
         </div>
 
-        <div x-show="showTuning" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-base-content/10">
-          <div>
-            <label for="enroll-sync-int" class="text-[11px] text-base-content/65">Sync Interval</label>
-            <input id="enroll-sync-int" type="text" x-model="syncInterval" placeholder="15s" class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="enroll-flush-int" class="text-[11px] text-base-content/65">Flush Interval</label>
-            <input id="enroll-flush-int" type="text" x-model="flushInterval" placeholder="5s" class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          </div>
-          <div class="flex items-end">
+        <div x-show="showTuning" x-cloak class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-base-300">
+          <fieldset class="fieldset">
+            <label for="enroll-sync-int" class="label text-[11px] text-base-content/70">Sync interval</label>
+            <input id="enroll-sync-int" type="text" x-model="syncInterval" placeholder="15s" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="enroll-flush-int" class="label text-[11px] text-base-content/70">Flush interval</label>
+            <input id="enroll-flush-int" type="text" x-model="flushInterval" placeholder="5s" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+          </fieldset>
+          <div class="flex items-end pb-1">
             <label class="label cursor-pointer gap-2 py-1">
               <input type="checkbox" x-model="logStatic" class="checkbox checkbox-xs">
               <span class="text-[11px]">Log static assets</span>
@@ -281,48 +277,48 @@
       </div>
 
       <div class="space-y-4 text-xs">
-        <!-- Step 1 with Deployment Mode Switcher -->
+        <!-- Step 1 with Deployment Mode Switcher (always-dark Obsidian terminal block) -->
         <div class="space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-semibold">1. Deploy Edge Container / Environment</span>
+            <span class="font-semibold">1. Deploy edge container or environment</span>
             <div class="flex items-center gap-2">
-              <div role="tablist" aria-label="Deployment method" class="tabs tabs-box tabs-xs bg-base-200 border border-base-content/10 p-0.5">
-                <button type="button" role="tab" :aria-selected="deployTab === 'compose'" @click="deployTab = 'compose'" class="tab text-[11px] font-medium" :class="deployTab === 'compose' ? 'tab-active' : 'text-base-content/65'">Compose</button>
-                <button type="button" role="tab" :aria-selected="deployTab === 'docker'" @click="deployTab = 'docker'" class="tab text-[11px] font-medium" :class="deployTab === 'docker' ? 'tab-active' : 'text-base-content/65'">Docker CLI</button>
-                <button type="button" role="tab" :aria-selected="deployTab === 'systemd'" @click="deployTab = 'systemd'" class="tab text-[11px] font-medium" :class="deployTab === 'systemd' ? 'tab-active' : 'text-base-content/65'">systemd</button>
+              <div role="tablist" aria-label="Deployment method" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+                <button type="button" role="tab" :aria-selected="deployTab === 'compose'" @click="deployTab = 'compose'" class="tab text-[11px] font-medium" :class="deployTab === 'compose' ? 'tab-active' : 'text-base-content/70'">Compose</button>
+                <button type="button" role="tab" :aria-selected="deployTab === 'docker'" @click="deployTab = 'docker'" class="tab text-[11px] font-medium" :class="deployTab === 'docker' ? 'tab-active' : 'text-base-content/70'">Docker CLI</button>
+                <button type="button" role="tab" :aria-selected="deployTab === 'systemd'" @click="deployTab = 'systemd'" class="tab text-[11px] font-medium" :class="deployTab === 'systemd' ? 'tab-active' : 'text-base-content/70'">systemd</button>
               </div>
-              <button type="button" @click="copyText(snippetText(false), $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+              <button type="button" @click="copyText(snippetText(false), $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
             </div>
           </div>
-          <pre class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code x-text="snippetText(!showToken)"></code></pre>
+          <pre class="p-3.5 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] overflow-x-auto"><code x-text="snippetText(!showToken)"></code></pre>
         </div>
 
         <!-- Step 2 -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
-            <span class="font-semibold">2. Add 1 Line to Caddyfile</span>
-            <button type="button" @click="copyText($refs.step2.innerText, $el)" class="btn btn-ghost btn-xs border border-base-content/10">Copy</button>
+            <span class="font-semibold">2. Add one line to Caddyfile</span>
+            <button type="button" @click="copyText($refs.step2.innerText, $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
           </div>
-          <pre x-ref="step2" class="p-3 rounded-lg bg-base-300 border border-base-content/10 font-mono text-[11px] overflow-x-auto"><code>example.com {
+          <pre x-ref="step2" class="p-3.5 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] overflow-x-auto"><code>example.com {
     fairway
     reverse_proxy app:8080
 }</code></pre>
         </div>
 
-        <!-- Step 3 (dynamic based on auto_approve) -->
+        <!-- Step 3 -->
         <div class="space-y-1">
-          <div class="font-semibold">3. Start &amp; Confirm Status</div>
+          <div class="font-semibold">3. Start and confirm status</div>
           {% if auto_approve %}
-          <p class="text-base-content/60">Start the edge engine. It will enroll automatically, persist credentials in <code class="font-mono">/data/fairway/credentials.json</code>, and appear <strong class="text-success">Online</strong> above within seconds.</p>
+          <p class="text-base-content/70">Start the edge engine. It will enroll automatically, persist credentials in <code class="font-mono">/data/fairway/credentials.json</code>, and appear <strong class="text-success">Online</strong> above within seconds.</p>
           {% else %}
-          <p class="text-base-content/60">Start the edge engine. Because <strong class="text-warning">Manual Approval</strong> is enabled, it will appear as <strong class="text-info">Pending</strong> above until you click <strong>Approve</strong> (or toggle Auto-Approve on).</p>
+          <p class="text-base-content/70">Start the edge engine. Because <strong class="text-warning">Manual approval</strong> is enabled, it will appear as <strong class="text-info">Pending</strong> above until you click <strong>Approve</strong> (or toggle Auto-approve on).</p>
           {% endif %}
         </div>
       </div>
 
-      <div class="modal-action mt-0 flex items-center justify-between pt-2 border-t border-base-content/10 text-xs">
-        <a href="{{ url_for('ui.settings', tab='general') }}" class="link link-hover text-base-content/75">Rotate enrollment token in Settings &rarr;</a>
-        <button type="button" @click="enrollModal = false" class="btn btn-sm btn-ghost">Close</button>
+      <div class="modal-action mt-0 flex items-center justify-between pt-3 border-t border-base-300 text-xs">
+        <a href="{{ url_for('ui.settings', tab='general') }}" class="link link-hover text-primary">Rotate enrollment token in Settings &rarr;</a>
+        <button type="button" @click="enrollModal = false" class="btn btn-sm border-base-300 bg-base-100">Close</button>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -438,9 +434,9 @@ function fairwayNodesPage(el) {
       };
       if (nextStatus === 'revoked' && typeof window.fairwayConfirm === 'function') {
         window.fairwayConfirm({
-          title: 'Revoke Security Engine',
+          title: 'Revoke security engine',
           message: "Revoke node '" + name + "'? It will immediately receive 403 on policy sync and event uploads until re-activated.",
-          confirmText: 'Revoke Engine',
+          confirmText: 'Revoke engine',
           variant: 'warning',
           onConfirm: doUpdate,
         });
@@ -464,9 +460,9 @@ function fairwayNodesPage(el) {
       };
       if (typeof window.fairwayConfirm === 'function') {
         window.fairwayConfirm({
-          title: 'Delete Security Engine',
+          title: 'Delete security engine',
           message: "Delete node '" + name + "' permanently?",
-          confirmText: 'Delete Engine',
+          confirmText: 'Delete engine',
           variant: 'error',
           onConfirm: doDelete,
         });

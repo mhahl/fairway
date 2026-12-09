@@ -1,17 +1,17 @@
 {% from 'partials/_icons.html' import icon %}
 {% from 'partials/_pagination.html' import render_pagination %}
-<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+<div class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
   {% if alerts %}
-  <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+  <div class="px-3.5 py-2 border-b border-base-300 sg-table-bar flex flex-wrap items-center justify-between gap-2 text-xs">
     <div class="flex items-center gap-2">
       <span class="font-mono tabular-nums text-base-content/75">
         Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'alert' if pg.total == 1 else 'alerts' }}
       </span>
       {% if has_filters %}
-      <span class="badge badge-xs badge-ghost">Filtered</span>
+      <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
       {% endif %}
     </div>
-    <span class="text-[11px] text-base-content/55 hidden md:inline">Click any row to open Incident Inspector</span>
+    <span class="text-[11px] text-base-content/60 hidden md:inline">Click any row to open incident inspector</span>
   </div>
 
   <div
@@ -19,8 +19,8 @@
     @scroll.passive="closeMenu()"
   >
     <table class="table table-sm table-pin-rows w-full">
-      <thead>
-        <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+      <thead class="text-xs">
+        <tr>
           <th>Scenario</th>
           <th>Attacker</th>
           <th>Target</th>
@@ -30,46 +30,46 @@
           <th class="text-right w-10"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-base-content/5">
+      <tbody class="divide-y divide-base-300/60">
         {% for a in alerts %}
         {% set drawer_url = url_for('ui.partial_alert_drawer', alert_id=a.id) %}
         {% set is_active_dec = a.active_decision_id is not none and (a.decision_expires_at == 0 or (a.decision_expires_at and a.decision_expires_at > now)) %}
         <tr
           data-drawer-url="{{ drawer_url }}"
           @click="openDrawer($el.dataset.drawerUrl)"
-          class="hover:bg-base-200/50 cursor-pointer transition-colors"
+          class="hover:bg-base-200/70 cursor-pointer transition-colors"
         >
           <td>
             <button
               type="button"
               data-drawer-url="{{ drawer_url }}"
               @click.stop="openDrawer($el.dataset.drawerUrl)"
-              class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[240px] cursor-pointer hover:border-base-content/30 focus-visible:outline focus-visible:outline-primary"
+              class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[240px] cursor-pointer hover:border-base-300"
               aria-label="Inspect alert {{ a.scenario }} for {{ a.ip }}"
             >
-              {{ icon('alert', 'w-3 h-3 text-warning shrink-0') }}
+              {{ icon('alert', 'w-3 h-3 stroke-[1.5] text-warning shrink-0') }}
               <span class="truncate">{{ a.scenario }}</span>
             </button>
           </td>
           <td>
             <div class="flex items-center gap-1.5">
-              <span>{{ a.country|country_flag }}</span>
+              <span aria-hidden="true">{{ a.country|country_flag }}</span>
               <span class="font-mono tabular-nums text-xs font-semibold">{{ a.ip }}</span>
             </div>
             {% if a.asn_org %}
-            <div class="text-[11px] text-base-content/55 truncate max-w-[240px]">{{ a.asn_org }}</div>
+            <div class="text-[11px] text-base-content/60 truncate max-w-[240px]">{{ a.asn_org }}</div>
             {% endif %}
           </td>
           <td>
             <div class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[200px]">{{ a.host or '-' }}</div>
-            <div class="font-mono text-[11px] text-base-content/55">{{ a.node_name or '-' }}</div>
+            <div class="font-mono text-[11px] text-base-content/60">{{ a.node_name or '-' }}</div>
           </td>
           <td class="whitespace-nowrap">
             <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ a.events_count|fmt_num }}</span>
           </td>
           <td class="whitespace-nowrap">
             {% if a.decision_id is none %}
-              <span class="badge badge-xs badge-soft badge-warning">Dry-Run</span>
+              <span class="badge badge-xs badge-soft badge-warning">Dry-run</span>
             {% elif is_active_dec %}
               {% if a.decision_action == 'challenge' %}
               <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">Challenge · {{ a.decision_expires_at|fmt_ttl }}</span>
@@ -77,7 +77,7 @@
               <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums">Banned · {{ a.decision_expires_at|fmt_ttl }}</span>
               {% endif %}
             {% else %}
-              <span class="badge badge-xs badge-ghost text-base-content/60">Expired</span>
+              <span class="badge badge-xs badge-ghost text-base-content/65">Expired</span>
             {% endif %}
           </td>
           <td class="text-right font-mono tabular-nums text-xs text-base-content/70 whitespace-nowrap" title="{{ a.created_at|fmt_utc }}">
@@ -97,7 +97,7 @@
               aria-haspopup="menu"
               :aria-expanded="menu.open && menu.id === $el.dataset.alertId"
               title="Quick actions"
-            >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
+            >{{ icon('more-horizontal', 'w-4 h-4 stroke-[1.5]') }}</button>
           </td>
         </tr>
         {% endfor %}
@@ -117,17 +117,17 @@
     form_id='alerts-filter'
   ) }}
   {% else %}
-  <div class="py-16 px-6 text-center space-y-3">
-    <div class="w-12 h-12 rounded-xl bg-primary/15 text-primary border border-primary/25 flex items-center justify-center mx-auto">
-      {{ icon('shield', 'w-6 h-6') }}
+  <div class="bg-base-100 py-12 px-6 text-center space-y-3">
+    <div class="text-base-content/50 flex justify-center">
+      {{ icon('shield', 'w-6 h-6 stroke-[1.5]') }}
     </div>
-    <h3 class="text-sm font-semibold">No security alerts match these filters</h3>
-    <p class="text-xs text-base-content/60 max-w-md mx-auto">Behavioral scenarios and URL trap rules automatically generate alerts and fleet-wide bans when threats hit your Caddy edge nodes.</p>
-    <div class="flex justify-center gap-2">
+    <h2 class="sg-heading text-base font-bold">No security alerts match these filters</h2>
+    <p class="text-xs text-base-content/70 max-w-md mx-auto">Behavioral scenarios and URL trap rules automatically generate alerts and fleet-wide bans when threats hit your Caddy edge nodes.</p>
+    <div class="flex justify-center gap-2 pt-1">
+      <a href="{{ url_for('ui.rules') }}" class="btn btn-sm btn-primary">Review detection rules</a>
       {% if has_filters %}
-      <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
+      <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost">Reset filters</button>
       {% endif %}
-      <a href="{{ url_for('ui.rules') }}" class="btn btn-sm btn-primary">Review Detection Rules</a>
     </div>
   </div>
   {% endif %}

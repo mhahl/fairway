@@ -6,21 +6,60 @@
 {% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-5">
   <!-- Mobile Time Range Selector (topbar hides switcher below sm) -->
   <div class="sm:hidden flex items-center justify-between gap-2">
-    <span class="text-xs text-base-content/60 font-medium">Time Window</span>
-    <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
+    <span class="text-xs text-base-content/70 font-medium">Time window</span>
+    <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
       {% for rk in ('1h', '24h', '7d') %}
       <a
         role="tab"
         aria-selected="{{ 'true' if range_key == rk else 'false' }}"
         href="?range={{ rk }}"
-        class="tab font-mono text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/65' }}"
+        class="tab font-mono tabular-nums text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/70' }}"
       >{{ rk }}</a>
       {% endfor %}
     </div>
   </div>
+
+  <!-- Single Consolidated Fleet Attention Banner (Primer max-1 page banner rule) -->
+  {% if pending_nodes > 0 or offline_nodes > 0 or config_pending_nodes > 0 or feed_errors_count > 0 %}
+  <div
+    role="status"
+    class="alert alert-soft {{ 'alert-error' if (offline_nodes > 0 or feed_errors_count > 0) else 'alert-warning' }} border border-base-300 text-xs flex flex-wrap items-center justify-between gap-3 py-2.5"
+  >
+    <div class="flex items-center gap-2 font-medium">
+      {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
+      <span>Fleet attention required</span>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      {% if pending_nodes > 0 %}
+      <a href="{{ url_for('ui.nodes', health='pending') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1.5">
+        <span>Pending approval</span>
+        <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">{{ pending_nodes }}</span>
+      </a>
+      {% endif %}
+      {% if offline_nodes > 0 %}
+      <a href="{{ url_for('ui.nodes', health='offline') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1.5">
+        <span>Offline engines</span>
+        <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums">{{ offline_nodes }}</span>
+      </a>
+      {% endif %}
+      {% if config_pending_nodes > 0 %}
+      <a href="{{ url_for('ui.nodes') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1.5">
+        <span>Config sync pending</span>
+        <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ config_pending_nodes }}</span>
+      </a>
+      {% endif %}
+      {% if feed_errors_count > 0 %}
+      <a href="{{ url_for('ui.blocklists') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1.5">
+        <span>Blocklist sync errors</span>
+        <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums">{{ feed_errors_count }}</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 
   <!-- KPI Stat Row (auto-refresh 10s) -->
   <div
@@ -32,172 +71,140 @@
     {% include 'partials/overview_kpis.html' %}
   </div>
 
-  <!-- Actionable Fleet Attention Cards (shown when attention is needed) -->
-  {% if pending_nodes > 0 or offline_nodes > 0 or config_pending_nodes > 0 or feed_errors_count > 0 %}
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-    {% if pending_nodes > 0 %}
-    <a href="{{ url_for('ui.nodes', health='pending') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-info/10 border border-info/25 hover:border-info/55 transition-colors">
-      <div>
-        <div class="text-[11px] uppercase tracking-wider text-info font-semibold">Pending Approval</div>
-        <div class="text-xs text-base-content/75 mt-0.5">{{ pending_nodes }} engine{{ 's' if pending_nodes != 1 else '' }} waiting to join</div>
+  <!-- Dominant Bento Tile: Traffic & Threat Timeline -->
+  <section class="card card-border bg-base-100 border-base-300 sg-accent-top">
+    <div class="card-body p-5 gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
+          <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
+          <span id="fairway-timeline-updated" class="font-mono tabular-nums text-[11px] text-base-content/55"></span>
+        </div>
       </div>
-      <span class="badge badge-sm badge-info font-mono tabular-nums">{{ pending_nodes }}</span>
-    </a>
-    {% endif %}
-    {% if offline_nodes > 0 %}
-    <a href="{{ url_for('ui.nodes', health='offline') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-error/10 border border-error/25 hover:border-error/55 transition-colors">
-      <div>
-        <div class="text-[11px] uppercase tracking-wider text-error font-semibold">Offline Engines</div>
-        <div class="text-xs text-base-content/75 mt-0.5">{{ offline_nodes }} engine{{ 's' if offline_nodes != 1 else '' }} missed heartbeats</div>
+      <div class="h-64 w-full relative rounded-box bg-base-100 border border-base-300 p-3">
+        <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-field absolute inset-0"></div>
+        <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
+          <span>Unable to load traffic timeline telemetry.</span>
+          <button type="button" id="fairway-timeline-retry" class="btn btn-xs border-base-300 bg-base-100">Retry</button>
+        </div>
+        <canvas id="fairway-timeline-chart"></canvas>
       </div>
-      <span class="badge badge-sm badge-error font-mono tabular-nums">{{ offline_nodes }}</span>
-    </a>
-    {% endif %}
-    {% if config_pending_nodes > 0 %}
-    <a href="{{ url_for('ui.nodes') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-warning/10 border border-warning/25 hover:border-warning/55 transition-colors">
-      <div>
-        <div class="text-[11px] uppercase tracking-wider text-warning font-semibold">Config Sync Pending</div>
-        <div class="text-xs text-base-content/75 mt-0.5">{{ config_pending_nodes }} engine{{ 's' if config_pending_nodes != 1 else '' }} updating config</div>
-      </div>
-      <span class="badge badge-sm badge-warning font-mono tabular-nums">{{ config_pending_nodes }}</span>
-    </a>
-    {% endif %}
-    {% if feed_errors_count > 0 %}
-    <a href="{{ url_for('ui.blocklists') }}" class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-error/10 border border-error/25 hover:border-error/55 transition-colors">
-      <div>
-        <div class="text-[11px] uppercase tracking-wider text-error font-semibold">Blocklist Sync Errors</div>
-        <div class="text-xs text-base-content/75 mt-0.5">{{ feed_errors_count }} feed{{ 's' if feed_errors_count != 1 else '' }} failed last sync</div>
-      </div>
-      <span class="badge badge-sm badge-error font-mono tabular-nums">{{ feed_errors_count }}</span>
-    </a>
-    {% endif %}
-  </div>
-  {% endif %}
-
-  <!-- Traffic & Threat Timeline -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5">
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-      <div>
-        <h2 class="text-sm font-semibold">Traffic &amp; Threat Timeline</h2>
-        <p class="text-xs text-base-content/55">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
-      </div>
-      <div class="flex flex-wrap items-center gap-4 text-xs">
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>Total Requests</span>
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-error"></span>Blocked</span>
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-info"></span>Challenged</span>
-        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-warning"></span>Alerts</span>
-        <span id="fairway-timeline-updated" class="font-mono tabular-nums text-[11px] text-base-content/45"></span>
-      </div>
-    </div>
-    <div class="h-64 w-full relative">
-      <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-lg absolute inset-0"></div>
-      <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
-        <span>Unable to load traffic timeline telemetry.</span>
-        <button type="button" id="fairway-timeline-retry" class="btn btn-xs btn-ghost border border-error/30">Retry</button>
-      </div>
-      <canvas id="fairway-timeline-chart"></canvas>
     </div>
   </section>
 
   <!-- 4-Column Intelligence Strip -->
   <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
     <!-- Top Attacker IPs -->
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Attacker IPs ({{ range_key }})</h3>
-        <a href="{{ url_for('ui.logs', action='blocked') }}" class="link link-hover text-xs text-base-content/75">View all</a>
-      </div>
-      {% if top_ips %}
-      <div class="space-y-3">
-        {% for item in top_ips %}
-        <div class="space-y-1">
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:underline">
-              <span>{{ item.country|country_flag }}</span>
-              <span class="font-mono tabular-nums font-medium truncate">{{ item.ip }}</span>
-            </a>
-            <span class="font-mono tabular-nums text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
-          </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[11px] text-base-content/50 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
-          </div>
-          <progress class="progress progress-error h-1.5 w-full" value="{{ item.pct }}" max="100" aria-label="Attack volume share for {{ item.ip }}"></progress>
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top attacker IPs ({{ range_key }})</h3>
+          <a href="{{ url_for('ui.logs', action='blocked') }}" class="link link-hover text-xs text-primary">View all</a>
         </div>
-        {% endfor %}
+        {% if top_ips %}
+        <div class="space-y-3">
+          {% for item in top_ips %}
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:underline">
+                <span aria-hidden="true">{{ item.country|country_flag }}</span>
+                <span class="font-mono tabular-nums font-medium truncate">{{ item.ip }}</span>
+              </a>
+              <span class="font-mono tabular-nums text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] text-base-content/60 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
+            </div>
+            <progress class="progress progress-error h-1.5 w-full" value="{{ item.pct }}" max="100" aria-label="Attack volume share for {{ item.ip }}"></progress>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-8 text-center text-xs text-base-content/60">No blocked attacker traffic in this window.</div>
+        {% endif %}
       </div>
-      {% else %}
-      <div class="py-8 text-center text-xs text-base-content/50">No blocked attacker traffic in this window.</div>
-      {% endif %}
     </div>
 
     <!-- Top Triggered Scenarios -->
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Triggered Scenarios</h3>
-        <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-base-content/75">Alerts</a>
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top triggered scenarios</h3>
+          <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-primary">Alerts</a>
+        </div>
+        {% if top_scenarios %}
+        <div class="space-y-2">
+          {% for sc in top_scenarios %}
+          <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-warning shrink-0">{{ icon('alert', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+              <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
+            </div>
+            <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-8 text-center text-xs text-base-content/60">No behavioral or rule alerts triggered yet.</div>
+        {% endif %}
       </div>
-      {% if top_scenarios %}
-      <div class="space-y-2.5">
-        {% for sc in top_scenarios %}
-        <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="p-1.5 rounded-md bg-warning/15 text-warning border border-warning/25 shrink-0">{{ icon('alert', 'w-3.5 h-3.5') }}</span>
-            <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
-          </div>
-          <span class="badge badge-xs badge-ghost font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
-        </a>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="py-8 text-center text-xs text-base-content/50">No behavioral or rule alerts triggered yet.</div>
-      {% endif %}
     </div>
 
     <!-- Top Targeted Hosts -->
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Targeted Hosts</h3>
-        <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-base-content/75">Explorer</a>
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top targeted hosts</h3>
+          <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-primary">Explorer</a>
+        </div>
+        {% if top_hosts %}
+        <div class="space-y-2">
+          {% for h in top_hosts %}
+          <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
+            <div class="flex items-center gap-1.5 text-xs font-mono tabular-nums shrink-0">
+              <span class="text-error">{{ h.blocked|fmt_num }}</span>
+              <span class="text-base-content/40">/</span>
+              <span class="text-base-content/75">{{ h.total|fmt_num }}</span>
+            </div>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-8 text-center text-xs text-base-content/60">Waiting for access telemetry from edge nodes.</div>
+        {% endif %}
       </div>
-      {% if top_hosts %}
-      <div class="space-y-2.5">
-        {% for h in top_hosts %}
-        <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
-          <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
-          <div class="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
-            <span class="text-error">{{ h.blocked|fmt_num }}</span>
-            <span class="text-base-content/35">/</span>
-            <span class="text-base-content/75">{{ h.total|fmt_num }}</span>
-          </div>
-        </a>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="py-8 text-center text-xs text-base-content/50">Waiting for access telemetry from edge nodes.</div>
-      {% endif %}
     </div>
 
     <!-- Top Firing Rules -->
-    <div class="bg-base-100 border border-base-content/10 rounded-xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Top Firing Rules ({{ range_key }})</h3>
-        <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-base-content/75">Rules</a>
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top firing rules ({{ range_key }})</h3>
+          <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-primary">Rules</a>
+        </div>
+        {% if top_firing_rules %}
+        <div class="space-y-2">
+          {% for r in top_firing_rules %}
+          <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <div class="min-w-0">
+              <div class="text-xs font-medium truncate">{{ r.name }}</div>
+              <div class="font-mono text-[10px] text-base-content/55 truncate">{{ r.id }}</div>
+            </div>
+            <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-8 text-center text-xs text-base-content/60">No URL rule matches in this window.</div>
+        {% endif %}
       </div>
-      {% if top_firing_rules %}
-      <div class="space-y-2.5">
-        {% for r in top_firing_rules %}
-        <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-base-200/60 border border-base-content/5 hover:border-base-content/25 transition-colors">
-          <div class="min-w-0">
-            <div class="text-xs font-medium truncate">{{ r.name }}</div>
-            <div class="font-mono text-[10px] text-base-content/50 truncate">{{ r.id }}</div>
-          </div>
-          <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
-        </a>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="py-8 text-center text-xs text-base-content/50">No URL rule matches in this window.</div>
-      {% endif %}
     </div>
   </section>
 </div>
@@ -225,25 +232,27 @@
     }
 
     function getThemePalette() {
-      var isLight = document.documentElement.getAttribute('data-theme') === 'corporate';
-      var primary = cssToken('--color-primary', isLight ? '#0061b9' : '#38bdf8');
-      var error = cssToken('--color-error', isLight ? '#bc1724' : '#fb7085');
-      var info = cssToken('--color-info', isLight ? '#006a9a' : '#0ea5e9');
-      var warning = cssToken('--color-warning', isLight ? '#9b5000' : '#f4bf50');
-      var base100 = cssToken('--color-base-100', isLight ? '#ffffff' : '#0f172a');
-      var baseContent = cssToken('--color-base-content', isLight ? '#101320' : '#e2e8f0');
+      var t = document.documentElement.getAttribute('data-theme') || 'sigaint-dark';
+      var isLight = t === 'sigaint-light' || t === 'sigaint-light-hc';
+      var primary = cssToken('--color-info', isLight ? '#0B63CE' : '#58A6FF');
+      var error = cssToken('--color-error', isLight ? '#C81E32' : '#F85149');
+      var accent = cssToken('--color-accent', isLight ? '#0E7490' : '#22D3EE');
+      var warning = cssToken('--color-warning', isLight ? '#9A5B00' : '#E3B341');
+      var base100 = cssToken('--color-base-100', isLight ? '#FFFFFF' : '#131920');
+      var base300 = cssToken('--color-base-300', isLight ? '#D0D9E2' : '#27313E');
+      var baseContent = cssToken('--color-base-content', isLight ? '#0D131A' : '#E6EDF3');
       return {
         primary: primary,
-        primaryFill: isLight ? 'rgba(0, 97, 185, 0.16)' : 'rgba(56, 189, 248, 0.22)',
+        primaryFill: isLight ? 'rgba(11, 99, 206, 0.10)' : 'rgba(88, 166, 255, 0.12)',
         error: error,
-        errorFill: isLight ? 'rgba(188, 23, 36, 0.14)' : 'rgba(251, 112, 133, 0.22)',
-        info: info,
+        errorFill: isLight ? 'rgba(200, 30, 50, 0.10)' : 'rgba(248, 81, 73, 0.12)',
+        accent: accent,
         warning: warning,
         tooltipBg: base100,
-        tooltipBorder: colorWithAlpha(baseContent, 0.18),
+        tooltipBorder: base300,
         tooltipTitle: baseContent,
         tooltipBody: colorWithAlpha(baseContent, 0.8),
-        grid: colorWithAlpha(baseContent, 0.09),
+        grid: colorWithAlpha(base300, 0.7),
         ticks: colorWithAlpha(baseContent, 0.65)
       };
     }
@@ -263,7 +272,7 @@
         labels: [],
         datasets: [
           {
-            label: 'Total Requests',
+            label: 'Total requests',
             data: [],
             borderColor: pal.primary,
             backgroundColor: makeGrad(pal.primaryFill),
@@ -287,7 +296,7 @@
           {
             label: 'Challenged',
             data: [],
-            borderColor: pal.info,
+            borderColor: pal.accent,
             backgroundColor: 'transparent',
             borderWidth: 1.75,
             fill: false,
@@ -328,13 +337,13 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: pal.ticks, font: { size: 11, family: 'monospace' }, maxTicksLimit: 8 }
+            ticks: { color: pal.ticks, font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 }
           },
           y: {
             beginAtZero: true,
             border: { display: false },
             grid: { color: pal.grid, tickBorderDash: [4, 4] },
-            ticks: { color: pal.ticks, font: { size: 11, family: 'monospace' }, precision: 0 }
+            ticks: { color: pal.ticks, font: { size: 11, family: "'JetBrains Mono', monospace" }, precision: 0 }
           }
         }
       }
@@ -346,7 +355,7 @@
       chart.data.datasets[0].backgroundColor = makeGrad(p.primaryFill);
       chart.data.datasets[1].borderColor = p.error;
       chart.data.datasets[1].backgroundColor = makeGrad(p.errorFill);
-      chart.data.datasets[2].borderColor = p.info;
+      chart.data.datasets[2].borderColor = p.accent;
       chart.data.datasets[3].borderColor = p.warning;
       chart.options.plugins.tooltip.backgroundColor = p.tooltipBg;
       chart.options.plugins.tooltip.borderColor = p.tooltipBorder;

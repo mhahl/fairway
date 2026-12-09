@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Cloud,
   Copy,
   Download,
@@ -65,6 +66,7 @@ const ICONS = {
   download: Download,
   upload: Upload,
   'chevron-left': ChevronLeft,
+  'chevron-right': ChevronRight,
   external: ExternalLink,
   edit: SquarePen,
   package: Package,
@@ -88,6 +90,7 @@ function render(root) {
     const attrs = {
       'aria-hidden': 'true',
       focusable: 'false',
+      'stroke-width': '1.5',
     };
     const cls = el.getAttribute('class');
     if (cls) attrs.class = cls;

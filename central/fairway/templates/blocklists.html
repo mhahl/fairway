@@ -5,41 +5,41 @@
 <div class="space-y-5">
   <!-- Header Tabs & Actions -->
   {% set yaml_view = (tab == 'yaml') %}
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 pb-2">
-    <div role="tablist" class="tabs tabs-border">
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
+    <div role="tablist" class="tabs tabs-border -mb-px">
       <a
         role="tab"
         aria-selected="{{ 'true' if not yaml_view else 'false' }}"
         href="{{ url_for('ui.blocklists', tab='visual') }}"
-        class="tab text-xs font-medium {{ 'tab-active text-primary' if not yaml_view else 'text-base-content/65' }}"
-      >Threat Feeds</a>
+        class="tab text-xs font-medium {{ 'tab-active text-primary' if not yaml_view else 'text-base-content/70' }}"
+      >Threat feeds</a>
       <a
         role="tab"
         aria-selected="{{ 'true' if yaml_view else 'false' }}"
         href="{{ url_for('ui.blocklists', tab='yaml') }}"
-        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if yaml_view else 'text-base-content/65' }}"
-      >YAML Editor</a>
+        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if yaml_view else 'text-base-content/70' }}"
+      >YAML editor</a>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2 pb-2">
       {% if not yaml_view %}
       <button
         type="button"
         hx-post="{{ url_for('ui.sync_all_blocklists') }}"
         hx-target="#blocklists-grid-wrap"
         hx-disabled-elt="this"
-        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+        class="btn btn-sm gap-1.5"
       >
         <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-        {{ icon('refresh', 'w-3.5 h-3.5') }} Sync All Enabled
+        {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Sync all enabled
       </button>
       <button
         type="button"
         hx-get="{{ url_for('ui.partial_blocklist_catalog_modal') }}"
         hx-target="#blocklists-modal-slot"
-        class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5"
+        class="btn btn-sm gap-1.5"
       >
-        {{ icon('package', 'w-3.5 h-3.5') }} Feed Catalog
+        {{ icon('package', 'w-3.5 h-3.5 stroke-[1.5]') }} Feed catalog
       </button>
       <button
         type="button"
@@ -47,7 +47,7 @@
         hx-target="#blocklists-modal-slot"
         class="btn btn-sm btn-primary gap-1.5"
       >
-        {{ icon('plus', 'w-4 h-4') }} Add Blocklist
+        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add blocklist
       </button>
       {% endif %}
     </div>

@@ -2,23 +2,23 @@
 {% from 'partials/_icons.html' import icon %}
 
 {% block topbar_title %}
-<span class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</span>
+<span class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</span>
 {% endblock %}
 
 {% block content %}
 {% set r = rule %}
 <div class="space-y-5" x-data="urlRuleBuilder()">
-  <!-- Breadcrumb & Header -->
-  <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-content/10 pb-3">
+  <!-- Primer PageHeader -->
+  <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-300 pb-3">
     <div class="space-y-1">
-      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/55">
+      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/65">
         <ul>
-          <li><a href="{{ url_for('ui.rules', tab='url_rules') }}" class="hover:text-base-content transition-colors">Rules &amp; Scenarios</a></li>
-          <li class="font-mono text-base-content/80">{{ 'New URL Rule' if is_new else r.name }}</li>
+          <li><a href="{{ url_for('ui.rules', tab='url_rules') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
+          <li class="font-mono text-base-content">{{ 'New URL rule' if is_new else r.name }}</li>
         </ul>
       </nav>
       <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold tracking-tight">{{ 'Create URL & Header Rule' if is_new else r.name }}</h1>
+        <h1 class="sg-heading text-xl font-bold tracking-tight">{{ 'Create URL & header rule' if is_new else r.name }}</h1>
         {% if not is_new %}
           {% if r.origin == 'custom' %}
           <span class="badge badge-xs badge-ghost">Custom</span>
@@ -29,34 +29,34 @@
           {% endif %}
           {% endif %}
           <span class="badge badge-xs {{ 'badge-soft badge-warning' if r.dry_run else ('badge-soft badge-success' if r.enabled else 'badge-ghost') }}">
-            {{ 'Dry-Run' if r.dry_run else ('Enforcing' if r.enabled else 'Disabled') }}
+            {{ 'Dry-run' if r.dry_run else ('Enforcing' if r.enabled else 'Disabled') }}
           </span>
         {% endif %}
       </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div role="tablist" aria-label="Editor mode" class="join">
+      <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
         <button
           type="button"
           role="tab"
           :aria-selected="mode === 'form'"
           @click="setMode('form')"
-          class="join-item btn btn-xs gap-1.5 font-medium"
-          :class="mode === 'form' ? 'btn-primary' : 'bg-base-100 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-200'"
+          class="tab gap-1.5 text-xs"
+          :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
         >
-          {{ icon('sliders', 'w-3.5 h-3.5') }}
-          <span>{{ 'Guided Wizard' if is_new else 'Visual Builder' }}</span>
+          {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>{{ 'Guided wizard' if is_new else 'Visual builder' }}</span>
         </button>
         <button
           type="button"
           role="tab"
           :aria-selected="mode === 'yaml'"
           @click="setMode('yaml')"
-          class="join-item btn btn-xs gap-1.5 font-medium"
-          :class="mode === 'yaml' ? 'btn-primary' : 'bg-base-100 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-200'"
+          class="tab gap-1.5 text-xs"
+          :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
         >
-          {{ icon('terminal', 'w-3.5 h-3.5') }}
+          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>YAML</span>
         </button>
       </div>
@@ -66,9 +66,9 @@
         <input type="hidden" name="source" value="page">
         <button
           type="button"
-          @click="confirmFormSubmit($refs.resetForm, 'Reset to Default', 'Reset built-in rule ' + name + ' to its default configuration?', 'Reset', 'warning')"
+          @click="confirmFormSubmit($refs.resetForm, 'Reset to default', 'Reset built-in rule ' + name + ' to its default configuration?', 'Reset rule', 'warning')"
           class="btn btn-xs btn-warning btn-soft gap-1"
-        >{{ icon('refresh', 'w-3.5 h-3.5') }} Reset</button>
+        >{{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Reset</button>
       </form>
       {% endif %}
       {% if not is_new %}
@@ -77,61 +77,62 @@
         <input type="hidden" name="source" value="page">
         <button
           type="button"
-          @click="confirmFormSubmit($refs.deleteForm, 'Delete URL Rule', 'Delete URL rule ' + name + ' permanently?', 'Delete', 'error')"
+          @click="confirmFormSubmit($refs.deleteForm, 'Delete URL rule', 'Delete URL rule ' + name + ' permanently?', 'Delete rule', 'error')"
           class="btn btn-xs btn-error btn-soft"
         >Delete</button>
       </form>
       {% endif %}
-      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-        {{ icon('arrow-left', 'w-3.5 h-3.5') }}
+      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-xs gap-1">
+        {{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}
         <span>Back</span>
       </a>
     </div>
   </div>
 
+  <!-- Single Page Banner (validation or server feedback) -->
+  <div x-show="validationError" x-cloak role="alert" class="alert alert-warning alert-soft border border-base-300 text-xs py-2.5 flex items-center justify-between gap-2">
+    <span x-text="validationError"></span>
+    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+  </div>
   {% if error_notice %}
-  <div role="alert" class="alert alert-error alert-soft text-xs py-2.5 flex items-center gap-2">
-    {{ icon('alert', 'w-4 h-4 shrink-0') }}
+  <div x-show="!validationError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+    {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div role="status" class="alert alert-success alert-soft text-xs py-2.5 flex items-center gap-2">
-    {{ icon('check', 'w-4 h-4 shrink-0') }}
+  <div x-show="!validationError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+    {{ icon('check', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ 'Reset built-in rule to default.' if saved_notice == 'reset' else 'URL rule saved and synced to the edge policy cache.' }}</span>
   </div>
   {% endif %}
 
-  <!-- Client-side validation banner -->
-  <div x-show="validationError" x-cloak role="alert" class="alert alert-warning alert-soft text-xs py-2.5 flex items-center justify-between gap-2">
-    <span x-text="validationError"></span>
-    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5') }}</button>
-  </div>
-
-  <!-- Modern Wizard Progress Stepper (Create Mode) -->
+  <!-- Wizard Progress Stepper (Create Mode) -->
   {% if is_new %}
-  <nav x-show="mode === 'form'" aria-label="Rule wizard steps" class="bg-base-100 border border-base-content/10 rounded-xl p-3">
+  <nav x-show="mode === 'form'" aria-label="Rule wizard steps" class="rounded-box bg-base-100 border border-base-300 p-3">
     <ol class="grid grid-cols-2 md:grid-cols-4 gap-2">
       {% for num, title, desc in [
-        (1, 'Choose Goal', 'Start from a template'),
-        (2, 'Match Traffic', 'Target & patterns'),
+        (1, 'Choose goal', 'Start from a template'),
+        (2, 'Match traffic', 'Target & patterns'),
         (3, 'Scope', 'Optional hosts & geo'),
-        (4, 'Action & Safety', 'Response & dry-run'),
+        (4, 'Action & safety', 'Response & dry-run'),
       ] %}
       <li>
         <button
           type="button"
           @click="goToStep({{ num }})"
-          class="w-full text-left px-3 py-2 rounded-lg border transition-colors flex items-center gap-2.5 cursor-pointer"
-          :class="step === {{ num }} ? 'bg-base-200 border-primary/50 text-base-content shadow-xs' : (step > {{ num }} ? 'bg-base-200/50 border-success/30 text-base-content/85 hover:border-base-content/25' : 'bg-base-200/30 border-base-content/10 text-base-content/60 hover:border-base-content/25')"
+          class="w-full text-left px-3 py-2 rounded-field border transition-colors flex items-center gap-2.5 cursor-pointer"
+          :class="step === {{ num }} ? 'bg-base-100 border-primary text-base-content' : (step > {{ num }} ? 'bg-base-100/70 border-success/40 text-base-content/85 hover:border-base-300' : 'bg-base-100/40 border-base-300 text-base-content/65 hover:border-base-content/30')"
         >
           <span
             class="w-6 h-6 rounded-full text-xs font-semibold font-mono flex items-center justify-center shrink-0 transition-colors"
-            :class="step === {{ num }} ? 'bg-neutral text-neutral-content' : (step > {{ num }} ? 'bg-success/20 text-success border border-success/35' : 'bg-base-300 text-base-content/60')"
-            x-text="step > {{ num }} ? '✓' : '{{ num }}'"
-          ></span>
+            :class="step === {{ num }} ? 'bg-primary text-primary-content' : (step > {{ num }} ? 'bg-success/15 text-success border border-success/35' : 'bg-base-200 text-base-content/65 border border-base-300')"
+          >
+            <span x-show="step > {{ num }}" x-cloak>{{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+            <span x-show="step <= {{ num }}">{{ num }}</span>
+          </span>
           <span class="min-w-0">
             <span class="block text-xs font-semibold truncate">{{ title }}</span>
-            <span class="block text-[10px] text-base-content/50 truncate">{{ desc }}</span>
+            <span class="block text-[10px] text-base-content/60 truncate">{{ desc }}</span>
           </span>
         </button>
       </li>
@@ -142,7 +143,6 @@
 
   <!-- Main 2-Column Builder -->
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-    <!-- Left Column: Guided Wizard / Visual Builder or YAML -->
     <div class="lg:col-span-8 space-y-5">
       <form
         x-ref="ruleForm"
@@ -156,338 +156,346 @@
         <input type="hidden" name="source" value="page">
 
         {% if is_new %}
-        <!-- STEP 1: Quick-Start Goal Templates -->
-        <section x-show="step === 1" class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-semibold">Quick-Start Templates</h2>
-              <p class="text-xs text-base-content/55 mt-0.5">Choose what you want this rule to do. We'll pre-fill sensible defaults that you can customize in the next steps.</p>
+        <!-- STEP 1: Quick-start Goal Templates -->
+        <section x-show="step === 1" class="card card-border bg-base-100 border-base-300">
+          <div class="card-body p-5 gap-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="sg-heading text-sm font-bold">Quick-start templates</h2>
+                <p class="text-xs text-base-content/65 mt-0.5">Choose what you want this rule to do. Defaults are pre-filled and customizable in the next steps.</p>
+              </div>
+              <button type="button" @click="startFromScratch()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+                <span>Start from scratch</span>
+                {{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}
+              </button>
             </div>
-            <button type="button" @click="startFromScratch()" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-              <span>Start from Scratch</span>
-              {{ icon('arrow-right', 'w-3.5 h-3.5') }}
-            </button>
-          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
-              ('ban_path', 'Block / Ban Path', 'Instantly ban scanners probing sensitive URLs like /.env or /wp-login.php.', 'Instant Ban', 'badge-error'),
-              ('rate_limit', 'Rate-Limit Endpoint', 'Throttle bursts on /login or API endpoints using edge rate limits.', 'Rate Limit', 'badge-warning'),
-              ('challenge', 'PoW Challenge', 'Verify suspicious visitors with a browser Proof-of-Work check.', 'PoW Challenge', 'badge-info'),
-              ('allow_bypass', 'Allow / Bypass', 'Exempt trusted webhooks or health checks from rules and PoW.', 'Allow', 'badge-success'),
-              ('bad_ua', 'Bad User-Agent', 'Block aggressive scrapers and automated bots by User-Agent.', 'Bot Defense', 'badge-warning'),
-              ('geo_block', 'Header / Geo Filter', 'Challenge or block requests missing headers or from specific countries.', 'Header / Geo', 'badge-secondary'),
-            ] %}
-            <button
-              type="button"
-              @click="applyTemplate('{{ tpl_id }}')"
-              class="group p-4 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
-              :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-200 border-primary shadow-sm' : 'bg-base-200/40 border-base-content/10 hover:border-base-content/30 hover:bg-base-200/70'"
-            >
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-base-content transition-colors">{{ tpl_title }}</span>
-                  <span class="badge badge-xs badge-soft {{ tpl_cls }}">{{ tpl_badge }}</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
+                ('ban_path', 'Block / ban path', 'Instantly ban scanners probing sensitive URLs like /.env or /wp-login.php.', 'Instant ban', 'badge-error'),
+                ('rate_limit', 'Rate-limit endpoint', 'Throttle bursts on /login or API endpoints using edge rate limits.', 'Rate limit', 'badge-warning'),
+                ('challenge', 'PoW challenge', 'Verify suspicious visitors with a browser Proof-of-Work check.', 'PoW challenge', 'badge-info'),
+                ('allow_bypass', 'Allow / bypass', 'Exempt trusted webhooks or health checks from rules and PoW.', 'Allow', 'badge-success'),
+                ('bad_ua', 'Bad User-Agent', 'Block aggressive scrapers and automated bots by User-Agent.', 'Bot defense', 'badge-warning'),
+                ('geo_block', 'Header / geo filter', 'Challenge or block requests missing headers or from specific countries.', 'Header / geo', 'badge-accent'),
+              ] %}
+              <button
+                type="button"
+                @click="applyTemplate('{{ tpl_id }}')"
+                class="group p-4 rounded-box border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-100 border-primary' : 'bg-base-100 border-base-300 hover:border-primary/60'"
+              >
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
+                    <span class="badge badge-xs badge-soft {{ tpl_cls }}">{{ tpl_badge }}</span>
+                  </div>
+                  <p class="text-[11px] text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
                 </div>
-                <p class="text-[11px] text-base-content/60 leading-relaxed">{{ tpl_desc }}</p>
-              </div>
-              <div class="text-[11px] font-medium text-base-content/75 group-hover:text-base-content flex items-center gap-1">
-                <span>Use template</span>
-                {{ icon('arrow-right', 'w-3 h-3') }}
-              </div>
-            </button>
-            {% endfor %}
+                <div class="text-[11px] font-medium text-primary flex items-center gap-1">
+                  <span>Use template</span>
+                  {{ icon('arrow-right', 'w-3 h-3 stroke-[1.5]') }}
+                </div>
+              </button>
+              {% endfor %}
+            </div>
           </div>
         </section>
         {% endif %}
 
         <!-- STEP 2: Match Traffic -->
-        <section x-show="!isNew || step === 2" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="badge badge-xs badge-ghost font-mono">{{ '2' if is_new else '1' }}</span>
-              <h2 class="text-sm font-semibold">What Traffic Should Match?</h2>
-            </div>
-            <span class="text-[11px] text-base-content/50">Evaluated in real time on every edge node</span>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="sm:col-span-2">
-              <label for="rule-name" class="text-base-content/70 font-medium">Rule Name <span class="text-error">*</span></label>
-              <input id="rule-name" type="text" name="name" x-model="name" required placeholder="e.g. Block WP-Login Brute-Force" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            </div>
-            <div>
-              <label for="rule-category" class="text-base-content/70 font-medium">Category</label>
-              <input id="rule-category" type="text" name="category" x-model="category" placeholder="custom" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label for="rule-target" class="text-base-content/70 font-medium">Inspect Field</label>
-              <select id="rule-target" name="target" x-model="target" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-                <option value="path">URL Path (path)</option>
-                <option value="query">Query String (query)</option>
-                <option value="path_and_query">Path + Query (path_and_query)</option>
-                <option value="user_agent">User-Agent (user_agent)</option>
-                <option value="header">HTTP Header (header)</option>
-                <option value="cookie">Cookie (cookie)</option>
-                <option value="http_version">HTTP Version (http_version)</option>
-                <option value="content_length">Content-Length (content_length)</option>
-              </select>
-            </div>
-            <div>
-              <label for="rule-match-type" class="text-base-content/70 font-medium">Match Type</label>
-              <select id="rule-match-type" name="match_type" x-model="matchType" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-                <option value="prefix">Starts with (prefix)</option>
-                <option value="contains_ci">Contains, ignore case (contains_ci)</option>
-                <option value="exact">Exact match (exact)</option>
-                <option value="regex">Regular expression (RE2)</option>
-                <option value="missing">Missing or empty (missing)</option>
-              </select>
-            </div>
-            <div x-show="target === 'header' || target === 'cookie'" x-cloak>
-              <label for="rule-header-name" class="text-base-content/70 font-medium" x-text="target === 'cookie' ? 'Cookie Name' : 'Header Name'"></label>
-              <input id="rule-header-name" type="text" name="header_name" x-model="headerName" :placeholder="target === 'cookie' ? 'session_id' : 'Accept-Language'" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div class="flex items-end pb-1" x-show="target !== 'header' && target !== 'cookie'">
-              <label class="label cursor-pointer gap-2 py-0">
-                <input type="checkbox" name="negate" value="1" x-model="negate" class="checkbox checkbox-xs checkbox-error">
-                <span class="font-medium">Invert match (<code class="font-mono">NOT</code>)</span>
-              </label>
-            </div>
-          </div>
-
-          <div x-show="matchType !== 'missing'">
+        <section x-show="!isNew || step === 2" {% if is_new %}x-cloak{% endif %} class="card card-border bg-base-100 border-base-300">
+          <div class="card-body p-5 gap-4">
             <div class="flex items-center justify-between gap-2">
-              <label for="rule-patterns" class="text-base-content/70 font-medium">Patterns <span class="text-error">*</span> <span class="font-normal text-base-content/45">(one per line)</span></label>
-              <label class="label cursor-pointer gap-1.5 py-0" x-show="target === 'header' || target === 'cookie'" x-cloak>
-                <input type="checkbox" name="negate" value="1" x-model="negate" class="checkbox checkbox-xs checkbox-error">
-                <span class="text-[11px]">Invert (NOT)</span>
-              </label>
+              <div class="flex items-center gap-2">
+                <span class="badge badge-xs badge-ghost font-mono">{{ '2' if is_new else '1' }}</span>
+                <h2 class="sg-heading text-sm font-bold">What traffic should match?</h2>
+              </div>
+              <span class="text-[11px] text-base-content/60">Evaluated in real time on every edge node</span>
             </div>
-            <textarea
-              id="rule-patterns"
-              name="patterns"
-              x-model="patterns"
-              rows="4"
-              :placeholder="patternPlaceholder()"
-              class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs"
-            ></textarea>
-          </div>
-          <div x-show="matchType === 'missing'" x-cloak class="p-3 rounded-lg bg-info/10 border border-info/25 text-xs text-base-content/80">
-            Matches whenever <span class="font-mono font-semibold" x-text="targetLabel()"></span> is missing or blank. No patterns needed.
-          </div>
 
-          <!-- HTTP Methods Quick Toggle Chips -->
-          <div class="space-y-1.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label for="rule-methods" class="text-base-content/70 font-medium">HTTP Methods <span class="font-normal text-base-content/45">(optional, leave empty for all methods)</span></label>
-              <div class="flex flex-wrap gap-1">
-                {% for m in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS') %}
-                <button
-                  type="button"
-                  @click="toggleMethod('{{ m }}')"
-                  class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
-                  :class="hasMethod('{{ m }}') ? 'bg-neutral text-neutral-content border-neutral' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-base-content/35'"
-                >{{ m }}</button>
-                {% endfor %}
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <fieldset class="fieldset sm:col-span-2">
+                <label for="rule-name" class="label text-xs font-medium text-base-content/80">Rule name <span class="text-error">*</span></label>
+                <input id="rule-name" type="text" name="name" x-model="name" required placeholder="e.g. Block WP-Login brute-force" class="input input-sm w-full bg-base-100 border-base-300">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-category" class="label text-xs font-medium text-base-content/80">Category</label>
+                <input id="rule-category" type="text" name="category" x-model="category" placeholder="custom" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <fieldset class="fieldset">
+                <label for="rule-target" class="label text-xs font-medium text-base-content/80">Inspect field</label>
+                <select id="rule-target" name="target" x-model="target" class="select select-sm w-full bg-base-100 border-base-300">
+                  <option value="path">URL path (path)</option>
+                  <option value="query">Query string (query)</option>
+                  <option value="path_and_query">Path + query (path_and_query)</option>
+                  <option value="user_agent">User-Agent (user_agent)</option>
+                  <option value="header">HTTP header (header)</option>
+                  <option value="cookie">Cookie (cookie)</option>
+                  <option value="http_version">HTTP version (http_version)</option>
+                  <option value="content_length">Content-Length (content_length)</option>
+                </select>
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-match-type" class="label text-xs font-medium text-base-content/80">Match type</label>
+                <select id="rule-match-type" name="match_type" x-model="matchType" class="select select-sm w-full bg-base-100 border-base-300">
+                  <option value="prefix">Starts with (prefix)</option>
+                  <option value="contains_ci">Contains, ignore case (contains_ci)</option>
+                  <option value="exact">Exact match (exact)</option>
+                  <option value="regex">Regular expression (RE2)</option>
+                  <option value="missing">Missing or empty (missing)</option>
+                </select>
+              </fieldset>
+              <fieldset class="fieldset" x-show="target === 'header' || target === 'cookie'" x-cloak>
+                <label for="rule-header-name" class="label text-xs font-medium text-base-content/80" x-text="target === 'cookie' ? 'Cookie name' : 'Header name'"></label>
+                <input id="rule-header-name" type="text" name="header_name" x-model="headerName" :placeholder="target === 'cookie' ? 'session_id' : 'Accept-Language'" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <div class="flex items-end pb-1.5" x-show="target !== 'header' && target !== 'cookie'">
+                <label class="label cursor-pointer gap-2 py-0">
+                  <input type="checkbox" name="negate" value="1" x-model="negate" class="checkbox checkbox-xs checkbox-error">
+                  <span class="font-medium">Invert match (<code class="font-mono">NOT</code>)</span>
+                </label>
               </div>
             </div>
-            <input id="rule-methods" type="text" name="methods" x-model="methods" placeholder="Leave blank to match all HTTP methods" class="input input-sm w-full bg-base-200 border border-base-content/10 font-mono">
-          </div>
 
-          {% if is_new %}
-          <div class="flex items-center justify-between pt-3 border-t border-base-content/10">
-            <button type="button" @click="goToStep(1)" class="btn btn-sm btn-ghost gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5') }}<span>Templates</span></button>
-            <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: Scope &amp; Exceptions</span>{{ icon('arrow-right', 'w-3.5 h-3.5') }}</button>
+            <fieldset class="fieldset" x-show="matchType !== 'missing'">
+              <div class="flex items-center justify-between gap-2">
+                <label for="rule-patterns" class="label text-xs font-medium text-base-content/80">Patterns <span class="text-error">*</span> <span class="font-normal text-base-content/55">(one per line)</span></label>
+                <label class="label cursor-pointer gap-1.5 py-0" x-show="target === 'header' || target === 'cookie'" x-cloak>
+                  <input type="checkbox" name="negate" value="1" x-model="negate" class="checkbox checkbox-xs checkbox-error">
+                  <span class="text-[11px]">Invert (NOT)</span>
+                </label>
+              </div>
+              <textarea
+                id="rule-patterns"
+                name="patterns"
+                x-model="patterns"
+                rows="4"
+                :placeholder="patternPlaceholder()"
+                class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs"
+              ></textarea>
+            </fieldset>
+            <div x-show="matchType === 'missing'" x-cloak class="alert alert-soft alert-info border border-base-300 text-xs py-2.5">
+              <span>Matches whenever <span class="font-mono font-semibold" x-text="targetLabel()"></span> is missing or blank. No patterns needed.</span>
+            </div>
+
+            <!-- HTTP Methods Quick Toggle Chips -->
+            <fieldset class="fieldset space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="rule-methods" class="label text-xs font-medium text-base-content/80">HTTP methods <span class="font-normal text-base-content/55">(optional, leave empty for all methods)</span></label>
+                <div class="flex flex-wrap gap-1">
+                  {% for m in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS') %}
+                  <button
+                    type="button"
+                    @click="toggleMethod('{{ m }}')"
+                    class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
+                    :class="hasMethod('{{ m }}') ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                  >{{ m }}</button>
+                  {% endfor %}
+                </div>
+              </div>
+              <input id="rule-methods" type="text" name="methods" x-model="methods" placeholder="Leave blank to match all HTTP methods" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+
+            {% if is_new %}
+            <div class="flex items-center justify-between pt-3 border-t border-base-300">
+              <button type="button" @click="goToStep(1)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Templates</span></button>
+              <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: scope &amp; exceptions</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+            </div>
+            {% endif %}
           </div>
-          {% endif %}
         </section>
 
-        <!-- STEP 3: Scope & Exceptions (Optional) -->
-        <section x-show="!isNew || step === 3" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="badge badge-xs badge-ghost font-mono">{{ '3' if is_new else '2' }}</span>
-              <h2 class="text-sm font-semibold">Scope &amp; Exceptions</h2>
-              <span class="badge badge-xs badge-ghost text-[10px]">Optional</span>
+        <!-- STEP 3: Scope & Exceptions -->
+        <section x-show="!isNew || step === 3" {% if is_new %}x-cloak{% endif %} class="card card-border bg-base-100 border-base-300">
+          <div class="card-body p-5 gap-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="badge badge-xs badge-ghost font-mono">{{ '3' if is_new else '2' }}</span>
+                <h2 class="sg-heading text-sm font-bold">Scope &amp; exceptions</h2>
+                <span class="badge badge-xs badge-ghost text-[10px]">Optional</span>
+              </div>
+              <span class="text-[11px] text-base-content/60">Leave blank to apply across your entire fleet</span>
             </div>
-            <span class="text-[11px] text-base-content/50">Leave blank to apply across your entire fleet</span>
-          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label for="rule-include-hosts" class="text-base-content/65 font-medium">Include Hosts</label>
-              <input id="rule-include-hosts" type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com, *.api.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <fieldset class="fieldset">
+                <label for="rule-include-hosts" class="label text-xs font-medium text-base-content/80">Include hosts</label>
+                <input id="rule-include-hosts" type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com, *.api.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-exclude-hosts" class="label text-xs font-medium text-base-content/80">Exclude hosts</label>
+                <input id="rule-exclude-hosts" type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="staging.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-include-paths" class="label text-xs font-medium text-base-content/80">Include path prefixes <span class="font-normal text-base-content/55">(one per line)</span></label>
+                <textarea id="rule-include-paths" name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-exclude-paths" class="label text-xs font-medium text-base-content/80">Exclude path prefixes <span class="font-normal text-base-content/55">(one per line)</span></label>
+                <textarea id="rule-exclude-paths" name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/api/health" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-include-countries" class="label text-xs font-medium text-base-content/80">Include countries (ISO-2)</label>
+                <input id="rule-include-countries" type="text" name="include_countries" x-model="includeCountries" placeholder="RU, CN" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-exclude-countries" class="label text-xs font-medium text-base-content/80">Exclude countries (allow-list)</label>
+                <input id="rule-exclude-countries" type="text" name="exclude_countries" x-model="excludeCountries" placeholder="AU, NZ" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-include-asns" class="label text-xs font-medium text-base-content/80">Include ASNs</label>
+                <input id="rule-include-asns" type="text" name="include_asns" x-model="includeAsns" placeholder="AS14061, AS16509" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-exclude-asns" class="label text-xs font-medium text-base-content/80">Exclude ASNs</label>
+                <input id="rule-exclude-asns" type="text" name="exclude_asns" x-model="excludeAsns" placeholder="AS13335" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-include-cidrs" class="label text-xs font-medium text-base-content/80">Include source CIDRs</label>
+                <textarea id="rule-include-cidrs" name="include_cidrs" x-model="includeCidrs" rows="2" placeholder="203.0.113.0/24" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-exclude-cidrs" class="label text-xs font-medium text-base-content/80">Exclude source CIDRs</label>
+                <textarea id="rule-exclude-cidrs" name="exclude_cidrs" x-model="excludeCidrs" rows="2" placeholder="10.0.0.0/8" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
+              </fieldset>
             </div>
-            <div>
-              <label for="rule-exclude-hosts" class="text-base-content/65 font-medium">Exclude Hosts</label>
-              <input id="rule-exclude-hosts" type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="staging.example.com" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-include-paths" class="text-base-content/65 font-medium">Include Path Prefixes <span class="font-normal text-base-content/45">(one per line)</span></label>
-              <textarea id="rule-include-paths" name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
-            </div>
-            <div>
-              <label for="rule-exclude-paths" class="text-base-content/65 font-medium">Exclude Path Prefixes <span class="font-normal text-base-content/45">(one per line)</span></label>
-              <textarea id="rule-exclude-paths" name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/api/health" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
-            </div>
-            <div>
-              <label for="rule-include-countries" class="text-base-content/65 font-medium">Include Countries (ISO-2)</label>
-              <input id="rule-include-countries" type="text" name="include_countries" x-model="includeCountries" placeholder="RU, CN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-exclude-countries" class="text-base-content/65 font-medium">Exclude Countries (allow-list)</label>
-              <input id="rule-exclude-countries" type="text" name="exclude_countries" x-model="excludeCountries" placeholder="AU, NZ" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-include-asns" class="text-base-content/65 font-medium">Include ASNs</label>
-              <input id="rule-include-asns" type="text" name="include_asns" x-model="includeAsns" placeholder="AS14061, AS16509" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-exclude-asns" class="text-base-content/65 font-medium">Exclude ASNs</label>
-              <input id="rule-exclude-asns" type="text" name="exclude_asns" x-model="excludeAsns" placeholder="AS13335" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-include-cidrs" class="text-base-content/65 font-medium">Include Source CIDRs</label>
-              <textarea id="rule-include-cidrs" name="include_cidrs" x-model="includeCidrs" rows="2" placeholder="203.0.113.0/24" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
-            </div>
-            <div>
-              <label for="rule-exclude-cidrs" class="text-base-content/65 font-medium">Exclude Source CIDRs</label>
-              <textarea id="rule-exclude-cidrs" name="exclude_cidrs" x-model="excludeCidrs" rows="2" placeholder="10.0.0.0/8" class="textarea textarea-xs w-full mt-1 bg-base-200 border border-base-content/10 font-mono"></textarea>
-            </div>
-          </div>
 
-          {% if is_new %}
-          <div class="flex items-center justify-between pt-3 border-t border-base-content/10">
-            <button type="button" @click="goToStep(2)" class="btn btn-sm btn-ghost gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5') }}<span>Back</span></button>
-            <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: Action &amp; Safety</span>{{ icon('arrow-right', 'w-3.5 h-3.5') }}</button>
+            {% if is_new %}
+            <div class="flex items-center justify-between pt-3 border-t border-base-300">
+              <button type="button" @click="goToStep(2)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
+              <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: action &amp; safety</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+            </div>
+            {% endif %}
           </div>
-          {% endif %}
         </section>
 
         <!-- STEP 4: Action & Safety -->
-        <section x-show="!isNew || step === 4" {% if is_new %}x-cloak{% endif %} class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-          <div class="flex items-center gap-2">
-            <span class="badge badge-xs badge-ghost font-mono">{{ '4' if is_new else '3' }}</span>
-            <h2 class="text-sm font-semibold">Action &amp; Safety</h2>
-          </div>
-
-          <!-- Visual Action Cards -->
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {% for act_val, act_lbl, act_desc, act_ring in [
-              ('instant_ban', 'Instant Ban', 'Block request & ban IP immediately', 'border-error/60 bg-error/10'),
-              ('block_and_count', 'Block & Ban', 'Reject now, ban after N hits', 'border-error/60 bg-error/10'),
-              ('block', 'Block', 'Reject request only (no IP ban)', 'border-warning/60 bg-warning/10'),
-              ('challenge', 'PoW Challenge', 'Require browser proof-of-work', 'border-info/60 bg-info/10'),
-              ('allow', 'Allow', 'Bypass downstream rules & PoW', 'border-success/60 bg-success/10'),
-              ('log_only', 'Log Only', 'Record match without blocking', 'border-base-content/35 bg-base-200/80'),
-            ] %}
-            <label
-              class="p-3 rounded-xl border cursor-pointer transition-colors flex flex-col gap-1"
-              :class="action === '{{ act_val }}' ? '{{ act_ring }} shadow-xs' : 'bg-base-200/40 border-base-content/10 hover:border-base-content/25'"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
-                <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs">
-              </div>
-              <span class="text-[11px] text-base-content/60 leading-snug">{{ act_desc }}</span>
-            </label>
-            {% endfor %}
-          </div>
-
-          <!-- Conditional Action Parameters -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div x-show="action === 'instant_ban' || action === 'block_and_count'">
-              <div class="flex items-center justify-between gap-1">
-                <label for="rule-ban-dur" class="text-base-content/70 font-medium">Ban Duration (sec)</label>
-                <div class="flex flex-wrap gap-1">
-                  {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
-                  <button
-                    type="button"
-                    @click="banDurationSec = {{ sec }}"
-                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
-                    :class="Number(banDurationSec) === {{ sec }} ? 'bg-neutral text-neutral-content border-neutral' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-base-content/35'"
-                  >{{ lbl }}</button>
-                  {% endfor %}
-                </div>
-              </div>
-              <input id="rule-ban-dur" type="number" name="ban_duration_sec" x-model.number="banDurationSec" min="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-
-            <div x-show="action === 'challenge'" x-cloak>
-              <label for="rule-pow-diff" class="text-base-content/70 font-medium">PoW Difficulty <span class="font-normal text-base-content/45">(0 = global default)</span></label>
-              <input id="rule-pow-diff" type="number" name="challenge_difficulty" x-model="challengeDifficulty" min="0" max="8" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-
-            <div x-show="action === 'block' || action === 'instant_ban' || action === 'block_and_count'">
-              <label for="rule-block-status" class="text-base-content/70 font-medium">HTTP Status Override <span class="font-normal text-base-content/45">(0 = 403 default)</span></label>
-              <input id="rule-block-status" type="number" name="block_status" x-model="blockStatus" min="0" max="599" placeholder="403" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-
-            <div x-show="action === 'block_and_count'" x-cloak>
-              <label for="rule-count-threshold" class="text-base-content/70 font-medium">Hits Before Ban</label>
-              <input id="rule-count-threshold" type="number" name="count_threshold" x-model.number="countThreshold" min="1" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-
-            <div x-show="action === 'block_and_count'" x-cloak>
-              <div class="flex items-center justify-between gap-1">
-                <label for="rule-count-window" class="text-base-content/70 font-medium">Count Window (sec)</label>
-                <div class="flex flex-wrap gap-1">
-                  {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
-                  <button
-                    type="button"
-                    @click="countWindowSec = {{ sec }}"
-                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer"
-                    :class="Number(countWindowSec) === {{ sec }} ? 'bg-neutral text-neutral-content border-neutral' : 'bg-base-200 border-base-content/15 text-base-content/70 hover:border-base-content/35'"
-                  >{{ lbl }}</button>
-                  {% endfor %}
-                </div>
-              </div>
-              <input id="rule-count-window" type="number" name="count_window_sec" x-model.number="countWindowSec" min="10" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-          </div>
-
-          <!-- Optional Edge Rate Limit & Temporary Expiration -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-base-content/10">
-            <div>
-              <label for="rule-rate-limit-reqs" class="text-base-content/65 font-medium">Edge Rate Limit <span class="font-normal text-base-content/45">(reqs, optional)</span></label>
-              <input id="rule-rate-limit-reqs" type="number" name="rate_limit_requests" x-model="rateLimitReqs" min="0" placeholder="0 (disabled)" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-rate-limit-win" class="text-base-content/65 font-medium">Rate Window (sec)</label>
-              <input id="rule-rate-limit-win" type="number" name="rate_limit_window_sec" x-model="rateLimitWin" min="0" placeholder="60" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="rule-expires-in" class="text-base-content/65 font-medium">Auto-Expire</label>
-              <select id="rule-expires-in" name="expires_in_sec" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-                {% if not is_new and r.expires_at %}
-                <option value="keep" selected>Keep current TTL</option>
-                {% endif %}
-                <option value="0" {{ 'selected' if is_new or not r.expires_at }}>Never expires</option>
-                <option value="3600">In 1 hour</option>
-                <option value="86400">In 24 hours</option>
-                <option value="604800">In 7 days</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-content/10">
-            <label class="label cursor-pointer gap-2 py-0">
-              <input type="checkbox" name="dry_run" value="1" x-model="dryRun" class="toggle toggle-sm toggle-warning">
-              <span class="font-medium">Dry-Run Mode <span class="text-base-content/50 font-normal">(log matches without blocking)</span></span>
-            </label>
+        <section x-show="!isNew || step === 4" {% if is_new %}x-cloak{% endif %} class="card card-border bg-base-100 border-base-300">
+          <div class="card-body p-5 gap-4">
             <div class="flex items-center gap-2">
-              {% if is_new %}
-              <button type="button" @click="goToStep(3)" class="btn btn-sm btn-ghost gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5') }}<span>Back</span></button>
-              {% else %}
-              <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm btn-ghost">Cancel</a>
-              {% endif %}
-              <button type="submit" class="btn btn-sm btn-primary gap-1.5">
-                {{ icon('check', 'w-3.5 h-3.5') }}
-                <span>{{ 'Create URL Rule' if is_new else 'Save Changes' }}</span>
-              </button>
+              <span class="badge badge-xs badge-ghost font-mono">{{ '4' if is_new else '3' }}</span>
+              <h2 class="sg-heading text-sm font-bold">Action &amp; safety</h2>
+            </div>
+
+            <!-- Visual Action Cards -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {% for act_val, act_lbl, act_desc, act_ring in [
+                ('instant_ban', 'Instant ban', 'Block request & ban IP immediately', 'border-error bg-error/10'),
+                ('block_and_count', 'Block & ban', 'Reject now, ban after N hits', 'border-error bg-error/10'),
+                ('block', 'Block', 'Reject request only (no IP ban)', 'border-warning bg-warning/10'),
+                ('challenge', 'PoW challenge', 'Require browser proof-of-work', 'border-info bg-info/10'),
+                ('allow', 'Allow', 'Bypass downstream rules & PoW', 'border-success bg-success/10'),
+                ('log_only', 'Log only', 'Record match without blocking', 'border-primary bg-primary/10'),
+              ] %}
+              <label
+                class="p-3 rounded-box border cursor-pointer transition-colors flex flex-col gap-1"
+                :class="action === '{{ act_val }}' ? '{{ act_ring }}' : 'bg-base-100 border-base-300 hover:border-primary/60'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
+                  <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs">
+                </div>
+                <span class="text-[11px] text-base-content/65 leading-snug">{{ act_desc }}</span>
+              </label>
+              {% endfor %}
+            </div>
+
+            <!-- Conditional Action Parameters -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <fieldset class="fieldset" x-show="action === 'instant_ban' || action === 'block_and_count'">
+                <div class="flex items-center justify-between gap-1">
+                  <label for="rule-ban-dur" class="label text-xs font-medium text-base-content/80">Ban duration (sec)</label>
+                  <div class="flex flex-wrap gap-1">
+                    {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
+                    <button
+                      type="button"
+                      @click="banDurationSec = {{ sec }}"
+                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
+                      :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                    >{{ lbl }}</button>
+                    {% endfor %}
+                  </div>
+                </div>
+                <input id="rule-ban-dur" type="number" name="ban_duration_sec" x-model.number="banDurationSec" min="60" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+
+              <fieldset class="fieldset" x-show="action === 'challenge'" x-cloak>
+                <label for="rule-pow-diff" class="label text-xs font-medium text-base-content/80">PoW difficulty <span class="font-normal text-base-content/55">(0 = global default)</span></label>
+                <input id="rule-pow-diff" type="number" name="challenge_difficulty" x-model="challengeDifficulty" min="0" max="8" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+
+              <fieldset class="fieldset" x-show="action === 'block' || action === 'instant_ban' || action === 'block_and_count'">
+                <label for="rule-block-status" class="label text-xs font-medium text-base-content/80">HTTP status override <span class="font-normal text-base-content/55">(0 = 403 default)</span></label>
+                <input id="rule-block-status" type="number" name="block_status" x-model="blockStatus" min="0" max="599" placeholder="403" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+
+              <fieldset class="fieldset" x-show="action === 'block_and_count'" x-cloak>
+                <label for="rule-count-threshold" class="label text-xs font-medium text-base-content/80">Hits before ban</label>
+                <input id="rule-count-threshold" type="number" name="count_threshold" x-model.number="countThreshold" min="1" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+
+              <fieldset class="fieldset" x-show="action === 'block_and_count'" x-cloak>
+                <div class="flex items-center justify-between gap-1">
+                  <label for="rule-count-window" class="label text-xs font-medium text-base-content/80">Count window (sec)</label>
+                  <div class="flex flex-wrap gap-1">
+                    {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
+                    <button
+                      type="button"
+                      @click="countWindowSec = {{ sec }}"
+                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
+                      :class="Number(countWindowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                    >{{ lbl }}</button>
+                    {% endfor %}
+                  </div>
+                </div>
+                <input id="rule-count-window" type="number" name="count_window_sec" x-model.number="countWindowSec" min="10" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+            </div>
+
+            <!-- Optional Edge Rate Limit & Temporary Expiration -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-base-300">
+              <fieldset class="fieldset">
+                <label for="rule-rate-limit-reqs" class="label text-xs font-medium text-base-content/80">Edge rate limit <span class="font-normal text-base-content/55">(reqs, optional)</span></label>
+                <input id="rule-rate-limit-reqs" type="number" name="rate_limit_requests" x-model="rateLimitReqs" min="0" placeholder="0 (disabled)" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-rate-limit-win" class="label text-xs font-medium text-base-content/80">Rate window (sec)</label>
+                <input id="rule-rate-limit-win" type="number" name="rate_limit_window_sec" x-model="rateLimitWin" min="0" placeholder="60" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="rule-expires-in" class="label text-xs font-medium text-base-content/80">Auto-expire</label>
+                <select id="rule-expires-in" name="expires_in_sec" class="select select-sm w-full bg-base-100 border-base-300">
+                  {% if not is_new and r.expires_at %}
+                  <option value="keep" selected>Keep current TTL</option>
+                  {% endif %}
+                  <option value="0" {{ 'selected' if is_new or not r.expires_at }}>Never expires</option>
+                  <option value="3600">In 1 hour</option>
+                  <option value="86400">In 24 hours</option>
+                  <option value="604800">In 7 days</option>
+                </select>
+              </fieldset>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300">
+              <label class="label cursor-pointer gap-2 py-0">
+                <input type="checkbox" name="dry_run" value="1" x-model="dryRun" class="toggle toggle-sm toggle-warning">
+                <span class="font-medium">Dry-run mode <span class="text-base-content/60 font-normal">(log matches without blocking)</span></span>
+              </label>
+              <div class="flex items-center gap-2">
+                {% if is_new %}
+                <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
+                {% else %}
+                <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
+                {% endif %}
+                <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+                  {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
+                  <span>{{ 'Create URL rule' if is_new else 'Save changes' }}</span>
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -499,14 +507,14 @@
         x-cloak
         method="post"
         action="{{ url_for('ui.create_url_rule_yaml') if is_new else url_for('ui.edit_url_rule_yaml', rule_id=r.id) }}"
-        class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-3"
+        class="card card-border bg-base-100 border-base-300 p-5 space-y-3"
       >
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="source" value="page">
-        <div class="text-xs text-base-content/60">Edit this rule directly as a <code class="font-mono">FairwayURLRule</code> YAML manifest.</div>
-        <textarea id="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" name="yaml_text" aria-label="URL rule YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-300 border border-base-content/10 font-mono text-xs">{{ rule_yaml }}</textarea>
+        <label for="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" class="text-xs text-base-content/70">Edit this rule directly as a <code class="font-mono">FairwayURLRule</code> YAML manifest.</label>
+        <textarea id="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" name="yaml_text" aria-label="URL rule YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ rule_yaml }}</textarea>
         <div class="flex justify-end gap-2">
-          <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm btn-ghost">Cancel</a>
+          <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
         </div>
       </form>
@@ -514,79 +522,95 @@
 
     <!-- Right Column: Sticky Live Preview, Inline Tester & Telemetry -->
     <div class="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-      <!-- Live Plain-English Summary -->
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Live Rule Preview</div>
-          <span
-            class="badge badge-xs badge-soft font-medium"
-            :class="action === 'allow' ? 'badge-success' : (action === 'challenge' ? 'badge-info' : (action === 'log_only' ? 'badge-ghost' : (action === 'block' ? 'badge-warning' : 'badge-error')))"
-            x-text="humanActionLabel()"
-          ></span>
-        </div>
-        <div class="p-3 rounded-lg bg-base-200/70 border border-base-content/10 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
-        <div class="flex flex-wrap gap-1.5 text-[10px]">
-          <span class="badge badge-xs badge-ghost font-mono" x-text="target + ' · ' + matchType"></span>
-          <span x-show="methods && methods.trim()" x-cloak class="badge badge-xs badge-ghost font-mono" x-text="methods"></span>
-          <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-Run</span>
+      <section class="card card-border card-sm bg-base-100 border-base-300 sg-accent-top">
+        <div class="card-body p-4 gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Live rule preview</div>
+            <span
+              class="badge badge-xs badge-soft font-medium"
+              :class="action === 'allow' ? 'badge-success' : (action === 'challenge' ? 'badge-info' : (action === 'log_only' ? 'badge-ghost' : (action === 'block' ? 'badge-warning' : 'badge-error')))"
+              x-text="humanActionLabel()"
+            ></span>
+          </div>
+          <div class="p-3 rounded-field bg-base-100 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
+          <div class="flex flex-wrap gap-1.5 text-[10px]">
+            <span class="badge badge-xs badge-ghost font-mono" x-text="target + ' · ' + matchType"></span>
+            <span x-show="methods && methods.trim()" x-cloak class="badge badge-xs badge-ghost font-mono" x-text="methods"></span>
+            <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-run</span>
+          </div>
         </div>
       </section>
 
-      <!-- Inline Live Rule Tester -->
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-3">
-        <div>
-          <div class="text-xs font-semibold">Test Against Active Policy</div>
-          <p class="text-[11px] text-base-content/55">Simulate a request against currently saved rules.</p>
-        </div>
-        <form
-          hx-post="{{ url_for('ui.test_url_rule_match') }}"
-          hx-target="#builder-rule-test-result"
-          class="space-y-2 text-xs"
-        >
-          <div class="grid grid-cols-3 gap-2">
-            <select name="method" aria-label="Test HTTP method" class="select select-xs bg-base-200 border border-base-content/10 font-mono">
-              {% for m in ('GET', 'POST', 'PUT', 'DELETE', 'HEAD') %}
-              <option value="{{ m }}">{{ m }}</option>
-              {% endfor %}
-            </select>
-            <input type="text" name="host" aria-label="Test target host" value="{{ prefill_host or 'app.example.com' }}" placeholder="host" class="input input-xs col-span-2 bg-base-200 border border-base-content/10 font-mono">
+      <!-- Inline Live Rule Tester (visible labels per Primer forms rule) -->
+      <section class="card card-border card-sm bg-base-100 border-base-300">
+        <div class="card-body p-4 gap-3">
+          <div>
+            <h3 class="sg-heading text-xs font-bold">Test against active policy</h3>
+            <p class="text-[11px] text-base-content/60">Simulate a request against currently saved rules.</p>
           </div>
-          <input type="text" name="url" aria-label="Test URL path and query" value="{{ prefill_url or '/.env' }}" placeholder="/path?query" class="input input-xs w-full bg-base-200 border border-base-content/10 font-mono">
-          <input type="text" name="ua" aria-label="Test User-Agent" value="{{ prefill_ua or 'curl/8.0' }}" placeholder="User-Agent" class="input input-xs w-full bg-base-200 border border-base-content/10 font-mono">
-          <button type="submit" class="btn btn-xs btn-neutral w-full">Run Test Request</button>
-        </form>
-        <div id="builder-rule-test-result"></div>
+          <form
+            hx-post="{{ url_for('ui.test_url_rule_match') }}"
+            hx-target="#builder-rule-test-result"
+            class="space-y-2 text-xs"
+          >
+            <div class="grid grid-cols-3 gap-2">
+              <fieldset class="fieldset">
+                <label for="builder-test-method" class="label text-[11px] text-base-content/70 py-0">Method</label>
+                <select id="builder-test-method" name="method" class="select select-xs w-full bg-base-100 border-base-300 font-mono">
+                  {% for m in ('GET', 'POST', 'PUT', 'DELETE', 'HEAD') %}
+                  <option value="{{ m }}">{{ m }}</option>
+                  {% endfor %}
+                </select>
+              </fieldset>
+              <fieldset class="fieldset col-span-2">
+                <label for="builder-test-host" class="label text-[11px] text-base-content/70 py-0">Host</label>
+                <input id="builder-test-host" type="text" name="host" value="{{ prefill_host or 'app.example.com' }}" placeholder="app.example.com" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+            </div>
+            <fieldset class="fieldset">
+              <label for="builder-test-url" class="label text-[11px] text-base-content/70 py-0">Path &amp; query</label>
+              <input id="builder-test-url" type="text" name="url" value="{{ prefill_url or '/.env' }}" placeholder="/path?query" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset">
+              <label for="builder-test-ua" class="label text-[11px] text-base-content/70 py-0">User-Agent</label>
+              <input id="builder-test-ua" type="text" name="ua" value="{{ prefill_ua or 'curl/8.0' }}" placeholder="curl/8.0" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <button type="submit" class="btn btn-xs bg-base-100 border-base-300 w-full">Run test request</button>
+          </form>
+          <div id="builder-rule-test-result"></div>
+        </div>
       </section>
 
       {% if not is_new %}
-      <!-- 24h Telemetry & Recent Alerts -->
-      <section class="bg-base-100 border border-base-content/10 rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="text-xs font-semibold">24h Rule Activity</div>
-          <a href="{{ url_for('ui.alerts', q=r.id) }}" class="link link-hover text-[11px] text-base-content/75">Alerts &rarr;</a>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div class="p-2.5 rounded-lg bg-base-200/60 border border-base-content/10">
-            <div class="text-[10px] text-base-content/50 uppercase">24h Hits</div>
-            <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ hits_24h|fmt_num }}</div>
+      <section class="card card-border card-sm bg-base-100 border-base-300">
+        <div class="card-body p-4 gap-3">
+          <div class="flex items-center justify-between">
+            <h3 class="sg-heading text-xs font-bold">24h rule activity</h3>
+            <a href="{{ url_for('ui.alerts', q=r.id) }}" class="link link-hover text-[11px] text-primary">Alerts &rarr;</a>
           </div>
-          <div class="p-2.5 rounded-lg bg-base-200/60 border border-base-content/10">
-            <div class="text-[10px] text-base-content/50 uppercase">24h Alerts</div>
-            <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ alerts_24h|fmt_num }}</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2.5 rounded-field bg-base-100 border border-base-300">
+              <div class="font-mono text-[10px] text-base-content/60 uppercase">24h hits</div>
+              <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ hits_24h|fmt_num }}</div>
+            </div>
+            <div class="p-2.5 rounded-field bg-base-100 border border-base-300">
+              <div class="font-mono text-[10px] text-base-content/60 uppercase">24h alerts</div>
+              <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ alerts_24h|fmt_num }}</div>
+            </div>
           </div>
-        </div>
-        {% if recent_alerts %}
-        <div class="space-y-1.5 text-[11px]">
-          {% for a in recent_alerts %}
-          <div class="flex items-center justify-between gap-2 py-1 border-t border-base-content/5 font-mono">
-            <span class="truncate">{{ a.ip }}</span>
-            <span class="text-base-content/50 shrink-0">{{ a.created_at|fmt_ts }}</span>
+          {% if recent_alerts %}
+          <div class="space-y-1.5 text-[11px]">
+            {% for a in recent_alerts %}
+            <div class="flex items-center justify-between gap-2 py-1 border-t border-base-300/60 font-mono tabular-nums">
+              <span class="truncate">{{ a.ip }}</span>
+              <span class="text-base-content/60 shrink-0">{{ a.created_at|fmt_ts }}</span>
+            </div>
+            {% endfor %}
           </div>
-          {% endfor %}
+          {% else %}
+          <p class="text-[11px] text-base-content/60">No alerts recorded in the last 24h.</p>
+          {% endif %}
         </div>
-        {% else %}
-        <p class="text-[11px] text-base-content/50">No alerts recorded in the last 24h.</p>
-        {% endif %}
       </section>
       {% endif %}
     </div>
@@ -667,11 +691,11 @@ function urlRuleBuilder() {
 
     nextFromStep2() {
       if (!this.name || !this.name.trim()) {
-        this.validationError = 'Please enter a Rule Name before continuing.';
+        this.validationError = 'Please enter a rule name before continuing.';
         return;
       }
       if (this.target === 'header' && (!this.headerName || !this.headerName.trim())) {
-        this.validationError = 'Header target requires an HTTP Header Name (e.g. Referer or Accept-Language).';
+        this.validationError = 'Header target requires an HTTP header name (e.g. Referer or Accept-Language).';
         return;
       }
       if (this.matchType !== 'missing' && (!this.patterns || !this.patterns.trim())) {
@@ -685,19 +709,19 @@ function urlRuleBuilder() {
     validateBeforeSubmit(evt) {
       if (!this.name || !this.name.trim()) {
         evt.preventDefault();
-        this.validationError = 'Rule Name is required.';
+        this.validationError = 'Rule name is required.';
         if (this.isNew) this.step = 2;
         return;
       }
       if (this.target === 'header' && (!this.headerName || !this.headerName.trim())) {
         evt.preventDefault();
-        this.validationError = 'Header target requires an HTTP Header Name.';
+        this.validationError = 'Header target requires an HTTP header name.';
         if (this.isNew) this.step = 2;
         return;
       }
       if (this.matchType !== 'missing' && (!this.patterns || !this.patterns.trim())) {
         evt.preventDefault();
-        this.validationError = 'At least one pattern is required (unless Match Type is "Missing or empty").';
+        this.validationError = 'At least one pattern is required (unless Match type is "Missing or empty").';
         if (this.isNew) this.step = 2;
         return;
       }
@@ -745,12 +769,12 @@ function urlRuleBuilder() {
 
     humanActionLabel() {
       var map = {
-        instant_ban: 'Instant Ban',
-        block_and_count: 'Block & Ban',
+        instant_ban: 'Instant ban',
+        block_and_count: 'Block & ban',
         block: 'Block',
-        challenge: 'PoW Challenge',
+        challenge: 'PoW challenge',
         allow: 'Allow',
-        log_only: 'Log Only',
+        log_only: 'Log only',
       };
       return map[this.action] || this.action;
     },
@@ -768,7 +792,7 @@ function urlRuleBuilder() {
       this.rateLimitWin = '';
 
       if (kind === 'ban_path') {
-        this.name = 'Block Sensitive Path Probe';
+        this.name = 'Block sensitive path probe';
         this.category = 'exploit_trap';
         this.target = 'path';
         this.matchType = 'prefix';
@@ -777,7 +801,7 @@ function urlRuleBuilder() {
         this.banDurationSec = 86400;
         this.dryRun = false;
       } else if (kind === 'rate_limit') {
-        this.name = 'Rate Limit Login Endpoint';
+        this.name = 'Rate limit login endpoint';
         this.category = 'rate_limit';
         this.target = 'path';
         this.matchType = 'prefix';
@@ -789,7 +813,7 @@ function urlRuleBuilder() {
         this.rateLimitWin = 60;
         this.dryRun = true;
       } else if (kind === 'challenge') {
-        this.name = 'PoW Challenge High-Risk Route';
+        this.name = 'PoW challenge high-risk route';
         this.category = 'bot_defense';
         this.target = 'path';
         this.matchType = 'prefix';
@@ -798,7 +822,7 @@ function urlRuleBuilder() {
         this.challengeDifficulty = 4;
         this.dryRun = false;
       } else if (kind === 'allow_bypass') {
-        this.name = 'Allow Trusted Webhook Path';
+        this.name = 'Allow trusted webhook path';
         this.category = 'allow';
         this.target = 'path';
         this.matchType = 'prefix';
@@ -806,7 +830,7 @@ function urlRuleBuilder() {
         this.action = 'allow';
         this.dryRun = false;
       } else if (kind === 'bad_ua') {
-        this.name = 'Block Aggressive Scrapers';
+        this.name = 'Block aggressive scrapers';
         this.category = 'bot_defense';
         this.target = 'user_agent';
         this.matchType = 'contains_ci';
@@ -815,7 +839,7 @@ function urlRuleBuilder() {
         this.blockStatus = 403;
         this.dryRun = true;
       } else if (kind === 'geo_block') {
-        this.name = 'Challenge Missing Accept-Language';
+        this.name = 'Challenge missing Accept-Language';
         this.category = 'custom';
         this.target = 'header';
         this.headerName = 'Accept-Language';
@@ -848,7 +872,7 @@ function urlRuleBuilder() {
       if (this.rateLimitReqs && this.rateLimitWin) notes.push('rate limit ' + this.rateLimitReqs + '/' + fmtDur(this.rateLimitWin));
       if (this.includeHosts && this.includeHosts.trim()) notes.push('hosts: ' + this.includeHosts.trim());
       if (this.includeCountries && this.includeCountries.trim()) notes.push('geo: ' + this.includeCountries.trim());
-      if (this.dryRun) notes.push('Dry-Run (observe only)');
+      if (this.dryRun) notes.push('Dry-run (observe only)');
       return act + ' when ' + this.targetLabel() + ' ' + neg + this.matchType + ' ' + patStr + (notes.length ? ' · ' + notes.join(' · ') : '') + '.';
     },
   });
