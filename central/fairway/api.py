@@ -14,7 +14,7 @@ from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import case, insert, select, update
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, IntegrityError
 
 from .db import scalar_max
 from .models import AccessLog, Node
@@ -408,6 +408,7 @@ class HeartbeatTracker:
 
         flushed = 0
         unflushed = dict(batch)
+        committed_nodes: set[str] = set()
         try:
             with db.fairway_tx() as session:
                 for node_id, vals in batch.items():
@@ -439,7 +440,7 @@ class HeartbeatTracker:
                                 )
                             )
                         flushed += 1
-                        unflushed.pop(node_id, None)
+                        committed_nodes.add(node_id)
                     except DataError:
                         # Isolate poison-pill overflow/data errors to this single node so they
                         # never poison the fleet batch or get re-queued indefinitely.
@@ -449,6 +450,9 @@ class HeartbeatTracker:
                             exc_info=True,
                         )
                         unflushed.pop(node_id, None)
+            # Only remove flushed nodes from unflushed AFTER the outer PG commit succeeds.
+            for node_id in committed_nodes:
+                unflushed.pop(node_id, None)
         except Exception:
             for node_id, vals in unflushed.items():
                 try:
@@ -553,69 +557,85 @@ def enroll_node():
 
     revoked_existing = False
     already_active = False
+    pending_conflict = False
     auth_header = request.headers.get("Authorization", "")
     supplied_bearer = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
     supplied_bearer_hash = _hash_key(supplied_bearer) if supplied_bearer else ""
 
-    with db.fairway_tx() as session:
-        existing = session.scalar(select(Node).where(Node.name == node_name))
-        if existing is not None:
-            if existing.status == "revoked":
-                revoked_existing = True
-            elif existing.status == "active":
-                # Prevent active node takeover via leaked enroll_token: require either an
-                # explicit admin key rotation (api_key_hash prefixed with "rot_") or proof of
-                # the node's current active Bearer API key.
-                admin_rotated = str(existing.api_key_hash or "").startswith("rot_")
-                has_valid_current_key = bool(
-                    supplied_bearer_hash
-                    and existing.api_key_hash
-                    and hmac.compare_digest(supplied_bearer_hash, existing.api_key_hash)
-                )
-                if not admin_rotated and not has_valid_current_key:
-                    already_active = True
+    try:
+        with db.fairway_tx() as session:
+            existing = session.scalar(select(Node).where(Node.name == node_name))
+            if existing is not None:
+                if existing.status == "revoked":
+                    revoked_existing = True
+                elif existing.status == "active":
+                    # Prevent active node takeover via leaked enroll_token: require either an
+                    # explicit admin key rotation (api_key_hash prefixed with "rot_") or proof of
+                    # the node's current active Bearer API key.
+                    admin_rotated = str(existing.api_key_hash or "").startswith("rot_")
+                    has_valid_current_key = bool(
+                        supplied_bearer_hash
+                        and existing.api_key_hash
+                        and hmac.compare_digest(supplied_bearer_hash, existing.api_key_hash)
+                    )
+                    if not admin_rotated and not has_valid_current_key:
+                        already_active = True
+                    else:
+                        node_id = existing.id
+                        existing.api_key_hash = api_key_hash
+                        existing.status = "active"
+                        existing.caddy_version = caddy_version
+                        existing.plugin_version = plugin_version
+                        existing.last_seen = now
+                        existing.offline_notified = 0
+                        status = "active"
                 else:
-                    node_id = existing.id
-                    existing.api_key_hash = api_key_hash
-                    existing.status = "active"
-                    existing.caddy_version = caddy_version
-                    existing.plugin_version = plugin_version
-                    existing.last_seen = now
-                    existing.offline_notified = 0
-                    status = "active"
+                    # Prevent unauthenticated takeover of a pending node's key before admin approval.
+                    admin_rotated = str(existing.api_key_hash or "").startswith("rot_")
+                    has_valid_current_key = bool(
+                        supplied_bearer_hash
+                        and existing.api_key_hash
+                        and hmac.compare_digest(supplied_bearer_hash, existing.api_key_hash)
+                    )
+                    if not admin_rotated and not has_valid_current_key:
+                        pending_conflict = True
+                    else:
+                        node_id = existing.id
+                        if existing.status == "pending" and auto_approve:
+                            new_status = "active"
+                        else:
+                            new_status = existing.status
+                        existing.api_key_hash = api_key_hash
+                        existing.status = new_status
+                        existing.caddy_version = caddy_version
+                        existing.plugin_version = plugin_version
+                        existing.last_seen = now
+                        existing.offline_notified = 0
+                        status = new_status
             else:
-                node_id = existing.id
-                if existing.status == "pending" and auto_approve:
-                    new_status = "active"
-                else:
-                    new_status = existing.status
-                existing.api_key_hash = api_key_hash
-                existing.status = new_status
-                existing.caddy_version = caddy_version
-                existing.plugin_version = plugin_version
-                existing.last_seen = now
-                existing.offline_notified = 0
-                status = new_status
-        else:
-            node_id = "nd_" + secrets.token_hex(12)
-            status = "active" if auto_approve else "pending"
-            session.add(
-                Node(
-                    id=node_id,
-                    name=node_name,
-                    api_key_hash=api_key_hash,
-                    status=status,
-                    caddy_version=caddy_version,
-                    plugin_version=plugin_version,
-                    last_seen=now,
-                    created_at=now,
+                node_id = "nd_" + secrets.token_hex(12)
+                status = "active" if auto_approve else "pending"
+                session.add(
+                    Node(
+                        id=node_id,
+                        name=node_name,
+                        api_key_hash=api_key_hash,
+                        status=status,
+                        caddy_version=caddy_version,
+                        plugin_version=plugin_version,
+                        last_seen=now,
+                        created_at=now,
+                    )
                 )
-            )
+    except IntegrityError:
+        return jsonify({"error": "node_already_exists"}), 409
 
     if revoked_existing:
         return jsonify({"status": "revoked"}), 403
     if already_active:
         return jsonify({"error": "node_already_active"}), 409
+    if pending_conflict:
+        return jsonify({"error": "node_pending_approval"}), 409
 
     return jsonify({"node_id": node_id, "api_key": api_key, "status": status}), 200
 
@@ -765,6 +785,12 @@ def ingest_events():
         ts = _safe_int(raw_ts, now) if raw_ts not in (None, "", 0) else now
         if ts <= 0:
             ts = now
+        # Clamp clock-skewed event timestamps so a skewed node cannot wipe Redis sliding windows
+        # or insert far-future AccessLog rows that evade retention pruning.
+        if ts < now - 300:
+            ts = now - 300
+        elif ts > now + 60:
+            ts = now + 60
         host = str(ev.get("host") or "")[:255]
         method = str(ev.get("method") or "GET")[:16]
         path = str(ev.get("path") or "/")[:2048]
@@ -775,7 +801,7 @@ def ingest_events():
             if raw_status not in (None, "", 0)
             else 200
         )
-        latency_ms = _safe_int(ev.get("latency_ms"), 0, min_val=0)
+        latency_ms = _safe_int(ev.get("latency_ms"), 0, min_val=0, max_val=2_147_483_647)
         ua = str(ev.get("ua") or "")[:512]
         rule_id = str(ev.get("rule_id") or "")[:128]
         action = str(ev.get("action") or "allow")[:32]

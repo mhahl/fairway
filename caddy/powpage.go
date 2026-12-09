@@ -81,12 +81,13 @@ func writePowChallengeResponse(
 		)
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Retry-After", "5")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = replacer.WriteString(w, powChallengeHTMLTemplate)
-		return http.StatusOK
+		return http.StatusTooManyRequests
 	}
 
 	w.Header().Set("Content-Type", "application/json")

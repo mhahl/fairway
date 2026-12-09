@@ -51,11 +51,12 @@ type App struct {
 	eventsCh           chan AccessEvent
 	priorityEventsCh   chan AccessEvent
 
-	startOnce sync.Once
-	stopOnce  sync.Once
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	lifecycleMu sync.Mutex
+	started     bool
+	stopped     bool
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 // CaddyModule returns the Caddy module information.
@@ -107,30 +108,47 @@ func (a *App) Start() error {
 }
 
 func (a *App) ensureStarted() {
-	a.startOnce.Do(func() {
-		if a.ctx == nil {
-			a.ctx, a.cancel = context.WithCancel(context.Background())
-		}
-		a.wg.Add(2)
-		go func() {
-			defer a.wg.Done()
-			a.runSyncLoop(a.ctx)
-		}()
-		go func() {
-			defer a.wg.Done()
-			a.runFlusher(a.ctx)
-		}()
-	})
+	a.lifecycleMu.Lock()
+	if a.started || a.stopped {
+		a.lifecycleMu.Unlock()
+		return
+	}
+	if a.ctx == nil {
+		a.ctx, a.cancel = context.WithCancel(context.Background())
+	}
+	a.started = true
+	a.wg.Add(2)
+	ctx := a.ctx
+	a.lifecycleMu.Unlock()
+
+	go func() {
+		defer a.wg.Done()
+		a.runSyncLoop(ctx)
+	}()
+	go func() {
+		defer a.wg.Done()
+		a.runFlusher(ctx)
+	}()
 }
 
 // Stop shuts down background goroutines cleanly.
 func (a *App) Stop() error {
-	a.stopOnce.Do(func() {
-		if a.cancel != nil {
-			a.cancel()
-		}
+	a.lifecycleMu.Lock()
+	if a.stopped {
+		a.lifecycleMu.Unlock()
+		return nil
+	}
+	a.stopped = true
+	cancel := a.cancel
+	wasStarted := a.started
+	a.lifecycleMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if wasStarted {
 		a.wg.Wait()
-	})
+	}
 	return nil
 }
 
@@ -293,7 +311,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 
 	host := normalizeHost(r.Host)
 	runtimeCfg := a.runtimeCfg.Load()
-	if runtimeCfg != nil && runtimeCfg.ShouldBypass(host, r.URL.Path) {
+	if runtimeCfg != nil && runtimeCfg.ShouldBypassRequest(host, r) {
 		return next.ServeHTTP(w, r)
 	}
 
@@ -435,8 +453,12 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 			if !ruleBypassed && clientIP.IsValid() && state.IsChallenged(clientIP) {
 				if !effectiveDryRun {
 					needChallenge = true
-					if powCfg.DefaultDifficulty > reqDifficulty {
-						reqDifficulty = powCfg.DefaultDifficulty
+					decDiff := state.ChallengeDifficultyFor(clientIP)
+					if decDiff < minPowDifficulty || decDiff > maxPowDifficulty {
+						decDiff = powCfg.DefaultDifficulty
+					}
+					if decDiff > reqDifficulty {
+						reqDifficulty = decDiff
 					}
 					if powCfg.DefaultInteractive {
 						reqInteractive = true
@@ -542,7 +564,7 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 
 		// Enforce content_length max-body rules on chunked / streamed H2/H3 bodies (ContentLength < 0).
 		if !effectiveDryRun && !ruleBypassed && state != nil && r.ContentLength < 0 && r.Body != nil {
-			if maxBytes := state.MaxBodyBytesLimit(r, clientIP, nowUnix); maxBytes > 0 {
+			if maxBytes, hasLimit := state.MaxBodyBytesLimit(r, clientIP, nowUnix); hasLimit {
 				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			}
 		}
@@ -569,9 +591,9 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 	isRoutineAllow := action == "allow" && matchedRuleID == "" && status < 400
 	shouldLog := true
 	if isRoutineAllow {
-		if runtimeCfg != nil && runtimeCfg.ShouldIgnoreLog(r.URL.Path) {
+		if runtimeCfg != nil && runtimeCfg.ShouldIgnoreLogRequest(r) {
 			shouldLog = false
-		} else if !effCfg.LogStaticAssets && isStaticAssetPath(r.URL.Path) {
+		} else if !effCfg.LogStaticAssets && !hasSuspiciousPathEncoding(r) && isStaticAssetPath(canonicalCleanPath(r)) {
 			shouldLog = false
 		} else if !shouldSampleAllow(effCfg.AllowLogSampleRate) {
 			shouldLog = false

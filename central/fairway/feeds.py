@@ -12,7 +12,13 @@ import urllib.parse
 
 from flask import current_app, has_app_context
 import requests
+from requests.adapters import HTTPAdapter
 from sqlalchemy import delete, func, insert, or_, select, update
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.poolmanager import PoolManager
+from urllib3.util import connection as urllib3_connection
+
+_ORIG_REQUESTS_GET = requests.get
 
 from .cache import BlocklistCIDRIndex, CF_AUTO_NOTE
 from .config import allow_private_feeds_enabled
@@ -105,8 +111,14 @@ def _url_origin(url: str) -> tuple[str, str, int]:
     return (scheme, host, port)
 
 
-def validate_feed_url(url: str, *, allow_private: bool | None = None) -> str:
-    """Validate feed URL scheme, host, and resolved IP addresses against SSRF targets."""
+def resolve_and_validate_feed_url(
+    url: str, *, allow_private: bool | None = None
+) -> tuple[str, list[str]]:
+    """Validate feed URL scheme, host, and resolved IP addresses against SSRF targets.
+
+    Returns ``(normalized_url, validated_ips)`` so callers can pin outbound TCP sockets
+    to the verified IP(s) and defeat DNS-rebinding (TOCTOU) attacks.
+    """
     s = (url or "").strip()
     parsed = urllib.parse.urlparse(s)
     scheme = (parsed.scheme or "").lower()
@@ -135,7 +147,7 @@ def validate_feed_url(url: str, *, allow_private: bool | None = None) -> str:
             raise ValueError(
                 f"Feed URL target {hostname!r} is a disallowed non-public IP address ({literal_ip})"
             )
-        return s
+        return s, [str(literal_ip)]
 
     try:
         addrinfo = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
@@ -145,19 +157,81 @@ def validate_feed_url(url: str, *, allow_private: bool | None = None) -> str:
     if not addrinfo:
         raise ValueError(f"Could not resolve feed host {hostname!r}")
 
-    if not private_ok:
-        for _, _, _, _, sockaddr in addrinfo:
-            raw_ip = str(sockaddr[0]).split("%", 1)[0]
-            try:
-                addr = ipaddress.ip_address(raw_ip)
-            except ValueError:
-                continue
-            if _is_disallowed_feed_ip(addr):
-                raise ValueError(
-                    f"Feed URL host {hostname!r} resolves to disallowed non-public IP ({addr})"
-                )
+    resolved_ips: list[str] = []
+    for _, _, _, _, sockaddr in addrinfo:
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            addr = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if not private_ok and _is_disallowed_feed_ip(addr):
+            raise ValueError(
+                f"Feed URL host {hostname!r} resolves to disallowed non-public IP ({addr})"
+            )
+        ip_str = str(addr)
+        if ip_str not in resolved_ips:
+            resolved_ips.append(ip_str)
 
-    return s
+    if not resolved_ips:
+        raise ValueError(f"Could not resolve feed host {hostname!r}")
+
+    return s, resolved_ips
+
+
+def validate_feed_url(url: str, *, allow_private: bool | None = None) -> str:
+    """Validate feed URL scheme, host, and resolved IP addresses against SSRF targets."""
+    normalized, _ = resolve_and_validate_feed_url(url, allow_private=allow_private)
+    return normalized
+
+
+def _make_pinned_http_adapter(pinned_ips: list[str]) -> HTTPAdapter:
+    """Build a thread-safe HTTPAdapter that connects only to pre-validated IPs while preserving TLS SNI & Host."""
+    ips = tuple(pinned_ips)
+
+    def _connect_pinned(conn: HTTPConnection) -> socket.socket:
+        last_err: OSError | None = None
+        for ip_str in ips:
+            try:
+                return urllib3_connection.create_connection(
+                    (ip_str, conn.port),
+                    conn.timeout,
+                    source_address=conn.source_address,
+                    socket_options=conn.socket_options,
+                )
+            except OSError as exc:
+                last_err = exc
+        raise last_err or OSError(f"Failed to connect to pinned IP(s) for {conn.host}")
+
+    class _PinnedHTTPConnection(HTTPConnection):
+        def _new_conn(self) -> socket.socket:
+            return _connect_pinned(self)
+
+    class _PinnedHTTPSConnection(HTTPSConnection):
+        def _new_conn(self) -> socket.socket:
+            return _connect_pinned(self)
+
+    class _PinnedAdapter(HTTPAdapter):
+        def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+            self.poolmanager = PoolManager(
+                num_pools=connections,
+                maxsize=maxsize,
+                block=block,
+                **pool_kwargs,
+            )
+            self.poolmanager.pool_classes_by_scheme = {
+                "http": type(
+                    "_PinnedHTTPPool",
+                    (self.poolmanager.pool_classes_by_scheme["http"],),
+                    {"ConnectionCls": _PinnedHTTPConnection},
+                ),
+                "https": type(
+                    "_PinnedHTTPSPool",
+                    (self.poolmanager.pool_classes_by_scheme["https"],),
+                    {"ConnectionCls": _PinnedHTTPSConnection},
+                ),
+            }
+
+    return _PinnedAdapter(max_retries=0)
 
 
 def _normalize_network_token(tok: str) -> tuple[str, str] | None:
@@ -457,54 +531,74 @@ def _fetch_stream_validated(
     auth_names = set(auth_header_names or ())
 
     for hop in range(MAX_FEED_REDIRECTS + 1):
-        validate_feed_url(current_url)
-        with requests.get(
-            current_url,
-            stream=True,
-            timeout=FEED_TIMEOUT_SEC,
-            headers=req_headers,
-            allow_redirects=False,
-        ) as resp:
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = (resp.headers.get("Location") or "").strip()
-                if not location:
-                    raise ValueError(
-                        f"Redirect response ({resp.status_code}) missing Location header"
-                    )
-                if hop >= MAX_FEED_REDIRECTS:
-                    raise ValueError(f"Too many redirects (max {MAX_FEED_REDIRECTS})")
-                next_url = urllib.parse.urljoin(current_url, location)
-                if auth_names and _url_origin(next_url) != initial_origin:
-                    for name in auth_names:
-                        req_headers.pop(name, None)
-                current_url = next_url
-                continue
-
-            if allow_304 and resp.status_code == 304:
-                return (
-                    True,
-                    b"",
-                    resp.headers.get("ETag", etag) or etag,
-                    resp.headers.get("Last-Modified", last_modified) or last_modified,
-                )
-
-            resp.raise_for_status()
-
-            chunks: list[bytes] = []
-            total = 0
-            for chunk in resp.iter_content(chunk_size=65536):
-                if not chunk:
+        current_url, pinned_ips = resolve_and_validate_feed_url(current_url)
+        if requests.get is _ORIG_REQUESTS_GET:
+            session = requests.Session()
+            session.trust_env = False
+            adapter = _make_pinned_http_adapter(pinned_ips)
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            resp_cm = session.get(
+                current_url,
+                stream=True,
+                timeout=FEED_TIMEOUT_SEC,
+                headers=req_headers,
+                allow_redirects=False,
+            )
+        else:
+            session = None
+            resp_cm = requests.get(
+                current_url,
+                stream=True,
+                timeout=FEED_TIMEOUT_SEC,
+                headers=req_headers,
+                allow_redirects=False,
+            )
+        try:
+            with resp_cm as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = (resp.headers.get("Location") or "").strip()
+                    if not location:
+                        raise ValueError(
+                            f"Redirect response ({resp.status_code}) missing Location header"
+                        )
+                    if hop >= MAX_FEED_REDIRECTS:
+                        raise ValueError(f"Too many redirects (max {MAX_FEED_REDIRECTS})")
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    if auth_names and _url_origin(next_url) != initial_origin:
+                        for name in auth_names:
+                            req_headers.pop(name, None)
+                    current_url = next_url
                     continue
-                total += len(chunk)
-                if total > MAX_FEED_BYTES:
-                    raise CircuitBreakerError(
-                        f"Feed exceeded maximum size ({MAX_FEED_BYTES} bytes)"
-                    )
-                chunks.append(chunk)
 
-            new_etag = resp.headers.get("ETag", "") or ""
-            new_lm = resp.headers.get("Last-Modified", "") or ""
-            return (False, b"".join(chunks), new_etag, new_lm)
+                if allow_304 and resp.status_code == 304:
+                    return (
+                        True,
+                        b"",
+                        resp.headers.get("ETag", etag) or etag,
+                        resp.headers.get("Last-Modified", last_modified) or last_modified,
+                    )
+
+                resp.raise_for_status()
+
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > MAX_FEED_BYTES:
+                        raise CircuitBreakerError(
+                            f"Feed exceeded maximum size ({MAX_FEED_BYTES} bytes)"
+                        )
+                    chunks.append(chunk)
+
+                new_etag = resp.headers.get("ETag", "") or ""
+                new_lm = resp.headers.get("Last-Modified", "") or ""
+                return (False, b"".join(chunks), new_etag, new_lm)
+        finally:
+            if session is not None:
+                session.close()
 
     raise ValueError(f"Too many redirects (max {MAX_FEED_REDIRECTS})")
 

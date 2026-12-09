@@ -44,6 +44,7 @@ services:
       - "127.0.0.1:5000:5000"
     environment:
       FAIRWAY_DEV_NO_AUTH: "true"
+      FAIRWAY_SETTING_AUTO_APPROVE_NODES: "true"
       FAIRWAY_PUBLIC_URL: "http://localhost:5000"
       FAIRWAY_ENROLL_TOKEN: "enr_demo_local_secret_token"
       FAIRWAY_SEED_DIR: "/seed"
@@ -66,6 +67,32 @@ services:
       start_period: 10s
     volumes:
       - ./deploy/k8s/base/rules:/seed:ro,z
+
+  fairway-jobs:
+    build: ./central
+    depends_on:
+      fairway-central:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        i=0
+        while true; do
+          python3 -m fairway.jobs maintenance || true
+          if [ $$((i % 5)) -eq 0 ]; then
+            python3 -m fairway.jobs feeds || true
+          fi
+          if [ $$((i % 60)) -eq 0 ]; then
+            python3 -m fairway.jobs prune || true
+          fi
+          i=$$((i + 1))
+          sleep 60
+        done
+    environment:
+      FAIRWAY_DATABASE_URL: "postgresql+psycopg://fairway:fairway_dev_password@postgres:5432/fairway"
+      FAIRWAY_REDIS_URL: "redis://redis:6379/0"
+      FAIRWAY_ENROLL_TOKEN: "enr_demo_local_secret_token"
 
   echo:
     image: docker.io/library/caddy:2.11.9-alpine

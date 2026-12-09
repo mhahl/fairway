@@ -37,12 +37,13 @@ const (
 	maxPowVerifyBodyBytes    = 4096
 	maxPowChallengeLen       = 512
 	maxPowNonceLen           = 64
-	maxPowReplayEntries      = 10000
-	powReplayPruneAt         = 1024
-	powReplayPruneInterval   = 5
-	powReplayShards          = 32
-	powVerifyRateLimitMax    = 30
-	powVerifyRateLimitWindow = 60
+	maxPowReplayEntries       = 200000
+	powReplayPruneAt          = 16384
+	powReplayPruneInterval    = 5
+	powReplayShards           = 64
+	powVerifyRateLimitMax     = 15
+	powVerifyRateLimitV648Max = 60
+	powVerifyRateLimitWindow  = 60
 	defaultPowPageTitle      = "Verifying your browser"
 	defaultPowPageSubtitle   = "Please wait while we verify your browser."
 )
@@ -497,8 +498,8 @@ func validatePowInteractionMetaWithServerTime(meta *powInteractionMeta, iatUnix,
 		if serverElapsedSec < 0 {
 			serverElapsedSec = 0
 		}
-		// Allow whole-second iat quantization (+2s) and cross-node clock skew (+powClockSkewSec).
-		maxPlausibleMs := (serverElapsedSec + powClockSkewSec + 2) * 1000
+		// Allow whole-second iat quantization (+2s) without granting +30s of free spoofed elapsed time.
+		maxPlausibleMs := (serverElapsedSec + 2) * 1000
 		if meta.ElapsedMs > maxPlausibleMs {
 			return errors.New("inconsistent interaction timing")
 		}
@@ -692,12 +693,20 @@ func (a *App) handlePowVerify(w http.ResponseWriter, r *http.Request, state *Mat
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "method_not_allowed"})
 		return
 	}
-	if a.rateLimiter != nil && clientIP.IsValid() && a.rateLimiter.Exceeds("__pow_verify__", clientIP, powVerifyRateLimitMax, powVerifyRateLimitWindow, nowUnix) {
-		w.Header().Set("Retry-After", strconv.Itoa(powVerifyRateLimitWindow))
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "too_many_requests"})
-		return
+	if a.rateLimiter != nil && clientIP.IsValid() {
+		u := clientIP.Unmap().WithZone("")
+		v648Exceeded := false
+		if u.Is6() {
+			ip48 := netip.PrefixFrom(u, 48).Masked().Addr()
+			v648Exceeded = a.rateLimiter.Exceeds("__pow_verify_v6_48__", ip48, powVerifyRateLimitV648Max, powVerifyRateLimitWindow, nowUnix)
+		}
+		if v648Exceeded || a.rateLimiter.Exceeds("__pow_verify__", u, powVerifyRateLimitMax, powVerifyRateLimitWindow, nowUnix) {
+			w.Header().Set("Retry-After", strconv.Itoa(powVerifyRateLimitWindow))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "too_many_requests"})
+			return
+		}
 	}
 
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxPowVerifyBodyBytes+1))

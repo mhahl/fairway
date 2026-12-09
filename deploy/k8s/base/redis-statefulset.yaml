@@ -21,6 +21,8 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -28,22 +30,19 @@ spec:
           image: docker.io/library/redis:8-alpine
           imagePullPolicy: IfNotPresent
           command:
-            - redis-server
-          args:
-            - --appendonly
-            - "yes"
-            - --appendfsync
-            - everysec
-            - --dir
-            - /data
-            - --maxmemory
-            - 256mb
-            - --maxmemory-policy
-            - volatile-lru
-            - --save
-            - ""
-            - --requirepass
-            - $(FAIRWAY_REDIS_PASSWORD)
+            - sh
+            - -ec
+            - |
+              umask 077
+              ESCAPED_PW="$(printf '%s' "$FAIRWAY_REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+              printf 'requirepass "%s"\n' "$ESCAPED_PW" > /tmp/redis-auth.conf
+              exec redis-server /tmp/redis-auth.conf \
+                --appendonly yes \
+                --appendfsync everysec \
+                --dir /data \
+                --maxmemory 256mb \
+                --maxmemory-policy volatile-lru \
+                --save ""
           ports:
             - name: redis
               containerPort: 6379

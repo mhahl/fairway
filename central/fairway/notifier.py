@@ -2,16 +2,21 @@
 
 from email.message import EmailMessage
 import html
+import ipaddress
 import logging
+import os
 import queue
 import re
 import secrets
 import smtplib
+import socket
 import ssl
 import threading
 import time
 
 import requests
+
+from .feeds import _is_disallowed_feed_ip, allow_private_feeds_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -237,7 +242,11 @@ class Notifier:
             return False, f"Unknown channel: {channel}"
         except Exception as exc:
             token = settings.get("telegram_bot_token", "").strip()
-            return False, _redact_telegram_secrets(str(exc), token)
+            smtp_pw = settings.get("smtp_password", "").strip()
+            msg = _redact_telegram_secrets(str(exc), token)
+            if smtp_pw and smtp_pw in msg:
+                msg = msg.replace(smtp_pw, "[REDACTED]")
+            return False, msg
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -270,6 +279,42 @@ class Notifier:
                 )
 
     @staticmethod
+    def _validate_smtp_target(host: str, port: int) -> None:
+        allow_private = (
+            os.environ.get("FAIRWAY_ALLOW_PRIVATE_SMTP", "").strip().lower()
+            in ("1", "true", "yes")
+            or allow_private_feeds_enabled()
+        )
+        if allow_private:
+            return
+        try:
+            literal_ip = ipaddress.ip_address(host.split("%", 1)[0])
+        except ValueError:
+            literal_ip = None
+        if literal_ip is not None:
+            if _is_disallowed_feed_ip(literal_ip):
+                raise ValueError(
+                    f"SMTP host {host!r} is a disallowed non-public IP address "
+                    "(set FAIRWAY_ALLOW_PRIVATE_SMTP=true to allow internal relays)"
+                )
+            return
+        try:
+            addrinfo = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ValueError(f"Could not resolve SMTP host {host!r}: {exc}") from exc
+        for _, _, _, _, sockaddr in addrinfo:
+            raw_ip = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                addr = ipaddress.ip_address(raw_ip)
+            except ValueError:
+                continue
+            if _is_disallowed_feed_ip(addr):
+                raise ValueError(
+                    f"SMTP host {host!r} resolves to disallowed non-public IP ({addr}) "
+                    "(set FAIRWAY_ALLOW_PRIVATE_SMTP=true to allow internal relays)"
+                )
+
+    @staticmethod
     def _send_smtp(settings: dict[str, str], subject: str, body: str) -> None:
         host = _sanitize_header(settings.get("smtp_host", ""))
         port = _parse_smtp_port(settings.get("smtp_port", "587"), default=587)
@@ -287,6 +332,8 @@ class Notifier:
 
         if not host or not to_addrs:
             raise ValueError("SMTP host and recipient addresses are required")
+
+        Notifier._validate_smtp_target(host, port)
 
         msg = EmailMessage()
         msg["Subject"] = _sanitize_header(subject)

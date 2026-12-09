@@ -7,7 +7,7 @@ import secrets
 import time
 from typing import Any
 
-from sqlalchemy import select, text, update
+from sqlalchemy import case, select, text, update
 
 from .db import scalar_max
 from .models import Alert, Decision, OffenseHistory
@@ -19,9 +19,11 @@ STATIC_ASSET_RE = re.compile(
 
 MAX_DECISION_DURATION_SEC = 604800  # 7 days
 OFFENSE_WINDOW_SEC = 86400  # 24 hours
+PROPAGATION_GRACE_SEC = 60  # Multi-node sync propagation dedup grace window
 SUBNET_WINDOW_SEC = 600  # 10 minutes
 SUBNET_THRESHOLD = 5
 SUBNET_BAN_DURATION_SEC = 7200  # 2 hours
+MAX_DISTINCT_WINDOW_CARDINALITY = 2000
 
 # Atomic ZSET sliding window for count-based rules and non-distinct scenarios.
 # Returns {triggered (0|1), count, recent_members}.
@@ -58,7 +60,14 @@ local path = ARGV[5]
 local sample_url = ARGV[6]
 local ref_id = ARGV[7]
 
-redis.call('ZREMRANGEBYSCORE', zkey, '-inf', '(' .. tostring(cutoff))
+local expired = redis.call('ZRANGEBYSCORE', zkey, '-inf', '(' .. tostring(cutoff))
+if #expired > 0 then
+    redis.call('ZREMRANGEBYSCORE', zkey, '-inf', '(' .. tostring(cutoff))
+    for i = 1, #expired, 128 do
+        local j = math.min(i + 127, #expired)
+        redis.call('HDEL', hkey, unpack(expired, i, j))
+    end
+end
 
 local sep_char = string.char(31)
 local existing_score = redis.call('ZSCORE', zkey, path)
@@ -80,8 +89,19 @@ redis.call('ZADD', zkey, ts, path)
 redis.call('HSET', hkey, path, tostring(hits) .. sep_char .. sample_url .. sep_char .. ref_id)
 
 local count = redis.call('ZCARD', zkey)
+if count > 2000 then
+    local overflow = redis.call('ZRANGE', zkey, 0, count - 2001)
+    if #overflow > 0 then
+        redis.call('ZREMRANGEBYRANK', zkey, 0, count - 2001)
+        for i = 1, #overflow, 128 do
+            local j = math.min(i + 127, #overflow)
+            redis.call('HDEL', hkey, unpack(overflow, i, j))
+        end
+    end
+    count = redis.call('ZCARD', zkey)
+end
 if count >= threshold then
-    local paths = redis.call('ZRANGE', zkey, 0, -1)
+    local paths = redis.call('ZRANGE', zkey, -50, -1)
     local metas = {}
     for i = 1, #paths do
         local m = redis.call('HGET', hkey, paths[i])
@@ -535,7 +555,8 @@ class BehavioralEngine:
                 group_key, target_val, target_scope = group_info
 
                 cooldown_sec = int(sc.get("cooldown_sec") or 0)
-                if cooldown_sec > 0 and self._is_cooldown_active(sc["id"], target_val):
+                cooldown_key = group_key if str(sc.get("group_by") or "ip").strip().lower() == "asn" else target_val
+                if cooldown_sec > 0 and self._is_cooldown_active(sc["id"], cooldown_key):
                     continue
 
                 win_sec = max(1, int(sc["window_sec"]))
@@ -622,7 +643,7 @@ class BehavioralEngine:
 
                 if triggered:
                     if cooldown_sec > 0:
-                        self._set_cooldown(sc["id"], target_val, cooldown_sec)
+                        self._set_cooldown(sc["id"], cooldown_key, cooldown_sec)
                     sc_action = sc.get("action") or "ban"
                     if sc["dry_run"] or sc_action == "log_only":
                         self._record_dry_run_alert(
@@ -641,12 +662,14 @@ class BehavioralEngine:
                     else:
                         if sc_action not in ("ban", "challenge"):
                             sc_action = "ban"
+                        sc_chal_diff = int(sc.get("challenge_difficulty") or 0) if sc_action == "challenge" else 0
                         self._trigger_decision(
                             ip=target_val,
                             scenario=sc["id"],
                             reason=sc["name"],
                             source="scenario",
                             decision_action=sc_action,
+                            challenge_difficulty=sc_chal_diff,
                             target_scope=target_scope,
                             base_duration=int(sc["ban_duration_sec"]),
                             node_name=node_name,
@@ -885,6 +908,7 @@ class BehavioralEngine:
         reason: str,
         source: str,
         decision_action: str = "ban",
+        challenge_difficulty: int = 0,
         target_scope: str = "ip",
         base_duration: int,
         node_name: str,
@@ -900,6 +924,7 @@ class BehavioralEngine:
             self._db.get_setting("subnet_escalation_enabled", "false").lower() == "true"
         )
         country, asn_org = ("", "") if target_scope == "cidr" else self._lookup_geo(ip)
+        chal_diff = max(0, min(8, int(challenge_difficulty or 0))) if decision_action == "challenge" else 0
 
         offense_count = 1
         final_duration = base_duration
@@ -915,14 +940,33 @@ class BehavioralEngine:
                 exp = int(existing.expires_at)
                 is_active = exp == 0 or exp > now
                 existing_action = existing.action or "ban"
+                existing_diff = int(getattr(existing, "challenge_difficulty", 0) or 0)
+                existing_created = int(existing.created_at or 0)
                 target_exp = 0 if base_duration == 0 else (now + base_duration)
 
+                # Account for multi-node sync propagation delay: if an identical-action decision
+                # was created within PROPAGATION_GRACE_SEC and covers the base duration (minus grace),
+                # merge instead of escalating offense_count to 2 on the first offense.
+                same_action_covered = (
+                    existing_action == decision_action
+                    and (existing_action != "challenge" or existing_diff >= chal_diff)
+                    and (
+                        exp == 0
+                        or (
+                            target_exp != 0
+                            and (
+                                exp >= target_exp
+                                or (
+                                    now - existing_created <= PROPAGATION_GRACE_SEC
+                                    and exp >= target_exp - PROPAGATION_GRACE_SEC
+                                )
+                            )
+                        )
+                    )
+                )
                 same_or_stronger = is_active and (
                     (existing_action == "ban" and decision_action == "challenge")
-                    or (
-                        existing_action == decision_action
-                        and (exp == 0 or (target_exp != 0 and exp >= target_exp))
-                    )
+                    or same_action_covered
                 )
                 if same_or_stronger:
                     recent = session.scalar(
@@ -981,6 +1025,7 @@ class BehavioralEngine:
                 target=ip,
                 scope=target_scope,
                 action=decision_action,
+                challenge_difficulty=chal_diff,
                 reason=reason,
                 scenario=scenario,
                 source=source,
@@ -996,6 +1041,7 @@ class BehavioralEngine:
                     set_={
                         "scope": target_scope,
                         "action": dec_stmt.excluded.action,
+                        "challenge_difficulty": dec_stmt.excluded.challenge_difficulty,
                         "reason": dec_stmt.excluded.reason,
                         "scenario": dec_stmt.excluded.scenario,
                         "source": dec_stmt.excluded.source,
@@ -1077,10 +1123,15 @@ class BehavioralEngine:
         distinct_count = int(res[1])
         expires_at = now + SUBNET_BAN_DURATION_SEC
         with self._db.fairway_tx() as session:
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"fairway_dec:{cidr_str}"},
+            )
             sub_stmt = self._db.upsert(Decision).values(
                 target=cidr_str,
                 scope="cidr",
                 action="ban",
+                challenge_difficulty=0,
                 reason=f"Subnet escalation ({distinct_count} banned hosts in {cidr_str})",
                 scenario="subnet_escalation",
                 source="scenario",
@@ -1094,8 +1145,12 @@ class BehavioralEngine:
                 sub_stmt.on_conflict_do_update(
                     index_elements=[Decision.target],
                     set_={
-                        "expires_at": scalar_max(
-                            Decision.expires_at, sub_stmt.excluded.expires_at
+                        "action": "ban",
+                        "expires_at": case(
+                            (Decision.expires_at == 0, 0),
+                            else_=scalar_max(
+                                Decision.expires_at, sub_stmt.excluded.expires_at
+                            ),
                         ),
                         "created_at": sub_stmt.excluded.created_at,
                     },

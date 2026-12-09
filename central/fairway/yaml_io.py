@@ -6,9 +6,14 @@ import json
 import logging
 import os
 import re
+try:
+    import re._parser as _re_parser  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    import sre_parse as _re_parser  # type: ignore[no-redef]
 import secrets
 import time
 from typing import Any
+import urllib.parse
 
 from sqlalchemy import case, delete, or_, select, text
 import yaml
@@ -16,9 +21,11 @@ import yaml
 logger = logging.getLogger(__name__)
 
 from .cache import CF_AUTO_NOTE
+from .config import allow_private_feeds_enabled
 from .feeds import (
     VALID_FEED_FORMATS,
     VALID_FEED_KINDS,
+    _is_disallowed_feed_ip,
     _url_origin,
     parse_auth_header,
     parse_geo_tokens,
@@ -303,9 +310,145 @@ def _split_seed_paths(seed_path: str) -> list[str]:
     return [seg.strip() for seg in str(seed_path).split(":") if seg.strip()]
 
 
+MAX_REGEX_PATTERN_LEN = 2048
+MAX_YAML_ALIASES = 100
+MAX_YAML_DEPTH = 32
+
+
+class _BoundedSafeLoader(yaml.SafeLoader):
+    """YAML SafeLoader that defends against Billion Laughs alias bombs and excessive nesting."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._alias_count = 0
+        self._depth = 0
+
+    def compose_node(self, parent, index):
+        self._depth += 1
+        if self._depth > MAX_YAML_DEPTH:
+            raise ValueError(f"YAML nesting depth exceeds limit ({MAX_YAML_DEPTH})")
+        try:
+            if self.check_event(yaml.AliasEvent):
+                self._alias_count += 1
+                if self._alias_count > MAX_YAML_ALIASES:
+                    raise ValueError(
+                        f"YAML alias expansion limit exceeded (max {MAX_YAML_ALIASES})"
+                    )
+            return super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+
+
+def _safe_load_all_bounded(yaml_text: str) -> list[Any]:
+    return list(yaml.load_all(yaml_text, Loader=_BoundedSafeLoader))
+
+
+def _subpattern_has_unbounded_any(seq: Any) -> bool:
+    for op, av in seq:
+        op_name = str(op)
+        if op_name == "ANY":
+            return True
+        if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
+            if _subpattern_has_unbounded_any(av[2]):
+                return True
+        elif op_name == "SUBPATTERN":
+            if _subpattern_has_unbounded_any(av[3]):
+                return True
+        elif op_name == "BRANCH":
+            if any(_subpattern_has_unbounded_any(b) for b in av[1]):
+                return True
+    return False
+
+
+def _seq_has_disjoint_literal_delimiter(seq: Any) -> bool:
+    """Return True if seq starts with a fixed non-empty literal separator (e.g. `,` in `(?:,\\s*\\d*-\\d*){10,}`)
+    and does not contain `.` (ANY) inside an inner repeat, preventing cross-iteration ambiguity."""
+    if len(seq) < 2:
+        return False
+    first_op, first_av = seq[0]
+    if str(first_op) != "LITERAL":
+        return False
+    if _subpattern_has_unbounded_any(seq[1:]):
+        return False
+    sep_char = chr(int(first_av))
+    # Verify no inner repeat can match sep_char
+    for op, av in seq[1:]:
+        op_name = str(op)
+        if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
+            sub_items = list(av[2])
+            if len(sub_items) != 1:
+                return False
+            so, sa = sub_items[0]
+            so_name = str(so)
+            if so_name == "IN":
+                if any(str(io) == "NEGATE" for io, _ in sa):
+                    return False
+                for io, ia in sa:
+                    io_name = str(io)
+                    if io_name == "LITERAL" and chr(int(ia)) == sep_char:
+                        return False
+                    if io_name == "RANGE" and ia[0] <= ord(sep_char) <= ia[1]:
+                        return False
+                    if io_name == "CATEGORY":
+                        cat = str(ia)
+                        if "NOT_" in cat:
+                            return False
+                        if "DIGIT" in cat and sep_char.isdigit():
+                            return False
+                        if "SPACE" in cat and sep_char.isspace():
+                            return False
+                        if "WORD" in cat and (sep_char.isalnum() or sep_char == "_"):
+                            return False
+            elif so_name == "LITERAL":
+                if chr(int(sa)) == sep_char:
+                    return False
+            else:
+                return False
+    return True
+
+
+def _check_regex_redos_ast(parsed: Any, *, in_repeat: bool = False) -> None:
+    """Reject nested or overlapping quantifiers that trigger catastrophic backtracking in Python's re."""
+    for op, av in parsed:
+        op_name = str(op)
+        if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
+            _min_r, max_r, sub = av
+            is_unbounded_or_multi = (max_r == _re_parser.MAXREPEAT) or (int(max_r) > 1)
+            if in_repeat and is_unbounded_or_multi:
+                raise ValueError(
+                    "Regex pattern contains nested quantifiers susceptible to catastrophic backtracking (ReDoS)"
+                )
+            sub_list = list(sub)
+            seq_to_check = (
+                list(sub_list[0][1][3])
+                if len(sub_list) == 1 and str(sub_list[0][0]) == "SUBPATTERN"
+                else sub_list
+            )
+            # Allow linear delimiter-separated groups like `(?:,\s*\d*-\d*){10,}` where a leading literal
+            # delimiter cannot be matched by any inner quantifier.
+            if is_unbounded_or_multi and _seq_has_disjoint_literal_delimiter(seq_to_check):
+                continue
+            _check_regex_redos_ast(sub, in_repeat=in_repeat or is_unbounded_or_multi)
+        elif op_name == "SUBPATTERN":
+            _check_regex_redos_ast(av[3], in_repeat=in_repeat)
+        elif op_name == "BRANCH":
+            for branch in av[1]:
+                _check_regex_redos_ast(branch, in_repeat=in_repeat)
+
+
 def validate_re2_regex(pattern: str) -> None:
-    """Validate regex syntax and reject Python/PCRE features unsupported by Go's RE2 engine."""
+    """Validate regex syntax, reject PCRE features unsupported by Go RE2, and guard against ReDoS."""
+    if len(pattern) > MAX_REGEX_PATTERN_LEN:
+        raise ValueError(
+            f"Regex pattern exceeds maximum length ({MAX_REGEX_PATTERN_LEN} chars)"
+        )
     re.compile(pattern)
+    try:
+        parsed_ast = _re_parser.parse(pattern)
+    except Exception:
+        parsed_ast = None
+    if parsed_ast is not None:
+        _check_regex_redos_ast(parsed_ast)
 
     i = 0
     n = len(pattern)
@@ -671,7 +814,7 @@ def _merge_docs_to_internal(docs: list[Any]) -> dict[str, Any]:
 
 def load_and_validate_yaml(yaml_text: str) -> dict[str, Any]:
     """Parse single- or multi-document YAML (CRD or legacy v1) and validate all fields."""
-    docs = list(yaml.safe_load_all(yaml_text))
+    docs = _safe_load_all_bounded(yaml_text)
     merged = _merge_docs_to_internal(docs)
     return _validate_data(merged)
 
@@ -698,8 +841,18 @@ def _validate_data(data: Any) -> dict:
             raise ValueError(f"Invalid blocklist format: {fmt}")
         url_val = str(bl["url"]).strip()
         if kind == "http":
-            if not url_val.startswith(("http://", "https://")):
-                raise ValueError(f"Blocklist {bl.get('id')} URL must start with http:// or https://")
+            parsed_url = urllib.parse.urlparse(url_val)
+            if (parsed_url.scheme or "").lower() not in ("http", "https") or not parsed_url.hostname:
+                raise ValueError(f"Blocklist {bl.get('id')} URL must start with http:// or https:// and include a hostname")
+            if not allow_private_feeds_enabled():
+                try:
+                    lit_ip = ipaddress.ip_address(parsed_url.hostname.split("%", 1)[0])
+                except ValueError:
+                    lit_ip = None
+                if lit_ip is not None and _is_disallowed_feed_ip(lit_ip):
+                    raise ValueError(
+                        f"Blocklist {bl.get('id')} URL targets disallowed non-public IP ({lit_ip})"
+                    )
         else:
             parse_geo_tokens(kind, url_val)
         auth_hdr = str(bl.get("auth_header", "")).strip()
@@ -1922,7 +2075,7 @@ def upsert_url_rule_from_yaml(
     cache=None,
 ) -> list[str]:
     """Parse, validate, and upsert one or more URL rules from CRD or flat YAML."""
-    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    docs = [d for d in _safe_load_all_bounded(yaml_text) if d is not None]
     if not docs:
         raise ValueError("YAML must be a FairwayURLRule CRD, URL rule mapping, or list")
 
@@ -1976,7 +2129,7 @@ def upsert_scenario_from_yaml(
     cache=None,
 ) -> list[str]:
     """Parse, validate, and upsert one or more behavioral scenarios from CRD or flat YAML."""
-    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    docs = [d for d in _safe_load_all_bounded(yaml_text) if d is not None]
     if not docs:
         raise ValueError("YAML must be a FairwayScenario CRD, scenario mapping, or list")
 
@@ -2030,7 +2183,7 @@ def upsert_blocklist_from_yaml(
     cache=None,
 ) -> list[tuple[str, str]]:
     """Parse, validate, and upsert one or more blocklists from YAML."""
-    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    docs = [d for d in _safe_load_all_bounded(yaml_text) if d is not None]
     if not docs:
         raise ValueError("YAML must be a blocklist mapping or a blocklists list")
 
@@ -2083,7 +2236,7 @@ def upsert_pow_policy_from_yaml(
     cache=None,
 ) -> list[str]:
     """Parse, validate, and upsert one or more Compute Challenge policies from YAML."""
-    docs = [d for d in yaml.safe_load_all(yaml_text) if d is not None]
+    docs = [d for d in _safe_load_all_bounded(yaml_text) if d is not None]
     if not docs:
         raise ValueError("YAML must be a PoW policy mapping or a pow_policies list")
 

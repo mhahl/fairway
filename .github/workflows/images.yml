@@ -54,8 +54,8 @@ jobs:
 
           CENTRAL=false
           CADDY=false
-          if echo "$CHANGED" | grep -q '^central/'; then CENTRAL=true; fi
-          if echo "$CHANGED" | grep -q '^caddy/'; then CADDY=true; fi
+          if echo "$CHANGED" | grep -Eq '^(central/|deploy/|\.github/workflows/images\.yml$)'; then CENTRAL=true; fi
+          if echo "$CHANGED" | grep -Eq '^(caddy/|\.github/workflows/images\.yml$)'; then CADDY=true; fi
 
           echo "central=$CENTRAL" >> "$GITHUB_OUTPUT"
           echo "caddy=$CADDY" >> "$GITHUB_OUTPUT"

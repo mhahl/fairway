@@ -33,7 +33,7 @@ spec:
           containers:
             - name: maintenance
               image: ghcr.io/mhahl/fairway-central:latest
-              imagePullPolicy: Always
+              imagePullPolicy: IfNotPresent
               command:
                 - python3
                 - -m
@@ -114,7 +114,7 @@ spec:
           containers:
             - name: feeds
               image: ghcr.io/mhahl/fairway-central:latest
-              imagePullPolicy: Always
+              imagePullPolicy: IfNotPresent
               command:
                 - python3
                 - -m
@@ -195,7 +195,7 @@ spec:
           containers:
             - name: prune
               image: ghcr.io/mhahl/fairway-central:latest
-              imagePullPolicy: Always
+              imagePullPolicy: IfNotPresent
               command:
                 - python3
                 - -m
@@ -276,7 +276,7 @@ spec:
           containers:
             - name: cloudflare
               image: ghcr.io/mhahl/fairway-central:latest
-              imagePullPolicy: Always
+              imagePullPolicy: IfNotPresent
               command:
                 - python3
                 - -m
@@ -357,7 +357,7 @@ spec:
           containers:
             - name: geoip
               image: ghcr.io/mhahl/fairway-central:latest
-              imagePullPolicy: Always
+              imagePullPolicy: IfNotPresent
               command:
                 - python3
                 - -m

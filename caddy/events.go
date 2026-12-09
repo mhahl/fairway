@@ -217,8 +217,9 @@ func (a *App) runFlusher(ctx context.Context) {
 	}
 
 	for {
-		// Always give priority security events first crack before reading routine allow logs.
-		if a.priorityEventsCh != nil {
+		// Always give priority security events first crack before reading routine allow logs,
+		// unless the context is already canceled (in which case jump straight to shutdown drain).
+		if a.priorityEventsCh != nil && ctx.Err() == nil {
 			select {
 			case ev := <-a.priorityEventsCh:
 				batch = append(batch, ev)

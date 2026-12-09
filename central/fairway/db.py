@@ -309,13 +309,25 @@ class DatabaseManager:
             self._ensure_column(
                 conn, "scenarios", "expires_at", "BIGINT NOT NULL DEFAULT 0"
             )
+            self._ensure_column(
+                conn, "decisions", "challenge_difficulty", "INTEGER NOT NULL DEFAULT 0"
+            )
+
+            # Ensure critical operational indexes exist on upgraded databases as well as fresh installs.
+            for idx_ddl in (
+                "CREATE INDEX IF NOT EXISTS idx_nodes_api_key_hash ON nodes (api_key_hash)",
+                "CREATE INDEX IF NOT EXISTS idx_alerts_decision_id ON alerts (decision_id)",
+                "CREATE INDEX IF NOT EXISTS idx_alerts_ip_scenario_created ON alerts (ip, scenario, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_offense_history_last_ban ON offense_history (last_ban_at)",
+            ):
+                conn.execute(text(idx_ddl))
 
             if self._shared_engine:
                 LogsBase.metadata.create_all(bind=conn)
 
             defaults = {
                 "enroll_token": initial_enroll_token or ("enr_" + secrets.token_hex(24)),
-                "auto_approve_nodes": "true",
+                "auto_approve_nodes": "false",
                 "progressive_bans": "true",
                 "subnet_escalation_enabled": "false",
                 "log_retention_days": "7",

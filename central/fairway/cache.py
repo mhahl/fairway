@@ -180,12 +180,24 @@ def _parse_cidr_interval(raw: str) -> tuple[int, int, int] | None:
             net = ipaddress.ip_network(s, strict=False)
         except ValueError:
             return None
+        if net.version == 6 and net.network_address.ipv4_mapped is not None and net.prefixlen >= 96:
+            v4_net = ipaddress.IPv4Network((net.network_address.ipv4_mapped, net.prefixlen - 96), strict=False)
+            return (4, int(v4_net.network_address), int(v4_net.broadcast_address))
         return (net.version, int(net.network_address), int(net.broadcast_address))
     if pfx == -1:
         pfx = 128
     elif pfx < 0 or pfx > 128:
         return None
     val = int.from_bytes(packed, "big")
+    # Unwrap IPv4-mapped IPv6 addresses/CIDRs (::ffff:a.b.c.d/96..128) to native IPv4 intervals.
+    if (val >> 32) == 0xFFFF and pfx >= 96:
+        v4_val = val & 0xFFFFFFFF
+        v4_host_bits = 32 - (pfx - 96)
+        if v4_host_bits == 0:
+            return (4, v4_val, v4_val)
+        v4_mask = (1 << v4_host_bits) - 1
+        v4_start = v4_val & ~v4_mask
+        return (4, v4_start, v4_start | v4_mask)
     host_bits = 128 - pfx
     if host_bits == 0:
         return (6, val, val)
@@ -843,19 +855,29 @@ class SyncCache:
                 now = int(time.time())
                 with self._db.fairway_session() as session:
                     dec_rows = session.execute(
-                        select(Decision.target, Decision.action).where(
+                        select(
+                            Decision.target,
+                            Decision.action,
+                            Decision.challenge_difficulty,
+                        ).where(
                             Decision.action.in_(("ban", "challenge")),
                             or_(Decision.expires_at == 0, Decision.expires_at > now),
                         )
                     ).all()
 
                 has_dec_v4 = has_dec_v6 = has_dec_chal_v4 = has_dec_chal_v6 = False
-                for target, dec_action in dec_rows:
+                challenge_difficulties: dict[str, int] = {}
+                for target, dec_action, dec_chal_diff in dec_rows:
                     parsed = _parse_cidr_interval(target)
                     if parsed is None:
                         continue
                     ver, start, end = parsed
                     is_challenge = dec_action == "challenge"
+                    if is_challenge and int(dec_chal_diff or 0) > 0:
+                        norm_diff = max(1, min(8, int(dec_chal_diff)))
+                        prev_d = challenge_difficulties.get(target, 0)
+                        if norm_diff > prev_d:
+                            challenge_difficulties[target] = norm_diff
                     if ver == 4:
                         if is_challenge:
                             cand_chal_v4_iv.append((start, end))
@@ -936,16 +958,22 @@ class SyncCache:
                             cidr for cidr, _ in self._geoip.cidrs_for_asns([asn])
                         ]
 
+                decisions_payload: dict[str, Any] = {
+                    "ips": ips,
+                    "cidrs": cidrs,
+                    "challenge_ips": challenge_ips,
+                    "challenge_cidrs": challenge_cidrs,
+                }
+                if challenge_difficulties:
+                    decisions_payload["challenge_difficulties"] = dict(
+                        sorted(challenge_difficulties.items())
+                    )
+
                 body_core = {
                     "trusted_proxies": trusted_proxies,
                     "cloudflare_proxies": cloudflare_proxies,
                     "allowlist": allowlist_strs,
-                    "decisions": {
-                        "ips": ips,
-                        "cidrs": cidrs,
-                        "challenge_ips": challenge_ips,
-                        "challenge_cidrs": challenge_cidrs,
-                    },
+                    "decisions": decisions_payload,
                     "url_rules": active_sync_rules,
                     "geo_cidrs": geo_cidrs,
                     "asn_cidrs": asn_cidrs,
@@ -1047,6 +1075,8 @@ class SyncCache:
             addr = ipaddress.ip_address(ip_str)
         except ValueError:
             return False
+        if addr.version == 6 and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
         self._ensure_allowlists_fresh()
         with self._state_lock:
             nets = self._allow_v4 if addr.version == 4 else self._allow_v6

@@ -189,7 +189,15 @@ func matchNodeHostList(matchers []nodeHostMatcher, host string) bool {
 	return false
 }
 
+func isSuspiciousRawPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	return strings.ContainsAny(p, "%\\\x00;") || strings.Contains(p, "..") || strings.Contains(p, "//")
+}
+
 // ShouldBypass returns true if this host or path should skip both Fairway enforcement and access logging.
+// Suspicious paths (traversal, encoding, null bytes, duplicate slashes, semicolon params) are never bypassed by path rules.
 func (rc *RuntimeNodeConfig) ShouldBypass(host, reqPath string) bool {
 	if rc == nil {
 		return false
@@ -197,15 +205,42 @@ func (rc *RuntimeNodeConfig) ShouldBypass(host, reqPath string) bool {
 	if matchNodeHostList(rc.bypassHosts, host) {
 		return true
 	}
-	return matchNodePathList(rc.bypassPaths, reqPath)
+	if isSuspiciousRawPath(reqPath) {
+		return false
+	}
+	return matchNodePathList(rc.bypassPaths, cleanURLPath(reqPath))
 }
 
-// ShouldIgnoreLog returns true if routine allow logs for this path should be suppressed.
-func (rc *RuntimeNodeConfig) ShouldIgnoreLog(reqPath string) bool {
+// ShouldBypassRequest evaluates host and path bypasses against the full HTTP request,
+// checking both RawPath and Path for traversal/encoding evasion.
+func (rc *RuntimeNodeConfig) ShouldBypassRequest(host string, r *http.Request) bool {
 	if rc == nil {
 		return false
 	}
-	return matchNodePathList(rc.ignoreLogPaths, reqPath)
+	if matchNodeHostList(rc.bypassHosts, host) {
+		return true
+	}
+	if r == nil || r.URL == nil || hasSuspiciousPathEncoding(r) {
+		return false
+	}
+	return matchNodePathList(rc.bypassPaths, canonicalCleanPath(r))
+}
+
+// ShouldIgnoreLog returns true if routine allow logs for this path should be suppressed.
+// Suspicious paths are never suppressed from access logs.
+func (rc *RuntimeNodeConfig) ShouldIgnoreLog(reqPath string) bool {
+	if rc == nil || isSuspiciousRawPath(reqPath) {
+		return false
+	}
+	return matchNodePathList(rc.ignoreLogPaths, cleanURLPath(reqPath))
+}
+
+// ShouldIgnoreLogRequest evaluates log suppression against the full HTTP request.
+func (rc *RuntimeNodeConfig) ShouldIgnoreLogRequest(r *http.Request) bool {
+	if rc == nil || r == nil || r.URL == nil || hasSuspiciousPathEncoding(r) {
+		return false
+	}
+	return matchNodePathList(rc.ignoreLogPaths, canonicalCleanPath(r))
 }
 
 func (a *App) effectiveConfig() EffectiveConfig {

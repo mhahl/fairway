@@ -320,15 +320,15 @@ func TestServeHTTPPowEndToEndAndPrecedence(t *testing.T) {
 		t.Fatalf("banned IP on verify got %d, want 403", recBanned.Code)
 	}
 
-	// 6. Browser HTML GET -> 200 interstitial -> solve -> POST verify -> cookie -> subsequent GET reaches upstream
+	// 6. Browser HTML GET -> 429 interstitial -> solve -> POST verify -> cookie -> subsequent GET reaches upstream
 	reqBrowser := httptest.NewRequest(http.MethodGet, "https://shield.example.com/dashboard?a=1", nil)
 	reqBrowser.RemoteAddr = "203.0.113.20:5555"
 	reqBrowser.Header.Set("Accept", "text/html,application/xhtml+xml")
 	reqBrowser.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
 	recBrowser := httptest.NewRecorder()
 	_ = m.ServeHTTP(recBrowser, reqBrowser, next)
-	if recBrowser.Code != http.StatusOK {
-		t.Fatalf("HTML challenge status = %d, want 200", recBrowser.Code)
+	if recBrowser.Code != http.StatusTooManyRequests {
+		t.Fatalf("HTML challenge status = %d, want 429", recBrowser.Code)
 	}
 	htmlBody := recBrowser.Body.String()
 	if !strings.Contains(htmlBody, "<noscript>") || !strings.Contains(htmlBody, "Checking browser") {
@@ -516,8 +516,8 @@ func TestPowInteractiveModeAndCookieStepUp(t *testing.T) {
 	if err := m.ServeHTTP(recInter, reqAutoCookie, next); err != nil {
 		t.Fatalf("ServeHTTP err: %v", err)
 	}
-	if recInter.Code != http.StatusOK || strings.Contains(recInter.Body.String(), "STRICT_OK") {
-		t.Fatalf("expected interactive interstitial step-up, got %d %q", recInter.Code, recInter.Body.String())
+	if recInter.Code != http.StatusTooManyRequests || strings.Contains(recInter.Body.String(), "STRICT_OK") {
+		t.Fatalf("expected interactive interstitial step-up (429), got %d %q", recInter.Code, recInter.Body.String())
 	}
 	htmlBody := recInter.Body.String()
 	if !strings.Contains(htmlBody, `id="fw-verify-btn"`) || !strings.Contains(htmlBody, `"interactive":true`) {

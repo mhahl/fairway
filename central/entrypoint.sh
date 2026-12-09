@@ -50,18 +50,19 @@ fi
 
 PROXY_PID=""
 EMAILS_FILE=""
+CLEANED_UP=0
 
 cleanup() {
+  if [ "$CLEANED_UP" -eq 1 ]; then
+    return
+  fi
+  CLEANED_UP=1
   if [ -n "$PROXY_PID" ]; then
     kill -TERM "$PROXY_PID" 2>/dev/null || true
-  fi
-  if [ -n "${GUNICORN_PID:-}" ]; then
-    kill -TERM "$GUNICORN_PID" 2>/dev/null || true
-  fi
-  if [ -n "$PROXY_PID" ]; then
     wait "$PROXY_PID" 2>/dev/null || true
   fi
   if [ -n "${GUNICORN_PID:-}" ]; then
+    kill -TERM "$GUNICORN_PID" 2>/dev/null || true
     wait "$GUNICORN_PID" 2>/dev/null || true
   fi
   if [ -n "$EMAILS_FILE" ]; then
@@ -79,9 +80,9 @@ gunicorn \
   "fairway.app:create_app()" &
 GUNICORN_PID=$!
 
-# Wait briefly for Gunicorn socket before opening oauth2-proxy
+# Wait for Gunicorn socket before opening oauth2-proxy (up to 30s to tolerate CPU throttling)
 GUNICORN_READY=false
-for _ in $(seq 1 30); do
+for _ in $(seq 1 150); do
   if ! kill -0 "$GUNICORN_PID" 2>/dev/null; then
     echo "[fairway-central] ERROR: Gunicorn exited prematurely during startup" >&2
     wait "$GUNICORN_PID" || true

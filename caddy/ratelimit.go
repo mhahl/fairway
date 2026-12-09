@@ -114,6 +114,7 @@ func (l *edgeRateLimiter) Exceeds(ruleID string, ip netip.Addr, limit, windowSec
 			e.windowSec = win
 			e.count = 1
 		} else {
+			e.windowSec = win
 			e.count++
 		}
 		return e.count > limit

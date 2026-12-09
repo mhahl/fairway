@@ -34,6 +34,9 @@ class Node(FairwayBase):
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+Index("idx_nodes_api_key_hash", Node.api_key_hash)
+
+
 class Decision(FairwayBase):
     __tablename__ = "decisions"
 
@@ -41,6 +44,7 @@ class Decision(FairwayBase):
     target: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     scope: Mapped[str] = mapped_column(Text, nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     scenario: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     source: Mapped[str] = mapped_column(Text, nullable=False)
@@ -77,6 +81,8 @@ class Alert(FairwayBase):
 
 Index("idx_alerts_created", Alert.created_at.desc())
 Index("idx_alerts_ip", Alert.ip)
+Index("idx_alerts_decision_id", Alert.decision_id)
+Index("idx_alerts_ip_scenario_created", Alert.ip, Alert.scenario, Alert.created_at.desc())
 
 
 class Blocklist(FairwayBase):
@@ -205,6 +211,9 @@ class OffenseHistory(FairwayBase):
     ip: Mapped[str] = mapped_column(Text, primary_key=True)
     offense_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     last_ban_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+Index("idx_offense_history_last_ban", OffenseHistory.last_ban_at)
 
 
 class PowPolicy(FairwayBase):

@@ -48,6 +48,7 @@ def _close_replica(app) -> None:
 def ha_replicas(clean_backend):
     """Two independent Flask app replicas sharing one PostgreSQL DB and one Redis instance."""
     pod_a = _make_replica(clean_backend)
+    pod_a.extensions["fairway"]["db"].set_setting("auto_approve_nodes", "true")
     pod_b = _make_replica(clean_backend)
     try:
         yield pod_a, pod_b

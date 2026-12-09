@@ -72,15 +72,26 @@ ALL_API_SCOPES: tuple[str, ...] = (
     "*",
     "read",
     "write",
+    "decisions:read",
     "decisions:write",
+    "rules:read",
     "rules:write",
+    "scenarios:read",
     "scenarios:write",
+    "blocklists:read",
     "blocklists:write",
+    "pow:read",
     "pow:write",
+    "nodes:read",
     "nodes:write",
+    "allowlists:read",
     "allowlists:write",
+    "yaml:read",
     "yaml:write",
+    "settings:read",
     "settings:write",
+    "alerts:read",
+    "logs:read",
     "tokens:admin",
 )
 VALID_API_SCOPES = frozenset(ALL_API_SCOPES)
@@ -196,7 +207,7 @@ def hash_api_token(raw_token: str) -> str:
 
 def normalize_api_scopes(raw_scopes: Any) -> list[str]:
     if raw_scopes is None:
-        return ["*"]
+        raise ValueError("At least one scope is required")
     if isinstance(raw_scopes, str):
         items = [s.strip() for s in re.split(r"[\s,]+", raw_scopes) if s.strip()]
     elif isinstance(raw_scopes, list):
@@ -204,7 +215,7 @@ def normalize_api_scopes(raw_scopes: Any) -> list[str]:
     else:
         raise ValueError("scopes must be a list of scope strings")
     if not items:
-        return ["*"]
+        raise ValueError("At least one scope is required")
     unknown = [s for s in items if s not in VALID_API_SCOPES]
     if unknown:
         raise ValueError(f"Unknown scope(s): {', '.join(sorted(set(unknown)))}")
@@ -217,7 +228,7 @@ def token_has_scope(scopes: list[str], required: str) -> bool:
     if "*" in scopes:
         return True
     if required == "read":
-        return bool(scopes)
+        return "read" in scopes or "write" in scopes
     if required.endswith(":read"):
         res = required.split(":", 1)[0]
         return (
@@ -1285,10 +1296,12 @@ def api_test_rules():
     host = str(body.get("host") or "app.example.com").strip().lower()
     raw_url = str(body.get("url") or "/").strip() or "/"
     ua = str(body.get("ua") or "Mozilla/5.0").strip()
+    raw_headers = body.get("headers")
+    if raw_headers is not None and not isinstance(raw_headers, dict):
+        return _err("validation_error", "headers must be a JSON object", 400)
     headers = {
         str(k).strip().lower(): str(v)
-        for k, v in (body.get("headers") or {}).items()
-        if isinstance(body.get("headers"), dict)
+        for k, v in (raw_headers or {}).items()
     }
     raw_path, raw_query = raw_url.split("?", 1) if "?" in raw_url else (raw_url, "")
     if not raw_path.startswith("/"):
@@ -1547,7 +1560,12 @@ def api_create_blocklist():
     feed_id = created[0][0]
     if sync_now:
         refresh_blocklist(
-            ctx["db"], feed_id, cache=ctx["cache"], geoip=ctx.get("geoip"), force=True
+            ctx["db"],
+            ctx["cache"],
+            feed_id,
+            notifier=ctx.get("notifier"),
+            geoip=ctx.get("geoip"),
+            force=True,
         )
     with ctx["db"].fairway_session() as session:
         row = session.get(Blocklist, feed_id)
@@ -1587,7 +1605,12 @@ def api_update_blocklist(feed_id: str):
         return _err("validation_error", str(exc), 400)
     if bool(body.get("sync_now")):
         refresh_blocklist(
-            ctx["db"], feed_id, cache=ctx["cache"], geoip=ctx.get("geoip"), force=True
+            ctx["db"],
+            ctx["cache"],
+            feed_id,
+            notifier=ctx.get("notifier"),
+            geoip=ctx.get("geoip"),
+            force=True,
         )
     with ctx["db"].fairway_session() as session:
         row = session.get(Blocklist, feed_id)
@@ -1614,7 +1637,12 @@ def api_sync_blocklist(feed_id: str):
         if session.get(Blocklist, feed_id) is None:
             return _err("not_found", f"Blocklist '{feed_id}' not found", 404)
     ok, msg = refresh_blocklist(
-        ctx["db"], feed_id, cache=ctx["cache"], geoip=ctx.get("geoip"), force=True
+        ctx["db"],
+        ctx["cache"],
+        feed_id,
+        notifier=ctx.get("notifier"),
+        geoip=ctx.get("geoip"),
+        force=True,
     )
     with ctx["db"].fairway_session() as session:
         row = session.get(Blocklist, feed_id)
@@ -1637,8 +1665,9 @@ def api_sync_all_blocklists():
                 fid: pool.submit(
                     refresh_blocklist,
                     ctx["db"],
+                    ctx["cache"],
                     fid,
-                    cache=ctx["cache"],
+                    notifier=ctx.get("notifier"),
                     geoip=ctx.get("geoip"),
                     force=True,
                 )
@@ -1651,7 +1680,7 @@ def api_sync_all_blocklists():
 
 
 @mgmt_api_bp.post("/blocklists/preview")
-@require_api_token("blocklists:read")
+@require_api_token("blocklists:write")
 def api_preview_blocklist():
     body = _json_body()
     if body is None:
@@ -2251,10 +2280,27 @@ def api_create_token():
     expires_in_days = body.get("expires_in_days")
     expires_at = body.get("expires_at")
     try:
+        requested_scopes = normalize_api_scopes(body.get("scopes"))
+    except ValueError as exc:
+        return _err("validation_error", str(exc), 400)
+
+    caller_scopes = list(g.api_token.get("scopes") or [])
+    if "*" not in caller_scopes:
+        unauthorized = [
+            s for s in requested_scopes if s == "*" or not token_has_scope(caller_scopes, s)
+        ]
+        if unauthorized:
+            return _err(
+                "forbidden",
+                f"Caller token cannot grant scope(s) it does not hold: {', '.join(unauthorized)}",
+                403,
+            )
+
+    try:
         tok_meta, raw_token = create_api_token(
             _ctx()["db"],
             name=str(body.get("name") or ""),
-            scopes=body.get("scopes"),
+            scopes=requested_scopes,
             expires_in_days=int(expires_in_days) if expires_in_days is not None else None,
             expires_at=int(expires_at) if expires_at is not None else None,
             created_by=f"token:{g.api_token['name']}",

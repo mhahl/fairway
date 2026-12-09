@@ -1,5 +1,6 @@
 """Flask application factory for stateless HA fairway-central."""
 
+import atexit
 import hmac
 import logging
 import secrets
@@ -44,6 +45,8 @@ def create_app(
         (not cfg.disable_background) if start_background is None else start_background
     )
     notifier = Notifier(db, redis_store, start_worker=should_start_bg)
+    if should_start_bg:
+        atexit.register(notifier.stop)
     engine = BehavioralEngine(db, cache, redis_store, geoip=geoip, notifier=notifier)
     heartbeats = HeartbeatTracker(redis_store)
     enroll_limiter = EnrollRateLimiter(redis_store)

@@ -137,6 +137,10 @@ def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx
         def send_message(self, msg):
             sent_calls.append((self.host, self.port, msg))
 
+    monkeypatch.setattr(
+        "fairway.notifier.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
     monkeypatch.setattr("fairway.notifier.smtplib.SMTP", FakeSMTP)
 
     settings = {
@@ -208,6 +212,10 @@ def test_notifier_smtp_tls_context_and_telegram_token_redaction(fairway_ctx, mon
         def send_message(self, msg):
             pass
 
+    monkeypatch.setattr(
+        "fairway.notifier.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
     monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
     monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
 

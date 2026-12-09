@@ -121,6 +121,9 @@ def app(clean_backend):
     cfg = Config.from_env(overrides)
     flask_app = create_app(cfg, start_background=False)
     flask_app.config["TESTING"] = True
+    # Production default is auto_approve_nodes=false; enable in test fixture so existing
+    # wire-API tests can enroll nodes concisely (dedicated tests assert the strict default).
+    flask_app.extensions["fairway"]["db"].set_setting("auto_approve_nodes", "true")
     try:
         yield flask_app
     finally:

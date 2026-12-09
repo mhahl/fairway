@@ -7,6 +7,7 @@ Usage:
 import argparse
 import json
 import logging
+import signal
 import sys
 import time
 from typing import Any
@@ -31,12 +32,12 @@ PRUNE_CHUNK_SIZE = 5000
 OFFENSE_RETENTION_SEC = 7 * 86400
 
 LOCK_TTLS = {
-    "maintenance": 55,
-    "feeds": 290,
-    "prune": 3500,
-    "cloudflare": 300,
-    "geoip": 600,
-    "sync-config": 120,
+    "maintenance": 50,
+    "feeds": 220,
+    "prune": 580,
+    "cloudflare": 110,
+    "geoip": 580,
+    "sync-config": 110,
 }
 
 
@@ -67,9 +68,11 @@ def run_maintenance(
 
         # 1. Flush Redis node heartbeats -> PostgreSQL (isolated so a flush error never halts expiry/alerts)
         flushed = 0
+        had_errors = False
         try:
             flushed = hb.flush_to_db(db)
         except Exception:
+            had_errors = True
             logger.exception("maintenance: failed to flush node heartbeats")
 
         # 2. Delete expired decisions & auto-disable expired temporary URL rules
@@ -105,6 +108,7 @@ def run_maintenance(
             if expired_rules_count > 0:
                 cache.mark_rules_dirty()
         except Exception:
+            had_errors = True
             logger.exception("maintenance: failed to expire decisions/rules")
 
         # 3. Detect offline active nodes (> 120s since last_seen, including Redis overlay)
@@ -136,9 +140,11 @@ def run_maintenance(
                     )
                 offline_count += 1
         except Exception:
+            had_errors = True
             logger.exception("maintenance: failed to detect/notify offline nodes")
 
         return {
+            "ok": not had_errors,
             "skipped": False,
             "flushed_heartbeats": flushed,
             "expired_decisions": expired_count,
@@ -223,6 +229,7 @@ def run_feeds(
                 errors[feed_id] = msg
 
         return {
+            "ok": failed == 0,
             "skipped": False,
             "geoip_bootstrapped": geoip_bootstrapped,
             "due": len(due_ids),
@@ -481,6 +488,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
     cfg = Config.from_env()
 
+    def _handle_sigterm(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
     db = DatabaseManager(
         cfg.database_url,
         logs_database_url=cfg.logs_database_url,
@@ -488,19 +499,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     redis_store = RedisStore(cfg.redis_url, prefix=cfg.redis_prefix)
     try:
-        cache = SyncCache(db, redis_store)
+        geoip = GeoIPIndex(db=db, redis_store=redis_store)
+        if args.task in ("feeds", "geoip", "sync-config"):
+            geoip.load_cached()
+        cache = SyncCache(db, redis_store, geoip=geoip)
         notifier = Notifier(db, redis_store, start_worker=False, sync=True)
 
         if args.task == "maintenance":
             res = run_maintenance(db, cache, redis_store, notifier=notifier)
         elif args.task == "feeds":
-            res = run_feeds(db, cache, redis_store, notifier=notifier, force=args.force)
+            res = run_feeds(db, cache, redis_store, geoip=geoip, notifier=notifier, force=args.force)
         elif args.task == "prune":
             res = run_prune(db, redis_store)
         elif args.task == "cloudflare":
             res = run_cloudflare(db, cache, redis_store, force=args.force)
         elif args.task == "geoip":
-            res = run_geoip(db, cache, redis_store, notifier=notifier, force=args.force)
+            res = run_geoip(db, cache, redis_store, geoip=geoip, notifier=notifier, force=args.force)
         elif args.task == "sync-config":
             res = run_sync_config(
                 db,
@@ -517,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
         try:
             redis_store.close()
         finally:

@@ -58,10 +58,16 @@ type SyncPayload struct {
 }
 
 type DecisionsPayload struct {
-	IPs            []string `json:"ips"`
-	CIDRs          []string `json:"cidrs"`
-	ChallengeIPs   []string `json:"challenge_ips,omitempty"`
-	ChallengeCIDRs []string `json:"challenge_cidrs,omitempty"`
+	IPs                   []string       `json:"ips"`
+	CIDRs                 []string       `json:"cidrs"`
+	ChallengeIPs          []string       `json:"challenge_ips,omitempty"`
+	ChallengeCIDRs        []string       `json:"challenge_cidrs,omitempty"`
+	ChallengeDifficulties map[string]int `json:"challenge_difficulties,omitempty"`
+}
+
+type cidrDifficultyEntry struct {
+	prefix     netip.Prefix
+	difficulty int
 }
 
 type hostMatcher struct {
@@ -205,8 +211,10 @@ type MatcherState struct {
 	allowlist       *bart.Lite
 	bannedIPs       map[netip.Addr]struct{}
 	bannedCIDRs     *bart.Lite
-	challengedIPs   map[netip.Addr]struct{}
-	challengedCIDRs *bart.Lite
+	challengedIPs      map[netip.Addr]struct{}
+	challengedCIDRs    *bart.Lite
+	challengedIPDiff   map[netip.Addr]int
+	challengedCIDRDiff []cidrDifficultyEntry
 	geoTries        map[string]*bart.Lite
 	asnTries        map[string]*bart.Lite
 	urlRules        []CompiledURLRule
@@ -292,6 +300,29 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 	for _, s := range p.Decisions.ChallengeCIDRs {
 		if pfx, err := parsePrefixClean(s); err == nil {
 			challengedCIDRs.Insert(pfx)
+		}
+	}
+
+	var challengedIPDiff map[netip.Addr]int
+	var challengedCIDRDiff []cidrDifficultyEntry
+	if len(p.Decisions.ChallengeDifficulties) > 0 {
+		challengedIPDiff = make(map[netip.Addr]int)
+		for target, diff := range p.Decisions.ChallengeDifficulties {
+			if diff < minPowDifficulty || diff > maxPowDifficulty {
+				continue
+			}
+			if strings.Contains(target, "/") {
+				if pfx, err := parsePrefixClean(target); err == nil {
+					challengedCIDRDiff = append(challengedCIDRDiff, cidrDifficultyEntry{
+						prefix:     pfx,
+						difficulty: diff,
+					})
+				}
+			} else if addr, err := parseAddrClean(target); err == nil {
+				if prev := challengedIPDiff[addr]; diff > prev {
+					challengedIPDiff[addr] = diff
+				}
+			}
 		}
 	}
 
@@ -520,8 +551,10 @@ func BuildMatcherStateWithLogger(p SyncPayload, logger *zap.Logger) *MatcherStat
 		allowlist:       al,
 		bannedIPs:       bannedIPs,
 		bannedCIDRs:     bannedCIDRs,
-		challengedIPs:   challengedIPs,
-		challengedCIDRs: challengedCIDRs,
+		challengedIPs:      challengedIPs,
+		challengedCIDRs:    challengedCIDRs,
+		challengedIPDiff:   challengedIPDiff,
+		challengedCIDRDiff: challengedCIDRDiff,
 		geoTries:        geoTries,
 		asnTries:        asnTries,
 		urlRules:        rules,
@@ -598,6 +631,27 @@ func (m *MatcherState) IsChallenged(ip netip.Addr) bool {
 	return false
 }
 
+// ChallengeDifficultyFor returns the highest scenario/decision-specific challenge difficulty
+// configured for ip (exact IP or matching CIDR), or 0 to use the global default difficulty.
+func (m *MatcherState) ChallengeDifficultyFor(ip netip.Addr) int {
+	if m == nil || !ip.IsValid() {
+		return 0
+	}
+	u := ip.Unmap().WithZone("")
+	best := 0
+	if m.challengedIPDiff != nil {
+		if d := m.challengedIPDiff[u]; d > best {
+			best = d
+		}
+	}
+	for _, entry := range m.challengedCIDRDiff {
+		if entry.prefix.Contains(u) && entry.difficulty > best {
+			best = entry.difficulty
+		}
+	}
+	return best
+}
+
 const maxInspectCandidateLen = 65536
 
 func capInspectLen(s string) string {
@@ -607,9 +661,20 @@ func capInspectLen(s string) string {
 	return s[:maxInspectCandidateLen]
 }
 
+// appendBoundedInspectCandidates appends s when within maxInspectCandidateLen,
+// or both its head and tail slices when oversized so payloads padded past 64 KiB
+// cannot evade WAF inspection while keeping per-rule scan work bounded.
+func appendBoundedInspectCandidates(dst []string, s string) []string {
+	if len(s) <= maxInspectCandidateLen {
+		return append(dst, s)
+	}
+	dst = append(dst, s[:maxInspectCandidateLen])
+	return append(dst, s[len(s)-maxInspectCandidateLen:])
+}
+
 // hasSuspiciousPathEncoding returns true if the raw or decoded request path contains
-// percent-encoding, backslashes, null bytes, dot-dot traversal, or duplicate slashes.
-// Such paths must never be granted exemptions (PoW exemptions or ExcludePaths).
+// percent-encoding, backslashes, null bytes, semicolon path params, dot-dot traversal, or duplicate slashes.
+// Such paths must never be granted exemptions (PoW exemptions, bypass_paths, allow rules, or ExcludePaths).
 func hasSuspiciousPathEncoding(r *http.Request) bool {
 	if r == nil || r.URL == nil {
 		return false
@@ -618,7 +683,7 @@ func hasSuspiciousPathEncoding(r *http.Request) bool {
 		if p == "" {
 			continue
 		}
-		if strings.ContainsAny(p, "%\\\x00") || strings.Contains(p, "..") || strings.Contains(p, "//") {
+		if strings.ContainsAny(p, "%\\\x00;") || strings.Contains(p, "..") || strings.Contains(p, "//") {
 			return true
 		}
 	}
@@ -759,11 +824,11 @@ func (m *MatcherState) MatchURLRule(r *http.Request) (CompiledURLRule, bool) {
 	return m.MatchURLRuleWithContext(r, netip.Addr{}, time.Now().Unix(), nil)
 }
 
-// MaxBodyBytesLimit returns the strictest positive max-body-bytes cap from active blocking
-// content_length rules when the request has an unknown Content-Length (e.g. chunked / H2 / H3).
-func (m *MatcherState) MaxBodyBytesLimit(r *http.Request, clientIP netip.Addr, nowUnix int64) int64 {
+// MaxBodyBytesLimit returns the strictest max-body-bytes cap (including 0 bytes for `> 0` / `>= 1`)
+// from active blocking content_length rules when the request has an unknown Content-Length (e.g. chunked / H2 / H3).
+func (m *MatcherState) MaxBodyBytesLimit(r *http.Request, clientIP netip.Addr, nowUnix int64) (int64, bool) {
 	if m == nil || r == nil || r.ContentLength >= 0 || len(m.urlRules) == 0 {
-		return 0
+		return 0, false
 	}
 	host := normalizeHost(r.Host)
 	var cleanIP netip.Addr
@@ -776,6 +841,7 @@ func (m *MatcherState) MaxBodyBytesLimit(r *http.Request, clientIP netip.Addr, n
 	var cleanPathReady bool
 
 	var strictest int64
+	hasLimit := false
 	for _, rule := range m.urlRules {
 		if rule.Target != "content_length" || rule.DryRun || rule.Negate || rule.MatchType == "missing" {
 			continue
@@ -841,22 +907,26 @@ func (m *MatcherState) MaxBodyBytesLimit(r *http.Request, clientIP netip.Addr, n
 		}
 		for _, chk := range rule.ContentLengthChecks {
 			var limit int64
+			valid := false
 			switch chk.op {
 			case ">":
 				if chk.value >= 0 {
 					limit = chk.value
+					valid = true
 				}
 			case ">=":
 				if chk.value > 0 {
 					limit = chk.value - 1
+					valid = true
 				}
 			}
-			if limit > 0 && (strictest == 0 || limit < strictest) {
+			if valid && (!hasLimit || limit < strictest) {
 				strictest = limit
+				hasLimit = true
 			}
 		}
 	}
-	return strictest
+	return strictest, hasLimit
 }
 
 // MatchURLRuleWithContext evaluates compiled URL/header rules with client IP, timestamp, and edge rate limiter.
@@ -934,16 +1004,30 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 		if !rule.ExcludeHosts.isEmpty() && rule.ExcludeHosts.matches(host) {
 			continue
 		}
+		isAllowRule := rule.Action == "allow"
+		if isAllowRule && isSuspiciousPath() && (len(rule.LowerIncludePaths) > 0 || rule.Target == "path" || rule.Target == "path_and_query") {
+			continue
+		}
 		if len(rule.LowerIncludePaths) > 0 {
-			incMatched := false
-			for _, lp := range getLowerPaths() {
-				if pathMatchesAnyPrefix(lp, rule.LowerIncludePaths) {
-					incMatched = true
-					break
+			if isAllowRule {
+				if !cleanPathReady {
+					cleanPathLower = strings.ToLower(canonicalCleanPath(r))
+					cleanPathReady = true
 				}
-			}
-			if !incMatched {
-				continue
+				if !pathMatchesAnyPrefix(cleanPathLower, rule.LowerIncludePaths) {
+					continue
+				}
+			} else {
+				incMatched := false
+				for _, lp := range getLowerPaths() {
+					if pathMatchesAnyPrefix(lp, rule.LowerIncludePaths) {
+						incMatched = true
+						break
+					}
+				}
+				if !incMatched {
+					continue
+				}
 			}
 		}
 		if len(rule.LowerExcludePaths) > 0 && !isSuspiciousPath() {
@@ -976,18 +1060,39 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 
 		needLower := rule.MatchType == "prefix" || rule.MatchType == "contains_ci"
 		matched := false
+		// For negated blocking rules, require ALL candidates/values to satisfy the positive
+		// condition before inverting, so traversal (/api/../admin) or duplicate headers cannot
+		// smuggle a non-matching value alongside a matching one.
+		requireAll := rule.Negate && !isAllowRule
+		matchFn := matchTargets
+		if requireAll {
+			matchFn = matchAllTargets
+		}
 
 		switch rule.Target {
 		case "path":
-			pc := getPaths()
-			if rule.MatchType == "missing" {
-				matched = len(pc) == 0 || (len(pc) == 1 && pc[0] == "")
-			} else {
-				var lt []string
-				if needLower {
-					lt = getLowerPaths()
+			if isAllowRule {
+				cp := canonicalCleanPath(r)
+				if rule.MatchType == "missing" {
+					matched = cp == ""
+				} else {
+					var lt []string
+					if needLower {
+						lt = []string{strings.ToLower(cp)}
+					}
+					matched = matchFn(rule, []string{cp}, lt)
 				}
-				matched = matchTargets(rule, pc, lt)
+			} else {
+				pc := getPaths()
+				if rule.MatchType == "missing" {
+					matched = len(pc) == 0 || (len(pc) == 1 && pc[0] == "")
+				} else {
+					var lt []string
+					if needLower {
+						lt = getLowerPaths()
+					}
+					matched = matchFn(rule, pc, lt)
+				}
 			}
 		case "query":
 			if rule.MatchType == "missing" {
@@ -1001,7 +1106,7 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 					}
 					lt = lowerQueries
 				}
-				matched = matchTargets(rule, qc, lt)
+				matched = matchFn(rule, qc, lt)
 			}
 		case "path_and_query":
 			cc := getCombined()
@@ -1015,7 +1120,7 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 					}
 					lt = lowerCombined
 				}
-				matched = matchTargets(rule, cc, lt)
+				matched = matchFn(rule, cc, lt)
 			}
 		case "user_agent":
 			if !uaReady {
@@ -1023,9 +1128,9 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 				if len(rawVals) == 0 {
 					uaTargets = []string{""}
 				} else {
-					uaTargets = make([]string, len(rawVals))
-					for i, v := range rawVals {
-						uaTargets[i] = capInspectLen(v)
+					uaTargets = make([]string, 0, len(rawVals))
+					for _, v := range rawVals {
+						uaTargets = appendBoundedInspectCandidates(uaTargets, v)
 					}
 				}
 				lowerUATargets = lowerSlice(uaTargets)
@@ -1041,18 +1146,18 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 				}
 				matched = allBlank
 			} else {
-				matched = matchTargets(rule, uaTargets, lowerUATargets)
+				matched = matchFn(rule, uaTargets, lowerUATargets)
 			}
 		case "header":
 			if rule.HeaderName == "" {
 				continue
 			}
-			vals := r.Header.Values(rule.HeaderName)
+			rawVals := r.Header.Values(rule.HeaderName)
 			if rule.MatchType == "missing" {
-				matched = len(vals) == 0
+				matched = len(rawVals) == 0
 				if !matched {
 					allBlank := true
-					for _, v := range vals {
+					for _, v := range rawVals {
 						if strings.TrimSpace(v) != "" {
 							allBlank = false
 							break
@@ -1060,12 +1165,16 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 					}
 					matched = allBlank
 				}
-			} else if len(vals) > 0 {
+			} else if len(rawVals) > 0 {
+				vals := make([]string, 0, len(rawVals))
+				for _, v := range rawVals {
+					vals = appendBoundedInspectCandidates(vals, v)
+				}
 				var lt []string
 				if needLower {
 					lt = lowerSlice(vals)
 				}
-				matched = matchTargets(rule, vals, lt)
+				matched = matchFn(rule, vals, lt)
 			}
 		case "http_version":
 			proto := r.Proto
@@ -1080,7 +1189,7 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 				if needLower {
 					lt = []string{strings.ToLower(proto)}
 				}
-				matched = matchTargets(rule, t, lt)
+				matched = matchFn(rule, t, lt)
 			}
 		case "content_length":
 			rawCL := strings.TrimSpace(r.Header.Get("Content-Length"))
@@ -1111,7 +1220,7 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 					vals := make([]string, 0, len(cookies))
 					for _, c := range cookies {
 						if c != nil {
-							vals = append(vals, capInspectLen(c.Value))
+							vals = appendBoundedInspectCandidates(vals, c.Value)
 						}
 					}
 					if len(vals) > 0 {
@@ -1119,23 +1228,30 @@ func (m *MatcherState) MatchURLRuleWithContext(r *http.Request, clientIP netip.A
 						if needLower {
 							lt = lowerSlice(vals)
 						}
-						matched = matchTargets(rule, vals, lt)
+						matched = matchFn(rule, vals, lt)
 					}
 				}
 			} else {
 				rawVals := r.Header.Values("Cookie")
 				if rule.MatchType == "missing" {
-					matched = len(rawVals) == 0
+					allBlank := true
+					for _, v := range rawVals {
+						if strings.TrimSpace(v) != "" {
+							allBlank = false
+							break
+						}
+					}
+					matched = allBlank
 				} else if len(rawVals) > 0 {
-					vals := make([]string, len(rawVals))
-					for i, v := range rawVals {
-						vals[i] = capInspectLen(v)
+					vals := make([]string, 0, len(rawVals))
+					for _, v := range rawVals {
+						vals = appendBoundedInspectCandidates(vals, v)
 					}
 					var lt []string
 					if needLower {
 						lt = lowerSlice(vals)
 					}
-					matched = matchTargets(rule, vals, lt)
+					matched = matchFn(rule, vals, lt)
 				}
 			}
 		default:
@@ -1168,42 +1284,64 @@ func lowerSlice(vals []string) []string {
 	return out
 }
 
-func matchTargets(rule CompiledURLRule, targets []string, lowerTargets []string) bool {
+func matchSingleTarget(rule CompiledURLRule, target, lowerTarget string) bool {
 	switch rule.MatchType {
 	case "prefix":
-		for _, lt := range lowerTargets {
-			for _, pat := range rule.LowerPats {
-				if strings.HasPrefix(lt, pat) {
-					return true
-				}
+		for _, pat := range rule.LowerPats {
+			if strings.HasPrefix(lowerTarget, pat) {
+				return true
 			}
 		}
 	case "contains_ci":
-		for _, lt := range lowerTargets {
-			for _, pat := range rule.LowerPats {
-				if strings.Contains(lt, pat) {
-					return true
-				}
+		for _, pat := range rule.LowerPats {
+			if strings.Contains(lowerTarget, pat) {
+				return true
 			}
 		}
 	case "exact":
-		for _, t := range targets {
-			for _, pat := range rule.Patterns {
-				if t == pat {
-					return true
-				}
+		for _, pat := range rule.Patterns {
+			if target == pat {
+				return true
 			}
 		}
 	case "regex":
-		for _, t := range targets {
-			for _, re := range rule.Regexes {
-				if re.MatchString(t) {
-					return true
-				}
+		for _, re := range rule.Regexes {
+			if re.MatchString(target) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+func matchTargets(rule CompiledURLRule, targets []string, lowerTargets []string) bool {
+	for i := range targets {
+		lt := ""
+		if i < len(lowerTargets) {
+			lt = lowerTargets[i]
+		}
+		if matchSingleTarget(rule, targets[i], lt) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchAllTargets returns true only if targets is non-empty and EVERY target matches at least one pattern.
+func matchAllTargets(rule CompiledURLRule, targets []string, lowerTargets []string) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	for i := range targets {
+		lt := ""
+		if i < len(lowerTargets) {
+			lt = lowerTargets[i]
+		}
+		if !matchSingleTarget(rule, targets[i], lt) {
+			return false
+		}
+	}
+	return true
 }
 
 func isSimpleCleanPath(p string) bool {
@@ -1243,16 +1381,24 @@ func normalizedPathCandidates(r *http.Request) []string {
 }
 
 func normalizedQueryCandidates(r *http.Request) []string {
-	rawQuery := capInspectLen(r.URL.RawQuery)
-	if rawQuery == "" {
+	if r == nil || r.URL == nil || r.URL.RawQuery == "" {
 		return []string{""}
 	}
-	if !strings.ContainsAny(rawQuery, "%+") {
-		return []string{rawQuery}
+	raw := r.URL.RawQuery
+	bounded := appendBoundedInspectCandidates(nil, raw)
+	if !strings.ContainsAny(raw, "%+") {
+		return bounded
 	}
-	q1 := decodePercentPass(rawQuery, true)
-	q2 := decodePercentPass(q1, true)
-	return uniqueNonEmpty(rawQuery, q1, q2)
+	out := make([]string, 0, len(bounded)*3)
+	for _, seg := range bounded {
+		q1 := decodePercentPass(seg, true)
+		q2 := decodePercentPass(q1, true)
+		out = append(out, uniqueNonEmpty(seg, q1, q2)...)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
 }
 
 // buildAlignedCombinedCandidates builds at most 4 aligned path?query representations
