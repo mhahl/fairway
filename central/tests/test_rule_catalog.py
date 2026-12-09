@@ -58,7 +58,7 @@ def test_builtin_catalog_classification_modification_and_reset(client, fairway_c
     assert 'data-group-key="custom"' in html
     assert "My Custom Admin Trap" in html
     assert "Instant ban (1h) when path starts with /secret-admin" in html
-    assert "Built-in Pack" in html
+    assert "Built-in pack" in html
 
     # Filter origin=custom shows only custom rules
     r_cust = client.get("/partials/rules/content?tab=url_rules&origin=custom")

@@ -1,23 +1,23 @@
-<div class="p-3.5 rounded-lg bg-base-200/70 border border-base-content/10 space-y-3 text-xs">
+<div class="p-3.5 rounded-box bg-base-100 border border-base-300 space-y-3 text-xs">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex flex-wrap items-center gap-3">
       <span class="badge badge-xs badge-ghost font-mono font-semibold">{{ method }}</span>
       <div>
-        <span class="text-base-content/55">Normalized Path:</span>
+        <span class="text-base-content/60">Normalized path:</span>
         <code class="ml-1 font-mono text-primary">{{ normalized_path }}</code>
       </div>
       {% if decoded_query %}
       <div>
-        <span class="text-base-content/55">Decoded Query:</span>
+        <span class="text-base-content/60">Decoded query:</span>
         <code class="ml-1 font-mono">{{ decoded_query }}</code>
       </div>
       {% endif %}
       {% if test_client_ip %}
       <div>
-        <span class="text-base-content/55">Client IP:</span>
-        <code class="ml-1 font-mono">{{ test_client_ip }}</code>
+        <span class="text-base-content/60">Client IP:</span>
+        <code class="ml-1 font-mono tabular-nums">{{ test_client_ip }}</code>
         {% if test_country or test_asn %}
-        <span class="ml-1 font-mono text-[11px] text-base-content/60">({{ test_country or '?' }}{% if test_asn %} · {{ test_asn }}{% endif %})</span>
+        <span class="ml-1 font-mono text-[11px] text-base-content/65">({{ test_country or '?' }}{% if test_asn %} · {{ test_asn }}{% endif %})</span>
         {% endif %}
       </div>
       {% endif %}
@@ -25,7 +25,7 @@
     <div>
       {% if matches %}
       {% set top_act = matches[0].action %}
-      <span class="badge badge-sm badge-soft font-mono {{ 'badge-success' if (top_act == 'allow' and not matches[0].dry_run) else ('badge-info' if top_act == 'challenge' else 'badge-error') }}">
+      <span class="badge badge-sm badge-soft font-mono tabular-nums {{ 'badge-success' if (top_act == 'allow' and not matches[0].dry_run) else ('badge-info' if top_act == 'challenge' else 'badge-error') }}">
         {{ matches|length }} {{ 'rule' if matches|length == 1 else 'rules' }} matched
       </span>
       {% else %}
@@ -37,20 +37,20 @@
   </div>
 
   {% if matches %}
-  <div class="divide-y divide-base-content/5 border-t border-base-content/10 pt-2">
+  <div class="divide-y divide-base-300/60 border-t border-base-300 pt-2">
     {% for m in matches %}
     <div class="py-2 flex flex-wrap items-center justify-between gap-2">
       <div class="space-y-0.5 min-w-0">
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="font-semibold">{{ m.name }}</span>
-          <span class="font-mono text-[10px] text-base-content/45">{{ m.id }}</span>
+          <span class="font-mono text-[10px] text-base-content/55">{{ m.id }}</span>
           {% if loop.first %}
-          <span class="badge badge-xs badge-soft badge-info">Enforced First</span>
+          <span class="badge badge-xs badge-soft badge-accent">Enforced first</span>
           {% endif %}
         </div>
-        <div class="text-[11px] text-base-content/60 font-mono truncate">
+        <div class="text-[11px] text-base-content/65 font-mono truncate">
           pattern: <code class="text-base-content">{{ m.matched_pattern }}</code>
-          <span class="ml-1 text-base-content/35">&middot;</span>
+          <span class="ml-1 text-base-content/40">&middot;</span>
           <span class="ml-1">candidate:</span> <code class="text-primary">{{ m.matched_candidate }}</code>
         </div>
       </div>

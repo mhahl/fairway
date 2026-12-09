@@ -9,7 +9,7 @@
   @keydown.escape.window="handleEscape()"
   @resize.window="closeMenu()"
 >
-  <!-- Blueprint Filter Bar -->
+  <!-- Filter Toolbar -->
   <form
     id="logs-filter"
     x-ref="filterForm"
@@ -18,12 +18,12 @@
     hx-target="#logs-table-wrap"
     hx-indicator="#logs-loading"
     hx-trigger="change, refreshLogs, keyup changed delay:300ms from:input[name='q'], every 5s[window.__fairwayLogsLive === true]"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
+    class="rounded-box bg-base-100 border border-base-300 p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
-      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
@@ -37,41 +37,41 @@
         x-show="q.length > 0"
         x-cloak
         @click="q = ''; triggerFilter(true)"
-        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
         title="Clear search"
-      >{{ icon('x', 'w-3 h-3') }}</button>
+      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
     </label>
 
-    <select name="host" x-model="host" aria-label="Filter by host" class="select select-sm bg-base-200 border-base-content/10 text-xs font-mono w-auto max-w-[190px]">
-      <option value="">All Hosts</option>
+    <select name="host" x-model="host" aria-label="Filter by host" class="select select-sm bg-base-100 border-base-300 text-xs font-mono w-auto max-w-[190px]">
+      <option value="">All hosts</option>
       {% for h in hosts %}
       <option value="{{ h }}" {{ 'selected' if selected_host == h }}>{{ h }}</option>
       {% endfor %}
     </select>
 
-    <select name="node" x-model="node" aria-label="Filter by node" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto max-w-[160px]">
-      <option value="">All Nodes</option>
+    <select name="node" x-model="node" aria-label="Filter by node" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[160px]">
+      <option value="">All nodes</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="status" x-model="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
-      {% for val, lbl in [('all', 'All Statuses'), ('2xx', '2xx OK'), ('4xx', '4xx Client'), ('403', '403 Forbidden'), ('5xx', '5xx Server')] %}
+    <select name="status" x-model="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
+      {% for val, lbl in [('all', 'All statuses'), ('2xx', '2xx OK'), ('4xx', '4xx client'), ('403', '403 forbidden'), ('5xx', '5xx server')] %}
       <option value="{{ val }}" {{ 'selected' if status_grp == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
 
-    <select name="action" x-model="action" aria-label="Filter by action" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+    <select name="action" x-model="action" aria-label="Filter by action" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
       {% for val, lbl in [
-        ('all', 'All Actions'),
+        ('all', 'All actions'),
         ('blocked', 'Blocked'),
-        ('challenge_issued', 'Challenge Sent'),
-        ('challenge_passed', 'Challenge Passed'),
-        ('challenge_failed', 'Challenge Failed'),
-        ('rule_allow', 'Allowed by Rule'),
-        ('dry_run', 'Dry-Run Match'),
+        ('challenge_issued', 'Challenge sent'),
+        ('challenge_passed', 'Challenge passed'),
+        ('challenge_failed', 'Challenge failed'),
+        ('rule_allow', 'Allowed by rule'),
+        ('dry_run', 'Dry-run match'),
         ('allow', 'Allowed')
       ] %}
       <option value="{{ val }}" {{ 'selected' if selected_action == val }}>{{ lbl }}</option>
@@ -83,28 +83,18 @@
       x-show="hasActiveFilters"
       x-cloak
       @click="clearFilters()"
-      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      class="btn btn-ghost btn-sm text-xs text-base-content/75 hover:text-base-content gap-1"
       title="Reset all filters"
     >
-      {{ icon('x', 'w-3.5 h-3.5') }}
+      {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
       <span>Clear</span>
     </button>
 
     <div class="flex items-center gap-2 ml-auto">
       <label
-        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8"
-        :title="livePaused && live ? (pageNum > 1 ? 'Live Tail paused on page 2+ (return to Page 1 to resume)' : 'Live Tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
+        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8"
+        :title="livePaused && live ? (pageNum > 1 ? 'Live tail paused on page 2+ (return to page 1 to resume)' : 'Live tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
       >
-        <span class="inline-grid *:[grid-area:1/1]">
-          <span
-            x-show="live && !livePaused"
-            class="status status-xs status-success animate-ping"
-          ></span>
-          <span
-            class="status status-xs"
-            :class="live ? (livePaused ? 'status-warning' : 'status-success') : 'bg-base-content/30'"
-          ></span>
-        </span>
         <input
           type="checkbox"
           name="live"
@@ -124,12 +114,12 @@
       <button
         type="button"
         @click="triggerFilter()"
-        class="btn btn-ghost btn-sm btn-square border border-base-content/10"
+        class="btn btn-sm btn-square bg-base-100 border-base-300"
         title="Refresh logs now"
         aria-label="Refresh access logs"
       >
         <span id="logs-loading" class="htmx-indicator loading loading-spinner loading-xs"></span>
-        {{ icon('refresh', 'w-3.5 h-3.5') }}
+        {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }}
       </button>
     </div>
   </form>
@@ -150,51 +140,51 @@
     role="menu"
     aria-label="Row quick actions"
   >
-    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+    <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
         <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.ip"></span>
-        <span class="badge badge-xs badge-ghost font-mono text-[10px]" x-text="menu.status"></span>
+        <span class="badge badge-xs badge-ghost font-mono tabular-nums text-[10px]" x-text="menu.status"></span>
       </li>
       <li>
         <button type="button" @click="toggleExpand(menu.id); closeMenu()" class="gap-2">
-          {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
+          {{ icon('eye', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
           <span x-text="expandedId === menu.id ? 'Hide details' : 'Inspect UA & rule'"></span>
         </button>
       </li>
       <li>
         <button type="button" @click="filterByIp(menu.ip)" class="gap-2">
-          {{ icon('filter', 'w-3.5 h-3.5 text-base-content/60') }}
+          {{ icon('filter', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
           <span>Filter by this IP</span>
         </button>
       </li>
       <li>
         <button type="button" @click="copyMenuIp()" class="gap-2">
-          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
           <span>Copy IP address</span>
         </button>
       </li>
-      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="runRowDecision('ban', 3600)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5') }}
+          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>Ban IP · 1h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowDecision('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5') }}
+          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>Ban IP · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
-          {{ icon('shield', 'w-3.5 h-3.5') }}
-          <span>Compute Challenge · 24h</span>
+          {{ icon('shield', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Compute challenge · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowAllowlist()" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5') }}
+          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>Allowlist IP</span>
         </button>
       </li>
@@ -211,16 +201,16 @@
     role="region"
     aria-label="Bulk IP actions"
   >
-    <div class="bg-base-100/95 backdrop-blur-md border border-base-content/20 rounded-2xl shadow-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+    <div class="bg-base-100 border border-base-300 rounded-box shadow-lg px-3.5 py-2.5 flex flex-wrap items-center gap-2">
       <div class="flex items-center gap-1.5 pr-1">
-        <span class="badge badge-sm badge-neutral font-mono tabular-nums" x-text="selectedUniqueIps.length + (selectedUniqueIps.length === 1 ? ' IP' : ' IPs')"></span>
-        <span class="text-xs text-base-content/60 whitespace-nowrap" x-text="'(' + selectedRowCount + (selectedRowCount === 1 ? ' row)' : ' rows)')"></span>
+        <span class="badge badge-sm badge-soft badge-accent font-mono tabular-nums" x-text="selectedUniqueIps.length + (selectedUniqueIps.length === 1 ? ' IP' : ' IPs')"></span>
+        <span class="text-xs text-base-content/65 whitespace-nowrap font-mono tabular-nums" x-text="'(' + selectedRowCount + (selectedRowCount === 1 ? ' row)' : ' rows)')"></span>
       </div>
 
       <select
         x-model="bulkDuration"
         aria-label="Bulk decision duration"
-        class="select select-xs bg-base-200 border-base-content/15 text-xs font-mono w-auto"
+        class="select select-xs bg-base-100 border-base-300 text-xs font-mono w-auto"
       >
         <option value="3600">1h</option>
         <option value="86400">24h</option>
@@ -235,7 +225,7 @@
           @click="runBulkAction('ban')"
           class="btn btn-xs btn-error btn-soft gap-1"
         >
-          {{ icon('ban', 'w-3 h-3') }}
+          {{ icon('ban', 'w-3 h-3 stroke-[1.5]') }}
           <span>Ban</span>
         </button>
         <button
@@ -244,7 +234,7 @@
           @click="runBulkAction('challenge')"
           class="btn btn-xs btn-info btn-soft gap-1"
         >
-          {{ icon('shield', 'w-3 h-3') }}
+          {{ icon('shield', 'w-3 h-3 stroke-[1.5]') }}
           <span>Challenge</span>
         </button>
         <button
@@ -253,27 +243,27 @@
           @click="runBulkAction('allow')"
           class="btn btn-xs btn-success btn-soft gap-1"
         >
-          {{ icon('check', 'w-3 h-3') }}
+          {{ icon('check', 'w-3 h-3 stroke-[1.5]') }}
           <span>Allowlist</span>
         </button>
       </div>
 
-      <div class="h-4 w-px bg-base-content/15 hidden sm:block"></div>
+      <div class="h-4 w-px bg-base-300 hidden sm:block"></div>
 
       <button
         type="button"
         @click="copySelectedIps()"
-        class="btn btn-xs btn-ghost border border-base-content/15 gap-1"
+        class="btn btn-xs bg-base-100 border-base-300 gap-1"
         title="Copy deduplicated IP list"
       >
-        {{ icon('copy', 'w-3 h-3') }}
+        {{ icon('copy', 'w-3 h-3 stroke-[1.5]') }}
         <span class="hidden sm:inline">Copy IPs</span>
       </button>
 
       <button
         type="button"
         @click="clearSelection()"
-        class="btn btn-xs btn-ghost text-base-content/65 hover:text-base-content"
+        class="btn btn-xs btn-ghost text-base-content/70 hover:text-base-content"
         title="Clear selection (Esc)"
       >Clear</button>
     </div>
@@ -383,7 +373,6 @@
         });
         this.visibleRows = list;
 
-        // Prune selected IDs no longer in the rendered table
         const nextSelected = {};
         let changed = false;
         for (const [id, ip] of Object.entries(this.selected)) {
@@ -615,11 +604,11 @@
             });
         };
         const meta = {
-          ban: { title: 'Ban Selected IPs', verb: 'Ban', confirmText: 'Ban IPs', variant: 'error' },
-          challenge: { title: 'Challenge Selected IPs', verb: 'Issue Compute Challenge to', confirmText: 'Challenge IPs', variant: 'primary' },
-          allow: { title: 'Allowlist Selected IPs', verb: 'Allowlist', confirmText: 'Allowlist IPs', variant: 'primary' },
+          ban: { title: 'Ban selected IPs', verb: 'Ban', confirmText: 'Ban IPs', variant: 'error' },
+          challenge: { title: 'Challenge selected IPs', verb: 'Issue compute challenge to', confirmText: 'Challenge IPs', variant: 'primary' },
+          allow: { title: 'Allowlist selected IPs', verb: 'Allowlist', confirmText: 'Allowlist IPs', variant: 'primary' },
         };
-        const cfg = meta[action] || { title: 'Confirm Bulk Action', verb: 'Apply action to', confirmText: 'Confirm', variant: 'warning' };
+        const cfg = meta[action] || { title: 'Confirm bulk action', verb: 'Apply action to', confirmText: 'Confirm', variant: 'warning' };
         const msg = cfg.verb + ' ' + ips.length + ' unique ' + (ips.length === 1 ? 'IP' : 'IPs') + ' across the fleet?';
         if (typeof window.fairwayConfirm === 'function') {
           window.fairwayConfirm({

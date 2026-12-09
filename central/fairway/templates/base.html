@@ -1,17 +1,19 @@
 {% from 'partials/_icons.html' import icon %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="sigaint-dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{{ page_title }} · Fairway Console</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='fairway.svg', v=3) }}">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='fairway.svg', v=4) }}">
   <script>
     (function () {
       try {
         var t = localStorage.getItem('fairway-theme');
-        if (t === 'corporate' || t === 'night') {
+        if (t === 'night') { t = 'sigaint-dark'; localStorage.setItem('fairway-theme', t); }
+        else if (t === 'corporate') { t = 'sigaint-light'; localStorage.setItem('fairway-theme', t); }
+        if (t === 'sigaint-dark' || t === 'sigaint-light' || t === 'sigaint-dark-hc' || t === 'sigaint-light-hc') {
           document.documentElement.setAttribute('data-theme', t);
         }
       } catch (e) {}
@@ -26,26 +28,26 @@
   {% block head_extra %}{% endblock %}
 </head>
 <body
-  class="min-h-screen bg-base-300 text-base-content antialiased"
+  class="min-h-screen bg-base-200 text-base-content font-sans antialiased"
   x-data="fairwayShell()"
   @keydown.window="handleShortcut($event)"
   @showtoast.window="addToast($event.detail)"
 >
-  <div class="drawer lg:drawer-open min-h-screen">
+  <div class="drawer lg:drawer-open min-h-screen bg-base-200">
     <input id="fairway-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
 
-    <div class="drawer-content flex flex-col min-w-0">
-      <!-- Sticky Topbar -->
-      <header class="sticky top-0 z-30 h-14 backdrop-blur-md bg-base-200/80 border-b border-base-content/10 px-4 lg:px-6 flex items-center justify-between gap-3">
+    <div class="drawer-content flex flex-col min-w-0 bg-base-200">
+      <!-- Sticky Topbar (elevated Primer surface, 1px hairline border) -->
+      <header class="sticky top-0 z-30 h-14 bg-base-100 border-b border-base-300 px-4 lg:px-6 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <label for="fairway-drawer" class="btn btn-ghost btn-sm btn-square drawer-button lg:hidden" aria-label="Open navigation menu">
-            {{ icon('menu', 'w-5 h-5') }}
+            {{ icon('menu', 'w-5 h-5 stroke-[1.5]') }}
           </label>
           <nav aria-label="Context" class="flex items-center gap-2 text-sm min-w-0 truncate">
-            <span class="text-base-content/45 hidden sm:inline shrink-0">Fairway</span>
-            <span class="text-base-content/30 hidden sm:inline shrink-0" aria-hidden="true">/</span>
+            <span class="text-base-content/55 hidden sm:inline shrink-0">Fairway</span>
+            <span class="text-base-content/35 hidden sm:inline shrink-0" aria-hidden="true">/</span>
             {% block topbar_title %}
-            <h1 class="font-semibold text-base-content tracking-tight truncate">{{ page_title }}</h1>
+            <h1 class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</h1>
             {% endblock %}
           </nav>
         </div>
@@ -56,12 +58,12 @@
             type="button"
             x-ref="globalSearch"
             @click="openCmdPalette()"
-            class="w-full h-8 px-3 rounded-lg bg-base-100 border border-base-content/10 hover:border-base-content/25 transition-colors flex items-center justify-between gap-2 text-xs text-base-content/55 hover:text-base-content/85 cursor-pointer"
+            class="w-full h-8 px-3 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors flex items-center justify-between gap-2 text-xs text-base-content/60 hover:text-base-content cursor-pointer"
             title="Search IPs, rules, engines, or jump to any page (/ or Cmd+K)"
             aria-label="Search IPs, rules, engines, or jump"
           >
             <span class="flex items-center gap-2 min-w-0">
-              <span class="text-base-content/40 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+              <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
               <span class="truncate">Search IPs, rules, engines, or jump…</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
@@ -80,81 +82,73 @@
             aria-label="Open search"
             title="Search"
           >
-            {{ icon('search', 'w-4 h-4') }}
+            {{ icon('search', 'w-4 h-4 stroke-[1.5]') }}
           </button>
 
           {% if page == 'overview' %}
-          <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5 hidden sm:inline-flex">
+          <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 hidden sm:inline-flex">
             {% for rk in ('1h', '24h', '7d') %}
             <a
               role="tab"
               aria-selected="{{ 'true' if range_key == rk else 'false' }}"
               href="?range={{ rk }}"
-              class="tab font-mono text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/65 hover:text-base-content' }}"
+              class="tab font-mono tabular-nums text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/70 hover:text-base-content' }}"
             >{{ rk }}</a>
             {% endfor %}
           </div>
           {% endif %}
 
           <div
-            class="badge badge-sm badge-soft gap-2 py-2.5 {{ 'badge-warning border border-warning/25' if fleet_has_stale else 'badge-success border border-success/25' }}"
+            class="badge badge-sm badge-soft font-medium {{ 'badge-warning' if fleet_has_stale else 'badge-success' }}"
             title="Active Fleet Sync ETag: {{ fleet_etag }}"
           >
-            {% if fleet_has_stale %}
-            <span class="inline-grid *:[grid-area:1/1]">
-              <span class="status status-xs status-warning animate-ping"></span>
-              <span class="status status-xs status-warning"></span>
-            </span>
-            {% else %}
-            <span class="status status-xs status-success"></span>
-            {% endif %}
-            <span class="hidden sm:inline font-medium">{{ 'Node Stale' if fleet_has_stale else 'Fleet Synced' }}</span>
+            {{ 'Node stale' if fleet_has_stale else 'Fleet synced' }}
           </div>
         </div>
       </header>
 
       <!-- Main Workspace -->
-      <main class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+      <main class="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
         {% if page_subtitle %}
-        <p class="text-xs text-base-content/55 mb-4 -mt-1">{{ page_subtitle }}</p>
+        <p class="text-xs text-base-content/70 mb-4 -mt-1">{{ page_subtitle }}</p>
         {% endif %}
         {% block content %}{% endblock %}
       </main>
     </div>
 
-    <!-- Left Sidebar Navigation -->
-    <div class="drawer-side z-40" :class="collapsed ? 'lg:overflow-visible' : ''">
+    <!-- Left Sidebar Navigation (SplitPageLayout) -->
+    <div class="drawer-side z-40 overflow-visible">
       <label for="fairway-drawer" aria-label="Close navigation sidebar" class="drawer-overlay"></label>
       <aside
-        class="bg-base-200 border-r border-base-content/10 flex flex-col justify-between min-h-full transition-[width] duration-200"
-        :class="collapsed ? 'w-16 overflow-visible' : 'w-64'"
+        class="bg-base-100 border-r border-base-300 overflow-visible flex flex-col justify-between min-h-full transition-[width] duration-200"
+        :class="collapsed ? 'w-16' : 'w-64'"
       >
         <div>
           <!-- Brand Header -->
-          <div class="h-14 px-3.5 flex items-center justify-between border-b border-base-content/10">
-            <a href="{{ url_for('ui.overview') }}" class="flex items-center gap-2.5 min-w-0" aria-label="Fairway Overview">
-              <img src="{{ url_for('static', filename='fairway.svg', v=3) }}" alt="Fairway" width="32" height="32" class="w-8 h-8 shrink-0 object-contain">
+          <div class="h-14 px-3.5 flex items-center justify-between border-b border-base-300">
+            <a href="{{ url_for('ui.overview') }}" class="sg-subbrand min-w-0" aria-label="Fairway overview">
+              <img src="{{ url_for('static', filename='fairway.svg', v=4) }}" alt="Fairway" width="28" height="28" class="w-7 h-7 shrink-0 object-contain">
               <div x-show="!collapsed" class="flex items-center gap-2 truncate">
-                <span class="font-bold tracking-tight text-base">Fairway</span>
-                <span class="badge badge-xs badge-ghost font-mono">v{{ fairway_version }}</span>
+                <span class="sg-heading font-bold tracking-tight text-base text-base-content">Fairway</span>
+                <span class="badge badge-xs badge-soft badge-accent font-mono tabular-nums">v{{ fairway_version }}</span>
               </div>
             </a>
             <button
               type="button"
               @click="toggleCollapse()"
-              class="hidden lg:flex btn btn-ghost btn-xs btn-square text-base-content/55 hover:text-base-content"
+              class="hidden lg:flex btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-base-content"
               title="Toggle sidebar"
               aria-label="Toggle sidebar"
               :aria-expanded="!collapsed"
             >
-              <span class="transition-transform inline-flex" :class="collapsed ? 'rotate-180' : ''">{{ icon('chevron-left', 'w-4 h-4') }}</span>
+              <span class="transition-transform inline-flex" :class="collapsed ? 'rotate-180' : ''">{{ icon('chevron-left', 'w-4 h-4 stroke-[1.5]') }}</span>
             </button>
           </div>
 
-          <!-- Grouped Navigation -->
-          <nav aria-label="Primary navigation" class="p-2.5 space-y-4">
+          <!-- Grouped Navigation (px-3 >= 12px gutter so detached left: -8px Primer pill is never clipped) -->
+          <nav aria-label="Primary navigation" class="px-3 py-3 space-y-4 overflow-visible">
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Monitoring</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Monitoring</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
@@ -165,7 +159,7 @@
                     data-tip="Overview"
                     class="{{ 'menu-active font-medium' if page == 'overview' else 'text-base-content/75' }}"
                   >
-                    {{ icon('activity') }}
+                    {{ icon('activity', 'w-4 h-4 stroke-[1.5]') }}
                     <span x-show="!collapsed" class="truncate">Overview</span>
                   </a>
                 </li>
@@ -178,7 +172,7 @@
                     data-tip="Alerts ({{ nav_alerts_24h }})"
                     class="{{ 'menu-active font-medium' if page == 'alerts' else 'text-base-content/75' }}"
                   >
-                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('alert') }}<span x-show="!collapsed" class="truncate">Alerts</span></span>
+                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('alert', 'w-4 h-4 stroke-[1.5]') }}<span x-show="!collapsed" class="truncate">Alerts</span></span>
                     <span x-show="!collapsed" class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-warning' if nav_alerts_24h else 'badge-ghost' }}">{{ nav_alerts_24h }}</span>
                   </a>
                 </li>
@@ -186,20 +180,20 @@
                   <a
                     href="{{ url_for('ui.logs') }}"
                     {% if page == 'logs' %}aria-current="page"{% endif %}
-                    :aria-label="collapsed ? 'Access Logs' : null"
+                    :aria-label="collapsed ? 'Access logs' : null"
                     :class="collapsed ? 'tooltip tooltip-right justify-center' : ''"
-                    data-tip="Access Logs"
+                    data-tip="Access logs"
                     class="{{ 'menu-active font-medium' if page == 'logs' else 'text-base-content/75' }}"
                   >
-                    {{ icon('terminal') }}
-                    <span x-show="!collapsed" class="truncate">Access Logs</span>
+                    {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }}
+                    <span x-show="!collapsed" class="truncate">Access logs</span>
                   </a>
                 </li>
               </ul>
             </div>
 
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Protection</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Protection</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
@@ -210,7 +204,7 @@
                     data-tip="Decisions ({{ nav_decisions_active }})"
                     class="{{ 'menu-active font-medium' if page == 'decisions' else 'text-base-content/75' }}"
                   >
-                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('ban') }}<span x-show="!collapsed" class="truncate">Decisions</span></span>
+                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}<span x-show="!collapsed" class="truncate">Decisions</span></span>
                     <span x-show="!collapsed" class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-error' if nav_decisions_active else 'badge-ghost' }}">{{ nav_decisions_active }}</span>
                   </a>
                 </li>
@@ -223,7 +217,7 @@
                     data-tip="Blocklists"
                     class="{{ 'menu-active font-medium' if page == 'blocklists' else 'text-base-content/75' }}"
                   >
-                    {{ icon('layers') }}
+                    {{ icon('layers', 'w-4 h-4 stroke-[1.5]') }}
                     <span x-show="!collapsed" class="truncate">Blocklists</span>
                   </a>
                 </li>
@@ -231,25 +225,25 @@
                   <a
                     href="{{ url_for('ui.rules') }}"
                     {% if page == 'rules' %}aria-current="page"{% endif %}
-                    :aria-label="collapsed ? 'Rules & Scenarios' : null"
+                    :aria-label="collapsed ? 'Rules & scenarios' : null"
                     :class="collapsed ? 'tooltip tooltip-right justify-center' : ''"
-                    data-tip="Rules & Scenarios"
+                    data-tip="Rules & scenarios"
                     class="{{ 'menu-active font-medium' if page == 'rules' else 'text-base-content/75' }}"
                   >
-                    {{ icon('sliders') }}
-                    <span x-show="!collapsed" class="truncate">Rules &amp; Scenarios</span>
+                    {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
+                    <span x-show="!collapsed" class="truncate">Rules &amp; scenarios</span>
                   </a>
                 </li>
                 <li>
                   <a
                     href="{{ url_for('ui.compute_challenge') }}"
                     {% if page == 'pow' %}aria-current="page"{% endif %}
-                    :aria-label="collapsed ? 'Compute Challenge ({{ nav_pow_policies_active }})' : null"
+                    :aria-label="collapsed ? 'Compute challenge ({{ nav_pow_policies_active }})' : null"
                     :class="collapsed ? 'tooltip tooltip-right justify-center' : 'justify-between'"
-                    data-tip="Compute Challenge ({{ nav_pow_policies_active }})"
+                    data-tip="Compute challenge ({{ nav_pow_policies_active }})"
                     class="{{ 'menu-active font-medium' if page == 'pow' else 'text-base-content/75' }}"
                   >
-                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('shield') }}<span x-show="!collapsed" class="truncate">Compute Challenge</span></span>
+                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('shield', 'w-4 h-4 stroke-[1.5]') }}<span x-show="!collapsed" class="truncate">Compute challenge</span></span>
                     <span x-show="!collapsed" class="badge badge-xs badge-ghost font-mono tabular-nums">{{ nav_pow_policies_active }}</span>
                   </a>
                 </li>
@@ -257,18 +251,18 @@
             </div>
 
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-base-content/45">Infrastructure</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Infrastructure</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
                     href="{{ url_for('ui.nodes') }}"
                     {% if page == 'nodes' %}aria-current="page"{% endif %}
-                    :aria-label="collapsed ? 'Security Engines ({{ nav_online_nodes }}/{{ nav_total_nodes }})' : null"
+                    :aria-label="collapsed ? 'Security engines ({{ nav_online_nodes }}/{{ nav_total_nodes }})' : null"
                     :class="collapsed ? 'tooltip tooltip-right justify-center' : 'justify-between'"
-                    data-tip="Security Engines ({{ nav_online_nodes }}/{{ nav_total_nodes }})"
+                    data-tip="Security engines ({{ nav_online_nodes }}/{{ nav_total_nodes }})"
                     class="{{ 'menu-active font-medium' if page == 'nodes' else 'text-base-content/75' }}"
                   >
-                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('server') }}<span x-show="!collapsed" class="truncate">Security Engines</span></span>
+                    <span class="flex items-center gap-2.5 min-w-0">{{ icon('server', 'w-4 h-4 stroke-[1.5]') }}<span x-show="!collapsed" class="truncate">Security engines</span></span>
                     <span x-show="!collapsed" class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-success' if nav_total_nodes > 0 and nav_online_nodes == nav_total_nodes else 'badge-soft badge-warning' }}">{{ nav_online_nodes }}/{{ nav_total_nodes }}</span>
                   </a>
                 </li>
@@ -281,7 +275,7 @@
                     data-tip="Settings"
                     class="{{ 'menu-active font-medium' if page == 'settings' else 'text-base-content/75' }}"
                   >
-                    {{ icon('settings') }}
+                    {{ icon('settings', 'w-4 h-4 stroke-[1.5]') }}
                     <span x-show="!collapsed" class="truncate">Settings</span>
                   </a>
                 </li>
@@ -291,9 +285,9 @@
         </div>
 
         <!-- Sidebar Footer: OIDC Admin + Theme Toggle + Sign Out -->
-        <div class="p-3 border-t border-base-content/10 space-y-2.5">
+        <div class="p-3 border-t border-base-300 space-y-2.5">
           <div class="flex items-center gap-2.5" :class="collapsed ? 'justify-center' : ''">
-            <div class="w-8 h-8 rounded-full bg-base-300 text-base-content border border-base-content/15 flex items-center justify-center text-xs font-bold shrink-0" title="{{ admin_user }}">
+            <div class="w-8 h-8 rounded-full bg-base-200 text-base-content border border-base-300 flex items-center justify-center text-xs font-bold font-mono shrink-0" title="{{ admin_user }}">
               {{ admin_initials }}
             </div>
             <div x-show="!collapsed" class="min-w-0 flex-1">
@@ -311,26 +305,26 @@
             <button
               type="button"
               @click="toggleTheme()"
-              class="btn btn-ghost btn-xs flex-1 border border-base-content/10 justify-center gap-1.5"
+              class="btn btn-xs flex-1 border-base-300 bg-base-100 justify-center gap-1.5"
               :class="collapsed ? 'tooltip tooltip-right w-full' : ''"
-              :data-tip="theme === 'night' ? 'Switch to Light theme' : 'Switch to Dark theme'"
-              :aria-label="theme === 'night' ? 'Switch to Light theme' : 'Switch to Dark theme'"
+              :data-tip="isDark() ? 'Switch to light theme' : 'Switch to dark theme'"
+              :aria-label="isDark() ? 'Switch to light theme' : 'Switch to dark theme'"
               title="Switch theme"
             >
-              <span x-show="theme === 'night'">{{ icon('sun', 'w-3.5 h-3.5') }}</span>
-              <span x-show="theme === 'corporate'">{{ icon('moon', 'w-3.5 h-3.5') }}</span>
-              <span x-show="!collapsed" x-text="theme === 'night' ? 'Light' : 'Dark'"></span>
+              <span x-show="isDark()">{{ icon('sun', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+              <span x-show="!isDark()" x-cloak>{{ icon('moon', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+              <span x-show="!collapsed" x-text="isDark() ? 'Light' : 'Dark'"></span>
             </button>
             {% if not dev_no_auth %}
             <a
               href="/oauth2/sign_out"
-              class="btn btn-ghost btn-xs border border-base-content/10 text-base-content/65 hover:text-error"
+              class="btn btn-xs border-base-300 bg-base-100 text-base-content/75 hover:text-error"
               :class="collapsed ? 'tooltip tooltip-right w-full' : ''"
               data-tip="Sign out"
               aria-label="Sign out"
-              title="Sign Out"
+              title="Sign out"
             >
-              {{ icon('logout', 'w-3.5 h-3.5') }}
+              {{ icon('logout', 'w-3.5 h-3.5 stroke-[1.5]') }}
               <span x-show="!collapsed">Sign out</span>
             </a>
             {% endif %}
@@ -348,9 +342,9 @@
     aria-label="Command palette"
     @close="onCmdDialogClose()"
   >
-    <div class="modal-box p-0 w-full max-w-xl bg-base-100 border border-base-content/15 rounded-2xl shadow-2xl overflow-hidden">
-      <form action="{{ url_for('ui.global_search') }}" method="get" @submit="submitCmdSearch($event)" class="px-3.5 py-3 border-b border-base-content/10 flex items-center gap-2.5">
-        <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-4 h-4') }}</span>
+    <div class="modal-box p-0 w-full max-w-xl bg-base-100 border border-base-300 rounded-box shadow-lg overflow-hidden">
+      <form action="{{ url_for('ui.global_search') }}" method="get" @submit="submitCmdSearch($event)" class="px-3.5 py-3 bg-base-100 border-b border-base-300 flex items-center gap-2.5">
+        <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
         <input
           id="cmd-palette-input"
           x-ref="cmdInput"
@@ -362,18 +356,18 @@
           hx-get="{{ url_for('ui.partial_command_search') }}"
           hx-trigger="input changed delay:150ms, openCmd"
           hx-target="#cmd-palette-results"
-          class="flex-1 bg-transparent border-0 outline-none text-sm font-mono placeholder:text-base-content/40"
+          class="flex-1 bg-transparent border-0 outline-none text-sm font-mono placeholder:text-base-content/45"
         >
         <kbd class="kbd kbd-xs font-mono">ESC</kbd>
       </form>
       <div id="cmd-palette-results" class="max-h-[60vh] overflow-y-auto">
-        <div class="p-6 text-center text-xs text-base-content/50">Type to search Fairway…</div>
+        <div class="p-6 text-center text-xs text-base-content/60">Type to search Fairway…</div>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button>close</button></form>
   </dialog>
 
-  <!-- Shared Styled Confirmation Modal (replaces native window.confirm via htmx:confirm & data-confirm) -->
+  <!-- Shared Styled Confirmation Modal (Primer modal-action: Cancel left, Affirmative/Destructive right) -->
   <dialog
     id="fairway-confirm-modal"
     x-ref="confirmDialog"
@@ -382,14 +376,14 @@
     aria-labelledby="fairway-confirm-title"
     @close="onConfirmDialogClose()"
   >
-    <div class="modal-box p-0 w-full max-w-md bg-base-100 border border-base-content/15 rounded-2xl shadow-2xl overflow-hidden">
-      <div class="px-5 py-4 border-b border-base-content/10 flex items-center gap-2.5">
-        <span class="text-warning">{{ icon('alert', 'w-5 h-5') }}</span>
-        <h3 id="fairway-confirm-title" class="font-semibold text-sm text-base-content" x-text="confirmModal.title"></h3>
+    <div class="modal-box p-0 w-full max-w-md bg-base-100 border border-base-300 rounded-box shadow-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-base-300 flex items-center gap-2.5">
+        <span :class="confirmModal.variant === 'error' ? 'text-error' : (confirmModal.variant === 'warning' ? 'text-warning' : 'text-primary')">{{ icon('alert', 'w-5 h-5 stroke-[1.5]') }}</span>
+        <h3 id="fairway-confirm-title" class="sg-heading font-bold text-base text-base-content" x-text="confirmModal.title"></h3>
       </div>
-      <div class="px-5 py-4 text-xs text-base-content/80 leading-relaxed whitespace-pre-line" x-text="confirmModal.message"></div>
-      <div class="modal-action mt-0 px-5 py-3 bg-base-200/50 border-t border-base-content/10 flex items-center justify-end gap-2">
-        <button type="button" @click="cancelConfirm()" class="btn btn-sm btn-ghost">Cancel</button>
+      <div class="px-5 py-4 text-sm text-base-content/75 leading-relaxed whitespace-pre-line" x-text="confirmModal.message"></div>
+      <div class="modal-action mt-0 px-5 py-3 sg-box-bar border-t border-base-300 flex items-center justify-end gap-2">
+        <button type="button" @click="cancelConfirm()" class="btn btn-sm border-base-300">Cancel</button>
         <button
           type="button"
           x-ref="confirmOkBtn"
@@ -406,7 +400,7 @@
   <!-- Slide-over Drawer Container (used by Alerts Inspector) -->
   <div id="fairway-slide-drawer"></div>
 
-  <!-- Fixed Bottom-Right Accessible daisyUI Toast Stack -->
+  <!-- Fixed Bottom-Right Accessible DaisyUI Toast Stack -->
   <div
     class="toast toast-end toast-bottom z-50 w-80 max-w-[calc(100vw-2rem)] pointer-events-none"
     role="status"
@@ -415,11 +409,11 @@
   >
     <template x-for="toast in toasts" :key="toast.id">
       <div
-        class="pointer-events-auto alert alert-soft shadow-lg text-xs flex items-center justify-between gap-3 py-2.5 px-3.5 border"
+        class="pointer-events-auto alert alert-soft shadow-lg text-xs flex items-center justify-between gap-3 py-2.5 px-3.5 border border-base-300"
         :class="{
-          'alert-success border-success/30': toast.level === 'success',
-          'alert-warning border-warning/30': toast.level === 'warning',
-          'alert-error border-error/30': toast.level === 'error'
+          'alert-success': toast.level === 'success',
+          'alert-warning': toast.level === 'warning',
+          'alert-error': toast.level === 'error'
         }"
       >
         <span class="font-medium leading-snug" x-text="toast.message"></span>
@@ -428,7 +422,9 @@
           @click="removeToast(toast.id)"
           aria-label="Dismiss notification"
           class="btn btn-ghost btn-xs btn-square shrink-0"
-        >&times;</button>
+        >
+          <svg class="w-3.5 h-3.5 stroke-[1.5] fill-none stroke-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
     </template>
   </div>
@@ -527,7 +523,7 @@
       });
     })();
 
-    // Upgrade hx-confirm attributes to styled daisyUI confirmation modal
+    // Upgrade hx-confirm attributes to styled DaisyUI confirmation modal
     document.body.addEventListener('htmx:confirm', function (evt) {
       if (!evt.detail || !evt.detail.question) return;
       evt.preventDefault();
@@ -535,7 +531,7 @@
       var destructive = /\b(delete|revoke|remove|disable|purge|reset|unban|clear|rotate|bypass)\b/i.test(q);
       if (typeof window.fairwayConfirm === 'function') {
         window.fairwayConfirm({
-          title: destructive ? 'Confirm Action' : 'Please Confirm',
+          title: destructive ? 'Confirm action' : 'Please confirm',
           message: q,
           confirmText: destructive ? 'Confirm' : 'Continue',
           variant: destructive ? 'error' : 'primary',
@@ -560,7 +556,7 @@
       var msg = host.getAttribute('data-confirm');
       if (!msg || typeof window.fairwayConfirm !== 'function') return;
       evt.preventDefault();
-      var title = host.getAttribute('data-confirm-title') || 'Confirm Action';
+      var title = host.getAttribute('data-confirm-title') || 'Confirm action';
       var confirmText = host.getAttribute('data-confirm-text') || 'Confirm';
       var variant = host.getAttribute('data-confirm-variant') || (/\b(delete|revoke|remove)\b/i.test(msg) ? 'error' : 'warning');
       window.fairwayConfirm({
@@ -585,11 +581,13 @@
     });
 
     function fairwayShell() {
-      var savedTheme = 'night';
+      var savedTheme = 'sigaint-dark';
       var savedCol = false;
       try {
         var rawTheme = localStorage.getItem('fairway-theme');
-        savedTheme = (rawTheme === 'corporate' || rawTheme === 'night') ? rawTheme : 'night';
+        if (rawTheme === 'night') rawTheme = 'sigaint-dark';
+        else if (rawTheme === 'corporate') rawTheme = 'sigaint-light';
+        savedTheme = (rawTheme === 'sigaint-dark' || rawTheme === 'sigaint-light' || rawTheme === 'sigaint-dark-hc' || rawTheme === 'sigaint-light-hc') ? rawTheme : 'sigaint-dark';
         savedCol = localStorage.getItem('fairway-sidebar-collapsed') === '1';
       } catch (e) {}
       return {
@@ -601,7 +599,7 @@
         _confirmLastFocus: null,
         confirmModal: {
           open: false,
-          title: 'Confirm Action',
+          title: 'Confirm action',
           message: '',
           confirmText: 'Confirm',
           variant: 'error',
@@ -613,7 +611,7 @@
             this._confirmLastFocus = document.activeElement;
             this.confirmModal = {
               open: true,
-              title: (opts && opts.title) || 'Confirm Action',
+              title: (opts && opts.title) || 'Confirm action',
               message: (opts && opts.message) || '',
               confirmText: (opts && opts.confirmText) || 'Confirm',
               variant: (opts && opts.variant) || 'error',
@@ -626,6 +624,9 @@
               if (this.$refs.confirmOkBtn) this.$refs.confirmOkBtn.focus();
             });
           };
+        },
+        isDark() {
+          return this.theme !== 'sigaint-light' && this.theme !== 'sigaint-light-hc';
         },
         acceptConfirm() {
           var cb = this.confirmModal.onConfirm;
@@ -698,7 +699,7 @@
           try { localStorage.setItem('fairway-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
         },
         toggleTheme() {
-          this.theme = this.theme === 'night' ? 'corporate' : 'night';
+          this.theme = this.isDark() ? 'sigaint-light' : 'sigaint-dark';
           document.documentElement.setAttribute('data-theme', this.theme);
           try { localStorage.setItem('fairway-theme', this.theme); } catch (e) {}
           window.dispatchEvent(new CustomEvent('fairway-theme-changed', { detail: { theme: this.theme } }));
@@ -740,7 +741,7 @@
         if (btn) {
           var orig = btn.dataset.orig || btn.innerText;
           btn.dataset.orig = orig;
-          btn.innerText = 'Copied!';
+          btn.innerText = 'Copied';
           setTimeout(function () { btn.innerText = orig; }, 1500);
         }
       });

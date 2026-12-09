@@ -1,19 +1,19 @@
 {% from 'partials/_icons.html' import icon %}
 {% from 'partials/_pagination.html' import render_pagination %}
-<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+<div class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
   {% if tab == 'active' %}
     {% if decisions %}
-    <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="px-3.5 py-2 border-b border-base-300 sg-table-bar flex flex-wrap items-center justify-between gap-2 text-xs">
       <div class="flex items-center gap-2">
         <span class="font-mono tabular-nums text-base-content/75">
           Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} {{ 'decision' if pg.total == 1 else 'decisions' }}
         </span>
         {% if has_filters %}
-        <span class="badge badge-xs badge-ghost">Filtered</span>
+        <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
         {% endif %}
       </div>
-      <span class="text-[11px] text-base-content/55 hidden md:inline">
-        Select rows for bulk Revoke, TTL update, or Ban/Challenge switch · Shift+click supported
+      <span class="text-[11px] text-base-content/60 hidden md:inline">
+        Select rows for bulk revoke, TTL update, or ban/challenge switch · Shift+click supported
       </span>
     </div>
 
@@ -22,8 +22,8 @@
       @scroll.passive="closeMenu()"
     >
       <table class="table table-sm table-pin-rows w-full">
-        <thead>
-          <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+        <thead class="text-xs">
+          <tr>
             <th class="w-8 pr-1">
               <input
                 type="checkbox"
@@ -35,19 +35,19 @@
               >
             </th>
             <th>Target IP / CIDR</th>
-            <th>Action &amp; Scenario</th>
+            <th>Action &amp; scenario</th>
             <th>Offenses</th>
             <th>Remaining TTL</th>
             <th class="text-right">Action</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-base-content/5">
+        <tbody class="divide-y divide-base-300/60">
           {% for d in decisions %}
           <tr
             data-decision-row
             data-decision-id="{{ d.id }}"
             data-decision-target="{{ d.target }}"
-            class="transition-colors hover:bg-base-200/45"
+            class="transition-colors hover:bg-base-200/70"
             :class="isSelected('{{ d.id }}') ? 'bg-primary/10' : ''"
           >
             <td class="w-8 pr-1">
@@ -63,7 +63,7 @@
             </td>
             <td>
               <div class="flex items-center gap-2">
-                <span>{{ d.country|country_flag }}</span>
+                <span aria-hidden="true">{{ d.country|country_flag }}</span>
                 <button
                   type="button"
                   data-copy="{{ d.target }}"
@@ -73,11 +73,11 @@
                 >{{ d.target }}</button>
                 <span class="badge badge-xs badge-ghost uppercase font-mono text-[10px]">{{ d.scope }}</span>
                 {% if d.allowlisted %}
-                <span class="badge badge-xs badge-soft badge-warning" title="Covered by an Allowlist entry. Will not be enforced until removed from Settings -> Allowlists.">Allowlisted</span>
+                <span class="badge badge-xs badge-soft badge-warning" title="Covered by an allowlist entry. Will not be enforced until removed from Settings -> Allowlists.">Allowlisted</span>
                 {% endif %}
               </div>
               {% if d.asn_org %}
-              <div class="text-[11px] text-base-content/55 truncate max-w-[260px] mt-0.5">{{ d.asn_org }}</div>
+              <div class="text-[11px] text-base-content/60 truncate max-w-[260px] mt-0.5">{{ d.asn_org }}</div>
               {% endif %}
             </td>
             <td>
@@ -87,11 +87,11 @@
                 {% else %}
                 <span class="badge badge-xs badge-soft badge-error font-mono">ban</span>
                 {% endif %}
-                <span class="badge badge-xs badge-ghost">{{ d.source }}</span>
+                <span class="badge badge-xs badge-ghost font-mono">{{ d.source }}</span>
                 <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[260px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
               </div>
               {% if d.reason and d.scenario and d.reason != d.scenario %}
-              <div class="text-[11px] text-base-content/55 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
+              <div class="text-[11px] text-base-content/60 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
               {% endif %}
             </td>
             <td class="whitespace-nowrap">
@@ -107,7 +107,7 @@
                   hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
                   hx-confirm="Revoke active {{ d.action }} decision for {{ d.target }}?"
                   hx-target="#decisions-table-wrap"
-                  class="btn btn-xs btn-ghost border border-base-content/15 hover:border-success/40 hover:text-success"
+                  class="btn btn-xs bg-base-100 border-base-300 hover:border-success/50 hover:text-success"
                 >Revoke</button>
                 <button
                   type="button"
@@ -121,7 +121,7 @@
                   aria-haspopup="menu"
                   :aria-expanded="menu.open && menu.id === {{ d.id }}"
                   title="More actions"
-                >{{ icon('more-horizontal', 'w-4 h-4') }}</button>
+                >{{ icon('more-horizontal', 'w-4 h-4 stroke-[1.5]') }}</button>
               </div>
             </td>
           </tr>
@@ -130,34 +130,36 @@
       </table>
     </div>
     {% else %}
-    <div class="py-16 px-6 text-center space-y-3">
-      <div class="w-12 h-12 rounded-xl bg-success/15 text-success border border-success/25 flex items-center justify-center mx-auto">
-        {{ icon('check', 'w-6 h-6') }}
+    <div class="bg-base-100 py-12 px-6 text-center space-y-3">
+      <div class="text-base-content/50 flex justify-center">
+        {{ icon('check', 'w-6 h-6 stroke-[1.5]') }}
       </div>
-      <h3 class="text-sm font-semibold">{{ 'No decisions match your filters' if has_filters else 'No active manual or behavioral decisions' }}</h3>
-      <p class="text-xs text-base-content/60 max-w-md mx-auto">
-        {{ 'Try clearing or adjusting your active search and filter criteria.' if has_filters else 'All fleet edge nodes are currently clear of manual or behavioral IP bans and Compute Challenges.' }}
+      <h2 class="sg-heading text-base font-bold">{{ 'No decisions match your filters' if has_filters else 'No active manual or behavioral decisions' }}</h2>
+      <p class="text-xs text-base-content/70 max-w-md mx-auto">
+        {{ 'Try clearing or adjusting your active search and filter criteria.' if has_filters else 'All fleet edge nodes are currently clear of manual or behavioral IP bans and compute challenges.' }}
       </p>
       {% if has_filters %}
-      <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost border border-base-content/15">Clear Filters</button>
+      <div class="flex justify-center pt-1">
+        <button type="button" @click="clearFilters()" class="btn btn-sm btn-ghost">Reset filters</button>
+      </div>
       {% endif %}
     </div>
     {% endif %}
   {% else %}
     {% if cidr_search_ip %}
-    <div class="px-4 py-2 border-b border-base-content/10 bg-info/15 text-xs flex flex-wrap items-center justify-between gap-2">
+    <div class="px-4 py-2.5 border-b border-base-300 bg-info/10 text-xs flex flex-wrap items-center justify-between gap-2">
       <span>Showing true CIDR containment matches for <code class="font-mono font-semibold">{{ cidr_search_ip }}</code> ({{ bl_entries|length }} on this page)</span>
       <button
         type="button"
         hx-post="{{ url_for('ui.add_allowlist', quick=1) }}"
-        hx-vals='{"cidr": "{{ cidr_search_ip }}", "kind": "allow", "note": "Allowlisted from Blocklist Entries"}'
+        hx-vals='{"cidr": "{{ cidr_search_ip }}", "kind": "allow", "note": "Allowlisted from Blocklist entries"}'
         hx-swap="none"
-        class="btn btn-xs btn-ghost border border-base-content/15 hover:text-success"
-      >+ Allowlist {{ cidr_search_ip }}</button>
+        class="btn btn-xs bg-base-100 border-base-300 hover:text-success"
+      >Allowlist {{ cidr_search_ip }}</button>
     </div>
     {% endif %}
     {% if bl_entries %}
-    <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="px-3.5 py-2 border-b border-base-300 sg-table-bar flex flex-wrap items-center justify-between gap-2 text-xs">
       <span class="font-mono tabular-nums text-base-content/75">Showing {{ pg.start }}–{{ pg.end }} entries · Page {{ pg.page }}</span>
       {% if has_filters %}
       <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
@@ -165,17 +167,17 @@
     </div>
     <div class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto">
       <table class="table table-sm table-pin-rows w-full">
-        <thead>
-          <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+        <thead class="text-xs">
+          <tr>
             <th>Target IP / CIDR</th>
             <th>Scope</th>
-            <th>Blocklist Feed</th>
+            <th>Blocklist feed</th>
             <th class="text-right">Action</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-base-content/5">
+        <tbody class="divide-y divide-base-300/60">
           {% for e in bl_entries %}
-          <tr class="hover:bg-base-200/45">
+          <tr class="hover:bg-base-200/70">
             <td>
               <button
                 type="button"
@@ -193,7 +195,7 @@
                 hx-post="{{ url_for('ui.add_allowlist', quick=1) }}"
                 hx-vals="{{ {'cidr': e.target, 'kind': 'allow', 'note': 'Exempt from ' ~ e.blocklist_name}|tojson|forceescape }}"
                 hx-swap="none"
-                class="btn btn-xs btn-ghost border border-base-content/15 hover:text-success"
+                class="btn btn-xs bg-base-100 border-base-300 hover:text-success"
               >Allowlist</button>
             </td>
           </tr>
@@ -202,13 +204,15 @@
       </table>
     </div>
     {% else %}
-    <div class="py-16 px-6 text-center space-y-3">
-      <div class="w-12 h-12 rounded-xl bg-info/15 text-info border border-info/25 flex items-center justify-center mx-auto">
-        {{ icon('layers', 'w-6 h-6') }}
+    <div class="bg-base-100 py-12 px-6 text-center space-y-3">
+      <div class="text-base-content/50 flex justify-center">
+        {{ icon('layers', 'w-6 h-6 stroke-[1.5]') }}
       </div>
-      <h3 class="text-sm font-semibold">{{ 'No matching blocklist entries' if (q or feed_filter) else 'No blocklist entries synced yet' }}</h3>
-      <p class="text-xs text-base-content/60">{{ 'Try clearing your filter or searching another IP/CIDR.' if (q or feed_filter) else 'Visit Blocklists to sync or enable threat intelligence feeds.' }}</p>
-      <a href="{{ url_for('ui.blocklists') }}" class="btn btn-sm btn-primary">Manage Blocklists</a>
+      <h2 class="sg-heading text-base font-bold">{{ 'No matching blocklist entries' if (q or feed_filter) else 'No blocklist entries synced yet' }}</h2>
+      <p class="text-xs text-base-content/70">{{ 'Try clearing your filter or searching another IP/CIDR.' if (q or feed_filter) else 'Visit Blocklists to sync or enable threat intelligence feeds.' }}</p>
+      <div class="flex justify-center pt-1">
+        <a href="{{ url_for('ui.blocklists') }}" class="btn btn-sm btn-primary">Manage blocklists</a>
+      </div>
     </div>
     {% endif %}
   {% endif %}

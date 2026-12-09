@@ -3,20 +3,20 @@
 
 {% block content %}
 <div class="space-y-5" x-data="{ showToken: false }">
-  <!-- Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 pb-2">
-    <div role="tablist" class="tabs tabs-border overflow-x-auto flex-nowrap">
+  <!-- Flush Tab Bar -->
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300">
+    <div role="tablist" class="tabs tabs-border -mb-px overflow-x-auto flex-nowrap">
       <a
         role="tab"
         aria-selected="{{ 'true' if active_tab == 'general' else 'false' }}"
         href="{{ url_for('ui.settings', tab='general') }}"
-        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'general' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'general' else 'text-base-content/70' }}"
       >General</a>
       <a
         role="tab"
         aria-selected="{{ 'true' if active_tab == 'allowlists' else 'false' }}"
         href="{{ url_for('ui.settings', tab='allowlists') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'allowlists' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'allowlists' else 'text-base-content/70' }}"
       >
         Allowlists
         {% if allowlists_total %}
@@ -27,26 +27,26 @@
         role="tab"
         aria-selected="{{ 'true' if active_tab == 'engines' else 'false' }}"
         href="{{ url_for('ui.settings', tab='engines') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'engines' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'engines' else 'text-base-content/70' }}"
       >
-        Engine Defaults
+        Engine defaults
         {% if has_fleet_engine_defaults %}
-        <span class="badge badge-xs badge-ghost font-mono">Custom</span>
+        <span class="badge badge-xs badge-soft badge-accent font-mono">Custom</span>
         {% endif %}
       </a>
       <a
         role="tab"
         aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}"
         href="{{ url_for('ui.settings', tab='notifications') }}"
-        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'notifications' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'notifications' else 'text-base-content/70' }}"
       >Notifications</a>
       <a
         role="tab"
         aria-selected="{{ 'true' if active_tab == 'tokens' else 'false' }}"
         href="{{ url_for('ui.settings', tab='tokens') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'tokens' else 'text-base-content/65' }}"
+        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'tokens' else 'text-base-content/70' }}"
       >
-        API Tokens
+        API tokens
         {% if active_tokens_count %}
         <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_tokens_count }}</span>
         {% endif %}
@@ -55,7 +55,7 @@
   </div>
 
   {% if saved_notice %}
-  <div role="status" class="alert alert-success alert-soft text-xs py-2.5">
+  <div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
     <span>
       {% if saved_notice == 'token_rotated' %}Enrollment token rotated. New engines must use the updated token.
       {% elif saved_notice == 'enrollment' %}Auto-approve enrollment setting updated.
@@ -71,401 +71,415 @@
   <!-- GENERAL TAB: Fleet Enrollment, Retention & Backup -->
   <div class="space-y-5">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold">Fleet Enrollment</h2>
-          {% if 'enroll_token' in managed_keys %}
-          <span class="badge badge-xs badge-info badge-outline font-mono">Managed via ConfigMap/Secret</span>
-          {% endif %}
-        </div>
-        <div class="space-y-2">
-          <label for="enroll-token-field" class="text-xs text-base-content/60">FAIRWAY_ENROLL_TOKEN</label>
-          <div class="flex items-center gap-2">
-            <input
-              id="enroll-token-field"
-              :type="showToken ? 'text' : 'password'"
-              readonly
-              value="{{ s.enroll_token }}"
-              class="input input-sm flex-1 min-w-0 bg-base-200 border border-base-content/10 font-mono text-xs"
-            >
-            <button type="button" @click="showToken = !showToken" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0" x-text="showToken ? 'Hide' : 'Reveal'"></button>
-            <button type="button" data-copy="{{ s.enroll_token }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm btn-ghost border border-base-content/10 shrink-0">Copy</button>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
-          <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline-flex items-center gap-2">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="action" value="toggle_auto">
-            <label
-              class="label gap-2 py-0 {{ 'opacity-60 cursor-not-allowed' if 'auto_approve_nodes' in managed_keys else 'cursor-pointer' }}"
-              title="{{ 'Managed via ConfigMap/Secret' if 'auto_approve_nodes' in managed_keys else 'Toggle automatic approval for newly enrolled security engines' }}"
-            >
-              <input
-                type="checkbox"
-                class="toggle toggle-xs toggle-success"
-                aria-label="Auto-approve new security engines"
-                {{ 'checked' if s.auto_approve_nodes == 'true' }}
-                {{ 'disabled' if 'auto_approve_nodes' in managed_keys }}
-                onchange="this.form.submit()"
-              >
-              <span class="text-xs font-medium text-base-content">Auto-Approve New Nodes</span>
-              <span class="text-[11px] font-mono {{ 'text-success' if s.auto_approve_nodes == 'true' else 'text-base-content/55' }}">
-                {{ 'ON' if s.auto_approve_nodes == 'true' else 'Manual' }}
-              </span>
-            </label>
-            {% if 'auto_approve_nodes' in managed_keys %}
-            <span class="text-[11px] text-base-content/50">Managed via ConfigMap/Secret</span>
+      <section class="min-w-0 card card-border bg-base-100 border-base-300">
+        <div class="card-body p-5 gap-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="sg-heading text-sm font-bold">Fleet enrollment</h2>
+            {% if 'enroll_token' in managed_keys %}
+            <span class="badge badge-xs badge-soft badge-info font-mono">Managed via ConfigMap/Secret</span>
             {% endif %}
-          </form>
-          {% if 'enroll_token' in managed_keys %}
-          <span class="text-[11px] text-base-content/55">Rotate in Secret / Doppler</span>
-          {% else %}
-          <form
-            action="{{ url_for('ui.update_enrollment_settings') }}"
-            method="post"
-            data-confirm="Rotate enrollment token? New nodes will need the new token."
-            data-confirm-title="Rotate Enrollment Token"
-            data-confirm-text="Rotate Token"
-            data-confirm-variant="warning"
-          >
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="action" value="rotate_token">
-            <button type="submit" class="btn btn-xs btn-warning btn-soft">Rotate Token</button>
-          </form>
-          {% endif %}
+          </div>
+          <fieldset class="fieldset">
+            <label for="enroll-token-field" class="label text-xs font-medium font-mono text-base-content/80">FAIRWAY_ENROLL_TOKEN</label>
+            <div class="flex items-center gap-2">
+              <input
+                id="enroll-token-field"
+                :type="showToken ? 'text' : 'password'"
+                readonly
+                value="{{ s.enroll_token }}"
+                class="input input-sm flex-1 min-w-0 bg-base-100 border-base-300 font-mono text-xs"
+              >
+              <button type="button" @click="showToken = !showToken" class="btn btn-sm bg-base-100 border-base-300 shrink-0" x-text="showToken ? 'Hide' : 'Reveal'"></button>
+              <button type="button" data-copy="{{ s.enroll_token }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm bg-base-100 border-base-300 shrink-0">Copy</button>
+            </div>
+          </fieldset>
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300">
+            <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline-flex items-center gap-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="toggle_auto">
+              <label
+                class="label gap-2 py-0 {{ 'opacity-60 cursor-not-allowed' if 'auto_approve_nodes' in managed_keys else 'cursor-pointer' }}"
+                title="{{ 'Managed via ConfigMap/Secret' if 'auto_approve_nodes' in managed_keys else 'Toggle automatic approval for newly enrolled security engines' }}"
+              >
+                <input
+                  type="checkbox"
+                  class="toggle toggle-xs toggle-success"
+                  aria-label="Auto-approve new security engines"
+                  {{ 'checked' if s.auto_approve_nodes == 'true' }}
+                  {{ 'disabled' if 'auto_approve_nodes' in managed_keys }}
+                  onchange="this.form.submit()"
+                >
+                <span class="text-xs font-medium text-base-content">Auto-approve new nodes</span>
+                <span class="text-[11px] font-mono {{ 'text-success' if s.auto_approve_nodes == 'true' else 'text-base-content/60' }}">
+                  {{ 'ON' if s.auto_approve_nodes == 'true' else 'Manual' }}
+                </span>
+              </label>
+              {% if 'auto_approve_nodes' in managed_keys %}
+              <span class="text-[11px] text-base-content/60">Managed via ConfigMap/Secret</span>
+              {% endif %}
+            </form>
+            {% if 'enroll_token' in managed_keys %}
+            <span class="text-[11px] text-base-content/60">Rotate in Secret / Doppler</span>
+            {% else %}
+            <form
+              action="{{ url_for('ui.update_enrollment_settings') }}"
+              method="post"
+              data-confirm="Rotate enrollment token? New nodes will need the new token."
+              data-confirm-title="Rotate enrollment token"
+              data-confirm-text="Rotate token"
+              data-confirm-variant="warning"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="rotate_token">
+              <button type="submit" class="btn btn-xs btn-warning btn-soft">Rotate token</button>
+            </form>
+            {% endif %}
+          </div>
         </div>
       </section>
 
-      <section class="min-w-0 bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold">Access Log Retention</h2>
-          <div class="flex items-center gap-2">
-            {% if 'log_retention_days' in managed_keys %}
-            <span class="badge badge-xs badge-info badge-outline font-mono">Managed via ConfigMap/Secret</span>
+      <section class="min-w-0 card card-border bg-base-100 border-base-300">
+        <div class="card-body p-5 gap-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="sg-heading text-sm font-bold">Access log retention</h2>
+            <div class="flex items-center gap-2">
+              {% if 'log_retention_days' in managed_keys %}
+              <span class="badge badge-xs badge-soft badge-info font-mono">Managed via ConfigMap/Secret</span>
+              {% endif %}
+              <span class="badge badge-sm badge-soft badge-accent font-mono tabular-nums">access_logs: {{ logs_size|fmt_bytes }}</span>
+            </div>
+          </div>
+          <form action="{{ url_for('ui.update_retention') }}" method="post" class="flex flex-wrap items-end gap-3 text-xs">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <fieldset class="fieldset flex-1 min-w-[140px]">
+              <label for="log-retention-days" class="label text-xs font-medium text-base-content/80">Retention days (1&ndash;30)</label>
+              <input id="log-retention-days" type="number" name="log_retention_days" value="{{ s.log_retention_days }}" min="1" max="30" {{ 'readonly' if 'log_retention_days' in managed_keys }} class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+            </fieldset>
+            {% if 'log_retention_days' not in managed_keys %}
+            <button type="submit" name="action" value="save" class="btn btn-sm btn-primary mb-0.5">Save changes</button>
             {% endif %}
-            <span class="badge badge-sm badge-ghost font-mono tabular-nums">access_logs: {{ logs_size|fmt_bytes }}</span>
-          </div>
+            <button type="submit" name="action" value="prune" class="btn btn-sm bg-base-100 border-base-300 mb-0.5">Prune now</button>
+          </form>
         </div>
-        <form action="{{ url_for('ui.update_retention') }}" method="post" class="flex flex-wrap items-end gap-3 text-xs">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <div class="flex-1 min-w-[140px]">
-            <label for="log-retention-days" class="text-base-content/60">Retention Days (1&ndash;30)</label>
-            <input id="log-retention-days" type="number" name="log_retention_days" value="{{ s.log_retention_days }}" min="1" max="30" {{ 'readonly' if 'log_retention_days' in managed_keys }} class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-          </div>
-          {% if 'log_retention_days' not in managed_keys %}
-          <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save</button>
-          {% endif %}
-          <button type="submit" name="action" value="prune" class="btn btn-sm btn-ghost border border-base-content/15">Prune Now</button>
-        </form>
       </section>
     </div>
 
-    <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h2 class="text-sm font-semibold">Backup &amp; Configuration</h2>
-        <p class="text-xs text-base-content/55">Running on <code class="font-mono">{{ db_backend }}</code>. Use <code class="font-mono">pg_dump</code> or CloudNativePG backups for full database snapshots, or export declarative YAML config below.</p>
-        {% if managed_keys %}
-        <p class="text-[11px] text-base-content/50 mt-1">
-          Managed via ConfigMap/Secret:
-          <code class="font-mono">{{ managed_keys|sort|join(', ') }}</code>
-        </p>
-        {% endif %}
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm btn-ghost border border-base-content/15 gap-1.5">
-          {{ icon('download', 'w-3.5 h-3.5') }} Export YAML Config
-        </a>
+    <section class="card card-border bg-base-100 border-base-300">
+      <div class="card-body p-5 flex-row flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="sg-heading text-sm font-bold">Backup &amp; configuration</h2>
+          <p class="text-xs text-base-content/65">Running on <code class="font-mono">{{ db_backend }}</code>. Use <code class="font-mono">pg_dump</code> or CloudNativePG backups for full database snapshots, or export declarative YAML config below.</p>
+          {% if managed_keys %}
+          <p class="text-[11px] text-base-content/60 mt-1">
+            Managed via ConfigMap/Secret:
+            <code class="font-mono">{{ managed_keys|sort|join(', ') }}</code>
+          </p>
+          {% endif %}
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">
+            {{ icon('download', 'w-3.5 h-3.5 stroke-[1.5]') }} Export YAML config
+          </a>
+        </div>
       </div>
     </section>
   </div>
 
   {% elif active_tab == 'allowlists' %}
   <!-- ALLOWLISTS TAB -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-    <div>
-      <h2 class="text-sm font-semibold">Allowlists &amp; Trusted Proxies</h2>
-      <p class="text-xs text-base-content/55">Allowlisted CIDRs never get banned; trusted proxies resolve <code class="font-mono">CF-Connecting-IP</code> and <code class="font-mono">X-Forwarded-For</code>.</p>
-    </div>
+  <section class="card card-border bg-base-100 border-base-300">
+    <div class="card-body p-5 gap-4">
+      <div>
+        <h2 class="sg-heading text-sm font-bold">Allowlists &amp; trusted proxies</h2>
+        <p class="text-xs text-base-content/65">Allowlisted CIDRs never get banned; trusted proxies resolve <code class="font-mono">CF-Connecting-IP</code> and <code class="font-mono">X-Forwarded-For</code>.</p>
+      </div>
 
-    <form
-      id="allowlists-add-form"
-      hx-post="{{ url_for('ui.add_allowlist') }}"
-      hx-target="#allowlists-table-wrap"
-      class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
-    >
-      <input type="hidden" name="p" value="{{ pg.page }}">
-      <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-      <div>
-        <label for="allow-cidr" class="text-base-content/60">IP / CIDR</label>
-        <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-      </div>
-      <div>
-        <label for="allow-kind" class="text-base-content/60">Kind</label>
-        <select id="allow-kind" name="kind" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-          <option value="allow">allow</option>
-          <option value="trusted_proxy">trusted_proxy</option>
-        </select>
-      </div>
-      <div>
-        <label for="allow-note" class="text-base-content/60">Note</label>
-        <input id="allow-note" type="text" name="note" placeholder="Office VPN" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10">
-      </div>
-      <button type="submit" class="btn btn-sm btn-primary">Add Entry</button>
-    </form>
+      <form
+        id="allowlists-add-form"
+        hx-post="{{ url_for('ui.add_allowlist') }}"
+        hx-target="#allowlists-table-wrap"
+        class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
+      >
+        <input type="hidden" name="p" value="{{ pg.page }}">
+        <input type="hidden" name="per_page" value="{{ pg.per_page }}">
+        <fieldset class="fieldset">
+          <label for="allow-cidr" class="label text-xs font-medium text-base-content/80">IP / CIDR</label>
+          <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="allow-kind" class="label text-xs font-medium text-base-content/80">Kind</label>
+          <select id="allow-kind" name="kind" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
+            <option value="allow">allow</option>
+            <option value="trusted_proxy">trusted_proxy</option>
+          </select>
+        </fieldset>
+        <fieldset class="fieldset">
+          <label for="allow-note" class="label text-xs font-medium text-base-content/80">Note</label>
+          <input id="allow-note" type="text" name="note" placeholder="Office VPN" class="input input-sm w-full bg-base-100 border-base-300">
+        </fieldset>
+        <button type="submit" class="btn btn-sm btn-primary mb-0.5">Add entry</button>
+      </form>
 
-    <div id="allowlists-table-wrap">
-      {% include 'partials/allowlists_table.html' %}
+      <div id="allowlists-table-wrap">
+        {% include 'partials/allowlists_table.html' %}
+      </div>
     </div>
   </section>
 
   {% elif active_tab == 'engines' %}
   <!-- ENGINE DEFAULTS TAB -->
   {% set fcfg = fleet_engine_cfg or {} %}
-  <section id="engine-fleet-defaults" class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h2 class="text-sm font-semibold">Security Engine Fleet Defaults</h2>
-        <p class="text-xs text-base-content/55">Default runtime settings inherited by all Caddy Security Engines unless overridden on an individual engine's details page.</p>
-      </div>
-      {% if 'fleet_engine_config' in managed_keys %}
-      <span class="badge badge-xs badge-info badge-outline font-mono">Managed via ConfigMap/Secret</span>
-      {% endif %}
-    </div>
-
-    {% if engine_defaults_error %}
-    <div role="alert" class="alert alert-error alert-soft text-xs py-2">{{ engine_defaults_error }}</div>
-    {% elif engine_defaults_saved %}
-    <div role="status" class="alert alert-success alert-soft text-xs py-2">
-      {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security Engine fleet defaults saved. Engines will sync automatically.' }}
-    </div>
-    {% endif %}
-
-    <form method="post" action="{{ url_for('ui.update_fleet_engine_defaults') }}" class="space-y-4 text-xs">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+  <section id="engine-fleet-defaults" class="card card-border bg-base-100 border-base-300">
+    <div class="card-body p-5 gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <label for="fleet-dry-run" class="text-base-content/60">Dry Run Mode</label>
-          <select id="fleet-dry-run" name="dry_run" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="" {{ 'selected' if 'dry_run' not in fcfg }}>Node env default</option>
-            <option value="true" {{ 'selected' if fcfg.get('dry_run') is sameas true }}>Enabled (log only)</option>
-            <option value="false" {{ 'selected' if fcfg.get('dry_run') is sameas false }}>Disabled (enforce)</option>
-          </select>
+          <h2 class="sg-heading text-sm font-bold">Security engine fleet defaults</h2>
+          <p class="text-xs text-base-content/65">Default runtime settings inherited by all Caddy security engines unless overridden on an individual engine's details page.</p>
         </div>
-        <div>
-          <label for="fleet-block-mode" class="text-base-content/60">Block Response Mode</label>
-          <select id="fleet-block-mode" name="block_mode" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="" {{ 'selected' if 'block_mode' not in fcfg }}>Node env default</option>
-            {% for bm in valid_block_modes %}
-            <option value="{{ bm }}" {{ 'selected' if fcfg.get('block_mode') == bm }}>{{ bm }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label for="fleet-block-status" class="text-base-content/60">Block Status (400–599)</label>
-          <input id="fleet-block-status" type="number" name="block_status" min="400" max="599" value="{{ fcfg.block_status if 'block_status' in fcfg else '' }}" placeholder="Node env (403)" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div>
-          <label for="fleet-log-static" class="text-base-content/60">Log Static Assets</label>
-          <select id="fleet-log-static" name="log_static_assets" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="" {{ 'selected' if 'log_static_assets' not in fcfg }}>Node env default</option>
-            <option value="true" {{ 'selected' if fcfg.get('log_static_assets') is sameas true }}>Enabled</option>
-            <option value="false" {{ 'selected' if fcfg.get('log_static_assets') is sameas false }}>Disabled</option>
-          </select>
-        </div>
-        <div>
-          <label for="fleet-sample-rate" class="text-base-content/60">Allow Log Sample Rate (%)</label>
-          <input id="fleet-sample-rate" type="number" name="allow_log_sample_rate" min="0" max="100" step="1" value="{{ (fcfg.allow_log_sample_rate * 100)|round(2) if 'allow_log_sample_rate' in fcfg else '' }}" placeholder="100%" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div>
-          <label for="fleet-sync-int" class="text-base-content/60">Sync Interval (5–300s)</label>
-          <input id="fleet-sync-int" type="number" name="sync_interval_sec" min="5" max="300" value="{{ fcfg.sync_interval_sec if 'sync_interval_sec' in fcfg else '' }}" placeholder="15s" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div>
-          <label for="fleet-flush-int" class="text-base-content/60">Flush Interval (1–60s)</label>
-          <input id="fleet-flush-int" type="number" name="flush_interval_sec" min="1" max="60" value="{{ fcfg.flush_interval_sec if 'flush_interval_sec' in fcfg else '' }}" placeholder="5s" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
-        <div>
-          <label for="fleet-batch-max" class="text-base-content/60">Event Batch Max (50–1000)</label>
-          <input id="fleet-batch-max" type="number" name="event_batch_max" min="50" max="1000" value="{{ fcfg.event_batch_max if 'event_batch_max' in fcfg else '' }}" placeholder="250" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
-        </div>
+        {% if 'fleet_engine_config' in managed_keys %}
+        <span class="badge badge-xs badge-soft badge-info font-mono">Managed via ConfigMap/Secret</span>
+        {% endif %}
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <div>
-          <label for="fleet-bypass-paths" class="text-base-content/60">Fleet Bypass Paths <span class="text-base-content/45">(skip enforcement &amp; logging)</span></label>
-          <textarea id="fleet-bypass-paths" name="bypass_paths" rows="4" placeholder="/healthz&#10;/metrics" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('bypass_paths') or [])|join('\n') }}</textarea>
-        </div>
-        <div>
-          <label for="fleet-ignore-log-paths" class="text-base-content/60">Fleet Ignore Log Paths <span class="text-base-content/45">(enforce, skip allow logs)</span></label>
-          <textarea id="fleet-ignore-log-paths" name="ignore_log_paths" rows="4" placeholder="/api/ping&#10;/signalexchange.SignalExchange/*" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('ignore_log_paths') or [])|join('\n') }}</textarea>
-        </div>
-        <div>
-          <label for="fleet-bypass-hosts" class="text-base-content/60">Fleet Bypass Hosts</label>
-          <textarea id="fleet-bypass-hosts" name="bypass_hosts" rows="4" placeholder="internal.example.com" class="textarea textarea-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono text-xs">{{ (fcfg.get('bypass_hosts') or [])|join('\n') }}</textarea>
-        </div>
-      </div>
-
-      {% if 'fleet_engine_config' not in managed_keys %}
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-base-content/10">
-        <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save Fleet Defaults</button>
-        <button
-          type="submit"
-          name="action"
-          value="reset"
-          data-confirm="Clear all Security Engine fleet defaults?"
-          data-confirm-title="Reset Fleet Defaults"
-          data-confirm-text="Reset Defaults"
-          data-confirm-variant="warning"
-          class="btn btn-sm btn-ghost border border-base-content/15"
-        >Reset Fleet Defaults</button>
+      {% if engine_defaults_error %}
+      <div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2">{{ engine_defaults_error }}</div>
+      {% elif engine_defaults_saved %}
+      <div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2">
+        {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security engine fleet defaults saved. Engines will sync automatically.' }}
       </div>
       {% endif %}
-    </form>
+
+      <form method="post" action="{{ url_for('ui.update_fleet_engine_defaults') }}" class="space-y-4 text-xs">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <fieldset class="fieldset">
+            <label for="fleet-dry-run" class="label text-xs font-medium text-base-content/80">Dry-run mode</label>
+            <select id="fleet-dry-run" name="dry_run" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="" {{ 'selected' if 'dry_run' not in fcfg }}>Node env default</option>
+              <option value="true" {{ 'selected' if fcfg.get('dry_run') is sameas true }}>Enabled (log only)</option>
+              <option value="false" {{ 'selected' if fcfg.get('dry_run') is sameas false }}>Disabled (enforce)</option>
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-block-mode" class="label text-xs font-medium text-base-content/80">Block response mode</label>
+            <select id="fleet-block-mode" name="block_mode" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="" {{ 'selected' if 'block_mode' not in fcfg }}>Node env default</option>
+              {% for bm in valid_block_modes %}
+              <option value="{{ bm }}" {{ 'selected' if fcfg.get('block_mode') == bm }}>{{ bm }}</option>
+              {% endfor %}
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-block-status" class="label text-xs font-medium text-base-content/80">Block status (400–599)</label>
+            <input id="fleet-block-status" type="number" name="block_status" min="400" max="599" value="{{ fcfg.block_status if 'block_status' in fcfg else '' }}" placeholder="Node env (403)" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-log-static" class="label text-xs font-medium text-base-content/80">Log static assets</label>
+            <select id="fleet-log-static" name="log_static_assets" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="" {{ 'selected' if 'log_static_assets' not in fcfg }}>Node env default</option>
+              <option value="true" {{ 'selected' if fcfg.get('log_static_assets') is sameas true }}>Enabled</option>
+              <option value="false" {{ 'selected' if fcfg.get('log_static_assets') is sameas false }}>Disabled</option>
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-sample-rate" class="label text-xs font-medium text-base-content/80">Allow log sample rate (%)</label>
+            <input id="fleet-sample-rate" type="number" name="allow_log_sample_rate" min="0" max="100" step="1" value="{{ (fcfg.allow_log_sample_rate * 100)|round(2) if 'allow_log_sample_rate' in fcfg else '' }}" placeholder="100%" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-sync-int" class="label text-xs font-medium text-base-content/80">Sync interval (5–300s)</label>
+            <input id="fleet-sync-int" type="number" name="sync_interval_sec" min="5" max="300" value="{{ fcfg.sync_interval_sec if 'sync_interval_sec' in fcfg else '' }}" placeholder="15s" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-flush-int" class="label text-xs font-medium text-base-content/80">Flush interval (1–60s)</label>
+            <input id="fleet-flush-int" type="number" name="flush_interval_sec" min="1" max="60" value="{{ fcfg.flush_interval_sec if 'flush_interval_sec' in fcfg else '' }}" placeholder="5s" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-batch-max" class="label text-xs font-medium text-base-content/80">Event batch max (50–1000)</label>
+            <input id="fleet-batch-max" type="number" name="event_batch_max" min="50" max="1000" value="{{ fcfg.event_batch_max if 'event_batch_max' in fcfg else '' }}" placeholder="250" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+          </fieldset>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <fieldset class="fieldset">
+            <label for="fleet-bypass-paths" class="label text-xs font-medium text-base-content/80">Fleet bypass paths <span class="text-base-content/55 font-normal">(skip enforcement &amp; logging)</span></label>
+            <textarea id="fleet-bypass-paths" name="bypass_paths" rows="4" placeholder="/healthz&#10;/metrics" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (fcfg.get('bypass_paths') or [])|join('\n') }}</textarea>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-ignore-log-paths" class="label text-xs font-medium text-base-content/80">Fleet ignore log paths <span class="text-base-content/55 font-normal">(enforce, skip allow logs)</span></label>
+            <textarea id="fleet-ignore-log-paths" name="ignore_log_paths" rows="4" placeholder="/api/ping&#10;/signalexchange.SignalExchange/*" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (fcfg.get('ignore_log_paths') or [])|join('\n') }}</textarea>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="fleet-bypass-hosts" class="label text-xs font-medium text-base-content/80">Fleet bypass hosts</label>
+            <textarea id="fleet-bypass-hosts" name="bypass_hosts" rows="4" placeholder="internal.example.com" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (fcfg.get('bypass_hosts') or [])|join('\n') }}</textarea>
+          </fieldset>
+        </div>
+
+        {% if 'fleet_engine_config' not in managed_keys %}
+        <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-base-300">
+          <button type="submit" name="action" value="save" class="btn btn-sm btn-primary">Save fleet defaults</button>
+          <button
+            type="submit"
+            name="action"
+            value="reset"
+            data-confirm="Clear all security engine fleet defaults?"
+            data-confirm-title="Reset fleet defaults"
+            data-confirm-text="Reset defaults"
+            data-confirm-variant="warning"
+            class="btn btn-sm bg-base-100 border-base-300"
+          >Reset fleet defaults</button>
+        </div>
+        {% endif %}
+      </form>
+    </div>
   </section>
 
   {% elif active_tab == 'notifications' %}
   <!-- NOTIFICATIONS TAB -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4">
-    <div class="flex items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">Notifications (SMTP &amp; Telegram)</h2>
-      {% if managed_keys.intersection(['notify_on_ban', 'notify_on_node_offline', 'notify_on_feed_error', 'smtp_host', 'smtp_port', 'smtp_username', 'smtp_password', 'smtp_from_addr', 'smtp_to_addrs', 'smtp_use_tls', 'telegram_bot_token', 'telegram_chat_id']) %}
-      <span class="badge badge-xs badge-info badge-outline font-mono">Partially Managed via ConfigMap/Secret</span>
-      {% endif %}
-    </div>
-    <form hx-post="{{ url_for('ui.update_notifications') }}" hx-swap="none" class="space-y-4 text-xs">
-      <div class="flex flex-wrap gap-5 pb-3 border-b border-base-content/10">
-        <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_ban" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_ban == 'true' }} {{ 'disabled' if 'notify_on_ban' in managed_keys }}>
-          <span>Notify on New Ban</span>
-        </label>
-        <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_node_offline" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_node_offline == 'true' }} {{ 'disabled' if 'notify_on_node_offline' in managed_keys }}>
-          <span>Notify on Node Offline</span>
-        </label>
-        <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="notify_on_feed_error" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_feed_error == 'true' }} {{ 'disabled' if 'notify_on_feed_error' in managed_keys }}>
-          <span>Notify on Feed Error</span>
-        </label>
+  <section class="card card-border bg-base-100 border-base-300">
+    <div class="card-body p-5 gap-4">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="sg-heading text-sm font-bold">Notifications (SMTP &amp; Telegram)</h2>
+        {% if managed_keys.intersection(['notify_on_ban', 'notify_on_node_offline', 'notify_on_feed_error', 'smtp_host', 'smtp_port', 'smtp_username', 'smtp_password', 'smtp_from_addr', 'smtp_to_addrs', 'smtp_use_tls', 'telegram_bot_token', 'telegram_chat_id']) %}
+        <span class="badge badge-xs badge-soft badge-info font-mono">Partially managed via ConfigMap/Secret</span>
+        {% endif %}
       </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="min-w-0 p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold">SMTP Email</span>
-            <button type="submit" name="test_channel" value="smtp" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div class="sm:col-span-2">
-              <label for="smtp-host" class="text-[11px] text-base-content/60">SMTP Host</label>
-              <input id="smtp-host" type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" {{ 'readonly' if 'smtp_host' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="smtp-port" class="text-[11px] text-base-content/60">Port</label>
-              <input id="smtp-port" type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" {{ 'readonly' if 'smtp_port' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label for="smtp-username" class="text-[11px] text-base-content/60">Username</label>
-              <input id="smtp-username" type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" {{ 'readonly' if 'smtp_username' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="smtp-password" class="text-[11px] text-base-content/60">Password</label>
-              <input id="smtp-password" type="password" name="smtp_password" placeholder="{{ 'Managed via ConfigMap/Secret' if 'smtp_password' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'smtp_password' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10">
-            </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label for="smtp-from" class="text-[11px] text-base-content/60">From Address</label>
-              <input id="smtp-from" type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" {{ 'readonly' if 'smtp_from_addr' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            </div>
-            <div>
-              <label for="smtp-to" class="text-[11px] text-base-content/60">Recipient Addresses</label>
-              <input id="smtp-to" type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-            </div>
-          </div>
-          <label class="label cursor-pointer justify-start gap-2 py-0">
-            <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs" {{ 'checked' if s.smtp_use_tls == 'true' }} {{ 'disabled' if 'smtp_use_tls' in managed_keys }}>
-            <span>Use STARTTLS / TLS</span>
+      <form hx-post="{{ url_for('ui.update_notifications') }}" hx-swap="none" class="space-y-4 text-xs">
+        <div class="flex flex-wrap gap-5 pb-3 border-b border-base-300">
+          <label class="label cursor-pointer gap-2 py-0">
+            <input type="checkbox" name="notify_on_ban" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_ban == 'true' }} {{ 'disabled' if 'notify_on_ban' in managed_keys }}>
+            <span>Notify on new ban</span>
+          </label>
+          <label class="label cursor-pointer gap-2 py-0">
+            <input type="checkbox" name="notify_on_node_offline" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_node_offline == 'true' }} {{ 'disabled' if 'notify_on_node_offline' in managed_keys }}>
+            <span>Notify on node offline</span>
+          </label>
+          <label class="label cursor-pointer gap-2 py-0">
+            <input type="checkbox" name="notify_on_feed_error" value="1" class="toggle toggle-xs" {{ 'checked' if s.notify_on_feed_error == 'true' }} {{ 'disabled' if 'notify_on_feed_error' in managed_keys }}>
+            <span>Notify on feed error</span>
           </label>
         </div>
 
-        <div class="min-w-0 p-4 rounded-xl bg-base-200/50 border border-base-content/10 space-y-3">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold">Telegram Bot</span>
-            <button type="submit" name="test_channel" value="telegram" class="btn btn-xs btn-ghost border border-base-content/15">Send Test</button>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="min-w-0 p-4 rounded-box bg-base-200 border border-base-300 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="sg-heading font-bold text-xs">SMTP email</span>
+              <button type="submit" name="test_channel" value="smtp" class="btn btn-xs">Send test</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <fieldset class="fieldset sm:col-span-2">
+                <label for="smtp-host" class="label text-[11px] text-base-content/70 py-0">SMTP host</label>
+                <input id="smtp-host" type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" {{ 'readonly' if 'smtp_host' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="smtp-port" class="label text-[11px] text-base-content/70 py-0">Port</label>
+                <input id="smtp-port" type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" {{ 'readonly' if 'smtp_port' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono tabular-nums">
+              </fieldset>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <fieldset class="fieldset">
+                <label for="smtp-username" class="label text-[11px] text-base-content/70 py-0">Username</label>
+                <input id="smtp-username" type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" {{ 'readonly' if 'smtp_username' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="smtp-password" class="label text-[11px] text-base-content/70 py-0">Password</label>
+                <input id="smtp-password" type="password" name="smtp_password" placeholder="{{ 'Managed via ConfigMap/Secret' if 'smtp_password' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'smtp_password' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300">
+              </fieldset>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <fieldset class="fieldset">
+                <label for="smtp-from" class="label text-[11px] text-base-content/70 py-0">From address</label>
+                <input id="smtp-from" type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" {{ 'readonly' if 'smtp_from_addr' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="smtp-to" class="label text-[11px] text-base-content/70 py-0">Recipient addresses</label>
+                <input id="smtp-to" type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+              </fieldset>
+            </div>
+            <label class="label cursor-pointer justify-start gap-2 py-0">
+              <input type="checkbox" name="smtp_use_tls" value="1" class="checkbox checkbox-xs" {{ 'checked' if s.smtp_use_tls == 'true' }} {{ 'disabled' if 'smtp_use_tls' in managed_keys }}>
+              <span>Use STARTTLS / TLS</span>
+            </label>
           </div>
-          <div>
-            <label for="telegram-bot-token" class="text-[11px] text-base-content/60">Bot Token</label>
-            <input id="telegram-bot-token" type="password" name="telegram_bot_token" placeholder="{{ 'Managed via ConfigMap/Secret' if 'telegram_bot_token' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'telegram_bot_token' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
-          </div>
-          <div>
-            <label for="telegram-chat-id" class="text-[11px] text-base-content/60">Chat ID</label>
-            <input id="telegram-chat-id" type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="e.g. -1001234567890" {{ 'readonly' if 'telegram_chat_id' in managed_keys }} class="input input-xs w-full mt-1 bg-base-100 border border-base-content/10 font-mono">
+
+          <div class="min-w-0 p-4 rounded-box bg-base-200 border border-base-300 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="sg-heading font-bold text-xs">Telegram bot</span>
+              <button type="submit" name="test_channel" value="telegram" class="btn btn-xs">Send test</button>
+            </div>
+            <fieldset class="fieldset">
+              <label for="telegram-bot-token" class="label text-[11px] text-base-content/70 py-0">Bot token</label>
+              <input id="telegram-bot-token" type="password" name="telegram_bot_token" placeholder="{{ 'Managed via ConfigMap/Secret' if 'telegram_bot_token' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'telegram_bot_token' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset">
+              <label for="telegram-chat-id" class="label text-[11px] text-base-content/70 py-0">Chat ID</label>
+              <input id="telegram-chat-id" type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="e.g. -1001234567890" {{ 'readonly' if 'telegram_chat_id' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
           </div>
         </div>
-      </div>
 
-      <div class="flex justify-end">
-        <button type="submit" class="btn btn-sm btn-primary">Save Notification Settings</button>
-      </div>
-    </form>
+        <div class="flex items-center pt-2 border-t border-base-300">
+          <button type="submit" class="btn btn-sm btn-primary">Save notification settings</button>
+        </div>
+      </form>
+    </div>
   </section>
 
   {% elif active_tab == 'tokens' %}
   <!-- API TOKENS TAB -->
-  <section class="bg-base-100 border border-base-content/10 rounded-xl p-5 space-y-4" x-data="{ scopePreset: 'full' }">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h2 class="text-sm font-semibold">Automation API Tokens</h2>
-        <p class="text-xs text-base-content/55">
-          Issue Bearer tokens (<code class="font-mono">fwt_*</code>) for headless access to <code class="font-mono">/api/v1/*</code> across all Fairway components (OpenAPI spec at <code class="font-mono">/api/v1/openapi.json</code>).
-        </p>
-      </div>
-    </div>
-
-    <form
-      hx-post="{{ url_for('ui.create_api_token_ui') }}"
-      hx-target="#api-tokens-table-wrap"
-      class="space-y-3 text-xs"
-    >
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+  <section class="card card-border bg-base-100 border-base-300" x-data="{ scopePreset: 'full' }">
+    <div class="card-body p-5 gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <label for="api-token-name" class="text-base-content/60">Token Name</label>
-          <input id="api-token-name" type="text" name="name" required placeholder="ansible-prod" class="input input-sm w-full mt-1 bg-base-200 border border-base-content/10 font-mono">
+          <h2 class="sg-heading text-sm font-bold">Automation API tokens</h2>
+          <p class="text-xs text-base-content/65">
+            Issue Bearer tokens (<code class="font-mono">fwt_*</code>) for headless access to <code class="font-mono">/api/v1/*</code> across all Fairway components (OpenAPI spec at <code class="font-mono">/api/v1/openapi.json</code>).
+          </p>
         </div>
-        <div>
-          <label for="api-token-preset" class="text-base-content/60">Access Level</label>
-          <select id="api-token-preset" name="scope_preset" x-model="scopePreset" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="full">Full Access (*) - All Components</option>
-            <option value="read">Read-Only (read)</option>
-            <option value="custom">Custom Scopes</option>
-          </select>
-        </div>
-        <div>
-          <label for="api-token-exp" class="text-base-content/60">Expiration</label>
-          <select id="api-token-exp" name="expires_in_days" class="select select-sm w-full mt-1 bg-base-200 border border-base-content/10">
-            <option value="0">Never</option>
-            <option value="30">30 days</option>
-            <option value="90">90 days</option>
-            <option value="365">365 days</option>
-          </select>
-        </div>
-        <button type="submit" class="btn btn-sm btn-primary">Create Token</button>
       </div>
 
-      <div x-show="scopePreset === 'custom'" x-cloak class="p-3 rounded-lg bg-base-200/60 border border-base-content/10 flex flex-wrap gap-3">
-        {% for sc in all_api_scopes if sc != '*' %}
-        <label class="label cursor-pointer gap-1.5 py-0">
-          <input type="checkbox" name="scopes" value="{{ sc }}" class="checkbox checkbox-xs" {{ 'checked' if sc == 'read' }}>
-          <span class="font-mono text-[11px]">{{ sc }}</span>
-        </label>
-        {% endfor %}
-      </div>
-    </form>
+      <form
+        hx-post="{{ url_for('ui.create_api_token_ui') }}"
+        hx-target="#api-tokens-table-wrap"
+        class="space-y-3 text-xs"
+      >
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+          <fieldset class="fieldset">
+            <label for="api-token-name" class="label text-xs font-medium text-base-content/80">Token name</label>
+            <input id="api-token-name" type="text" name="name" required placeholder="ansible-prod" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="api-token-preset" class="label text-xs font-medium text-base-content/80">Access level</label>
+            <select id="api-token-preset" name="scope_preset" x-model="scopePreset" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="full">Full access (*) - all components</option>
+              <option value="read">Read-only (read)</option>
+              <option value="custom">Custom scopes</option>
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="api-token-exp" class="label text-xs font-medium text-base-content/80">Expiration</label>
+            <select id="api-token-exp" name="expires_in_days" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="0">Never</option>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">365 days</option>
+            </select>
+          </fieldset>
+          <button type="submit" class="btn btn-sm btn-primary mb-0.5">Create token</button>
+        </div>
 
-    <div id="api-tokens-table-wrap">
-      {% include 'partials/api_tokens_table.html' %}
+        <div x-show="scopePreset === 'custom'" x-cloak class="p-3 rounded-box bg-base-100 border border-base-300 flex flex-wrap gap-3">
+          {% for sc in all_api_scopes if sc != '*' %}
+          <label class="label cursor-pointer gap-1.5 py-0">
+            <input type="checkbox" name="scopes" value="{{ sc }}" class="checkbox checkbox-xs" {{ 'checked' if sc == 'read' }}>
+            <span class="font-mono text-[11px]">{{ sc }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </form>
+
+      <div id="api-tokens-table-wrap">
+        {% include 'partials/api_tokens_table.html' %}
+      </div>
     </div>
   </section>
   {% endif %}

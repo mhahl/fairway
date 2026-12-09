@@ -7,27 +7,26 @@
 <title>__FW_STATUS__ __FW_STATUS_TEXT__</title>
 <style>__FW_CSS__</style>
 </head>
-<body class="min-h-screen bg-base-300 text-base-content antialiased">
+<body class="min-h-screen bg-base-200 text-base-content antialiased sg-grid-bg">
   <main class="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10">
     <section
       aria-labelledby="fw-block-heading"
-      class="card border border-base-content/10 bg-base-100 shadow-sm"
+      class="card card-border bg-base-100 border-base-300 sg-accent-top"
     >
       <div class="card-body gap-5 p-6 sm:p-8">
-        <div class="flex items-center justify-between gap-3">
-          <h1 id="fw-block-heading" class="text-xl font-semibold tracking-tight text-base-content">Request Blocked</h1>
-          <span class="font-mono text-xs text-error">HTTP __FW_STATUS__</span>
+        <div class="space-y-2">
+          <span class="badge badge-soft badge-error badge-sm font-mono tabular-nums">HTTP __FW_STATUS__</span>
+          <h1 id="fw-block-heading" class="sg-heading text-2xl font-bold tracking-tight text-base-content">Request blocked</h1>
+          <p class="text-sm leading-relaxed text-base-content/70">Access to this page was denied by the site&rsquo;s security policy.</p>
         </div>
 
-        <p class="text-sm leading-relaxed text-base-content/70">Access to this page was denied by the site&rsquo;s security policy.</p>
-
-        <p class="rounded-box border border-base-content/10 bg-base-200 p-4 text-xs leading-relaxed text-base-content/65">
+        <p class="rounded-box border border-base-300 bg-base-200 p-3.5 text-xs leading-relaxed text-base-content/70">
           If you believe this is a mistake, contact the site administrator and include the reference ID below.
         </p>
 
-        <footer class="flex items-center justify-between gap-3 border-t border-base-content/10 pt-4 text-xs text-base-content/50">
-          <span class="truncate">__FW_HOST__</span>
-          <span class="shrink-0 font-mono">Ref: __FW_REF__</span>
+        <footer class="flex items-center justify-between gap-3 rounded-box bg-neutral text-neutral-content border border-base-300 px-3.5 py-2.5 font-mono text-xs tabular-nums">
+          <span class="truncate text-neutral-content/70">__FW_HOST__</span>
+          <span class="shrink-0">Ref: <span class="text-accent">__FW_REF__</span></span>
         </footer>
       </div>
     </section>

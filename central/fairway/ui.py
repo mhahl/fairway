@@ -427,22 +427,22 @@ def domain_of(url: str | None) -> str:
 
 _HUMAN_ACTION_LABELS: dict[str, str] = {
     # URL Rule & Scenario enforcement actions
-    "instant_ban": "Instant Ban",
-    "block_and_count": "Block & Ban",
+    "instant_ban": "Instant ban",
+    "block_and_count": "Block & ban",
     "block": "Block",
-    "challenge": "PoW Challenge",
+    "challenge": "PoW challenge",
     "ban": "Ban",
     "allow": "Allow",
-    "log_only": "Log Only",
+    "log_only": "Log only",
     # Access Log outcomes
     "blocked": "Blocked",
     "allowed": "Allowed",
-    "challenge_issued": "Challenge Sent",
-    "challenge_passed": "Challenge Passed",
-    "challenge_failed": "Challenge Failed",
-    "rule_allow": "Allowed by Rule",
-    "dry_run_rule": "Dry-Run Match",
-    "trusted_proxy": "Trusted Proxy",
+    "challenge_issued": "Challenge sent",
+    "challenge_passed": "Challenge passed",
+    "challenge_failed": "Challenge failed",
+    "rule_allow": "Allowed by rule",
+    "dry_run_rule": "Dry-run match",
+    "trusted_proxy": "Trusted proxy",
 }
 
 
@@ -1410,7 +1410,7 @@ def decisions():
     return render_template(
         "decisions.html",
         page="decisions",
-        page_title="Active Decisions",
+        page_title="Active decisions",
         page_subtitle="Active IP & CIDR bans, challenges, and threat feed entries currently enforced at the edge.",
         **data,
     )
@@ -2139,7 +2139,7 @@ def logs():
     return render_template(
         "logs.html",
         page="logs",
-        page_title="Access Logs",
+        page_title="Access logs",
         page_subtitle="Real-time edge request stream with plain-English block diagnosis and one-click noise tuning.",
         **data,
     )
@@ -2493,7 +2493,7 @@ def nodes():
     return render_template(
         "nodes.html",
         page="nodes",
-        page_title="Security Engines",
+        page_title="Security engines",
         page_subtitle="Connected Caddy edge nodes, sync freshness, and per-engine bypass & logging overrides.",
         **data,
     )
@@ -4450,7 +4450,7 @@ def rules():
     return render_template(
         "rules.html",
         page="rules",
-        page_title="Rules & Scenarios",
+        page_title="Rules & scenarios",
         page_subtitle="Automatic URL/header edge rules and multi-request behavioral detectors that trigger blocks or bans.",
         **data,
     )
@@ -4580,7 +4580,7 @@ def new_url_rule_page():
     return render_template(
         "url_rule_editor.html",
         page="rules",
-        page_title="New URL Rule",
+        page_title="New URL rule",
         is_new=True,
         rule=rule,
         rule_yaml=STARTER_URL_RULE_YAML,
@@ -4702,7 +4702,7 @@ def new_scenario_page():
     return render_template(
         "scenario_editor.html",
         page="rules",
-        page_title="New Behavioral Scenario",
+        page_title="New behavioral scenario",
         is_new=True,
         scenario=sc,
         scenario_yaml=STARTER_SCENARIO_YAML,
@@ -6585,7 +6585,7 @@ def compute_challenge():
     return render_template(
         "pow.html",
         page="pow",
-        page_title="Compute Challenge",
+        page_title="Compute challenge",
         page_subtitle="Proof-of-Work browser challenges that stop automated scrapers without CAPTCHAs.",
         **data,
     )

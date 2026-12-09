@@ -23,7 +23,7 @@ def test_dedicated_url_rule_and_scenario_builder_pages(client, fairway_ctx):
     r_new = client.get("/rules/url/new?path=/signalexchange.SignalExchange/&host=nb.example.com&method=POST")
     assert r_new.status_code == 200
     html_new = r_new.get_data(as_text=True)
-    assert "Quick-Start Templates" in html_new
+    assert "Quick-start templates" in html_new
     assert "/signalexchange.SignalExchange/" in html_new
     assert "nb.example.com" in html_new
 
@@ -53,7 +53,7 @@ def test_dedicated_url_rule_and_scenario_builder_pages(client, fairway_ctx):
     assert r_edit_pg.status_code == 200
     edit_html = r_edit_pg.get_data(as_text=True)
     assert "Builder Test Rule" in edit_html
-    assert "24h Rule Activity" in edit_html
+    assert "24h rule activity" in edit_html
 
     # Save edit from page
     r_save = client.post(
@@ -84,7 +84,7 @@ def test_dedicated_url_rule_and_scenario_builder_pages(client, fairway_ctx):
     # 2. Dedicated Scenario Builder page
     r_sc_new = client.get("/rules/scenarios/new")
     assert r_sc_new.status_code == 200
-    assert "Create Behavioral Scenario" in r_sc_new.get_data(as_text=True)
+    assert "Create behavioral scenario" in r_sc_new.get_data(as_text=True)
 
     r_sc_create = client.post(
         "/rules/scenarios",
@@ -174,8 +174,8 @@ def test_quick_ignore_node_path_command_palette_and_overview_health(client, fair
 
     # Logs table renders Create Rule & Ignore Log Path actions
     logs_html = client.get("/partials/logs/table").get_data(as_text=True)
-    assert "Create Rule from Path" in logs_html
-    assert "Ignore Log Path on edge-nb-01" in logs_html
+    assert "Create rule from path" in logs_html
+    assert "Ignore log path on edge-nb-01" in logs_html
 
     # One-click ignore_log_paths & bypass_paths append cleanly
     r_ig = client.post(
@@ -211,11 +211,11 @@ def test_quick_ignore_node_path_command_palette_and_overview_health(client, fair
 
     # Overview renders actionable health cards and Top Firing Rules
     ov_html = client.get("/").get_data(as_text=True)
-    assert "Pending Approval" in ov_html
-    assert "Offline Engines" in ov_html
-    assert "Config Sync Pending" in ov_html
-    assert "Blocklist Sync Errors" in ov_html
-    assert "Top Firing Rules" in ov_html
+    assert "Pending approval" in ov_html
+    assert "Offline engines" in ov_html
+    assert "Config sync pending" in ov_html
+    assert "Blocklist sync errors" in ov_html
+    assert "Top firing rules" in ov_html
     assert "/rules/url/rule_env_probe" in ov_html
 
 
@@ -230,12 +230,12 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
     from fairway.ui import human_action
 
     # human_action filter maps raw enums cleanly
-    assert human_action("instant_ban") == "Instant Ban"
-    assert human_action("block_and_count") == "Block & Ban"
-    assert human_action("challenge") == "PoW Challenge"
-    assert human_action("challenge_issued") == "Challenge Sent"
-    assert human_action("rule_allow") == "Allowed by Rule"
-    assert human_action("dry_run_rule") == "Dry-Run Match"
+    assert human_action("instant_ban") == "Instant ban"
+    assert human_action("block_and_count") == "Block & ban"
+    assert human_action("challenge") == "PoW challenge"
+    assert human_action("challenge_issued") == "Challenge sent"
+    assert human_action("rule_allow") == "Allowed by rule"
+    assert human_action("dry_run_rule") == "Dry-run match"
 
     # 1. Global shell: unified search trigger, styled confirm modal, ETag in tooltip, page subtitles
     rules_html = client.get("/rules").get_data(as_text=True)
@@ -246,11 +246,11 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
     assert "Automatic URL/header edge rules and multi-request behavioral detectors" in rules_html
 
     # 2. /rules 3-tab layout, header Test Request toggle, Filters popover, read-only Action pills
-    assert "URL Rules" in rules_html
+    assert "URL rules" in rules_html
     assert "Scenarios" in rules_html
-    assert "YAML Editor" in rules_html
-    assert "Test Request" in rules_html
-    assert "Filter &amp; Sort" in rules_html
+    assert "YAML editor" in rules_html
+    assert "Test request" in rules_html
+    assert "Filter &amp; sort" in rules_html
     # Dead legacy inline addRuleModal must be gone
     assert 'x-show="addRuleModal"' not in rules_html
     # Inline action <select> must be replaced with read-only human-readable Action pills
@@ -321,15 +321,15 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
 
     logs_table = client.get("/partials/logs/table").get_data(as_text=True)
     assert "data-log-diagnosis" in logs_table
-    assert "Challenge Sent" in logs_table
+    assert "Challenge sent" in logs_table
     assert 'title="Raw action: challenge_issued"' in logs_table
-    assert "Create Policy" in logs_table
-    assert "Tune / Reduce Noise" in logs_table
+    assert "Create policy" in logs_table
+    assert "Tune / reduce noise" in logs_table
 
     # 5. Blocklists uses consistent tabs-border + page subtitle
     bl_html = client.get("/blocklists").get_data(as_text=True)
-    assert "Threat Feeds" in bl_html
-    assert "YAML Editor" in bl_html
+    assert "Threat feeds" in bl_html
+    assert "YAML editor" in bl_html
     assert "Managed threat feeds, GeoIP/ASN lists, and custom HTTP blocklists" in bl_html
 
 
@@ -445,7 +445,7 @@ def test_enterprise_ux_audit_remediations(client, fairway_ctx):
     assert "hx-confirm=" in dec_html
 
     pow_html = client.get("/pow").get_data(as_text=True)
-    assert "YAML Editor" in pow_html
+    assert "YAML editor" in pow_html
     assert 'aria-selected="' in pow_html
 
     settings_notif = client.get("/settings?tab=notifications").get_data(as_text=True)
@@ -454,5 +454,41 @@ def test_enterprise_ux_audit_remediations(client, fairway_ctx):
 
     settings_gen = client.get("/settings?tab=general").get_data(as_text=True)
     assert 'data-confirm="' in settings_gen
+
+    # 7. Sigaint Design System v3.0 compliance regression checks
+    assert 'data-theme="sigaint-dark"' in root_html
+    assert "sg-heading" in root_html
+    assert "sg-subbrand" in root_html
+    assert "stroke-[1.5]" in root_html
+    assert "backdrop-blur" not in root_html
+    assert "&#9654;" not in root_html
+
+    static_dir = pathlib.Path(__file__).resolve().parents[1] / "fairway" / "static"
+    for font_file in (
+        "inter-latin-wght-normal.woff2",
+        "plus-jakarta-sans-latin-wght-normal.woff2",
+        "jetbrains-mono-latin-wght-normal.woff2",
+    ):
+        assert (static_dir / "fonts" / font_file).is_file(), f"Missing self-hosted font {font_file}"
+
+    for tpl in templates_dir.rglob("*.html"):
+        text = tpl.read_text(encoding="utf-8")
+        assert "backdrop-blur" not in text, f"backdrop-blur found in {tpl.name}"
+        assert "stroke-[1.75]" not in text, f"Legacy 1.75px icon stroke found in {tpl.name}"
+        assert "&#9654;" not in text, f"Raw triangle entity found in {tpl.name}"
+        assert "rounded-2xl" not in text, f"Oversized rounded-2xl found in {tpl.name}"
+        assert not re.search(r"card card-border[^\n>]*bg-base-200", text), f"Inverted card bg-base-200 found in {tpl.name}"
+        assert not re.search(r"modal-box[^\n>]*bg-base-200", text), f"Inverted modal-box bg-base-200 found in {tpl.name}"
+
+    # True Primer Surface Elevation tokens in canonical sigaint-daisyui-plugin.css
+    plugin_css = (static_dir / "sigaint-daisyui-plugin.css").read_text(encoding="utf-8")
+    assert "--color-base-100: #131920;" in plugin_css
+    assert "--color-base-200: #0B0F14;" in plugin_css
+    assert "--color-base-100: #0C1117;" in plugin_css
+    assert "--color-base-200: #030508;" in plugin_css
+    assert "--root-bg: var(--color-base-200);" in plugin_css
+    assert "--sg-surface-header: #1C242E;" in plugin_css
+    assert "--sg-surface-header: #FAFBFD;" in plugin_css
+    assert "--menu-active-bg:" in plugin_css
 
 

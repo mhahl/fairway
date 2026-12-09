@@ -3,7 +3,7 @@
 
 {% if tab == 'yaml' %}
 <div
-  class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden"
+  class="card card-border bg-base-100 border-base-300 overflow-hidden"
   x-data="{
     loadYamlFile(evt) {
       const f = evt.target.files[0];
@@ -18,21 +18,21 @@
     }
   }"
 >
-  <div class="px-5 py-3 border-b border-base-content/10 flex flex-wrap items-center justify-between gap-3 bg-base-200/40">
+  <div class="px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h2 class="text-sm font-semibold">Compute Challenge YAML Configuration</h2>
-      <p class="text-xs text-base-content/55 mt-0.5">Scoped to <code class="font-mono">pow</code> (non-secret) and <code class="font-mono">pow_policies</code>. <code class="font-mono">pow_secret</code> is never exported.</p>
+      <h2 class="sg-heading text-sm font-bold">Compute challenge YAML configuration</h2>
+      <p class="text-xs text-base-content/65 mt-0.5">Scoped to <code class="font-mono">pow</code> (non-secret) and <code class="font-mono">pow_policies</code>. <code class="font-mono">pow_secret</code> is never exported.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load Compute Challenge YAML file" @change="loadYamlFile($event)" class="hidden">
-      <button type="button" @click="$refs.powYamlFileInput.click()" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-        {{ icon('upload', 'w-3.5 h-3.5') }} Load File
+      <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load compute challenge YAML file" @change="loadYamlFile($event)" class="hidden">
+      <button type="button" @click="$refs.powYamlFileInput.click()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+        {{ icon('upload', 'w-3.5 h-3.5 stroke-[1.5]') }} Load file
       </button>
-      <button type="button" @click="copyText($refs.powYamlArea.value, $el)" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-        {{ icon('copy', 'w-3.5 h-3.5') }} Copy
+      <button type="button" @click="copyText($refs.powYamlArea.value, $el)" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+        {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5]') }} Copy
       </button>
-      <a href="{{ url_for('ui.export_pow_yaml_route') }}" class="btn btn-xs btn-ghost border border-base-content/15 gap-1">
-        {{ icon('download', 'w-3.5 h-3.5') }} Download
+      <a href="{{ url_for('ui.export_pow_yaml_route') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1">
+        {{ icon('download', 'w-3.5 h-3.5 stroke-[1.5]') }} Download
       </a>
     </div>
   </div>
@@ -45,14 +45,14 @@
       data-yaml-height="tall"
       rows="20"
       spellcheck="false"
-      aria-label="Compute Challenge YAML configuration editor"
-      class="textarea w-full bg-base-300 border border-base-content/10 font-mono text-xs"
+      aria-label="Compute challenge YAML configuration editor"
+      class="textarea w-full bg-base-100 border-base-300 font-mono text-xs"
     >{{ yaml_doc }}</textarea>
 
     <div class="flex flex-wrap items-center justify-between gap-3">
       <label class="label cursor-pointer gap-2 py-0">
         <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
-        <span class="text-xs text-base-content/75">Replace existing Compute Challenge policies (uncheck to merge/upsert only)</span>
+        <span class="text-xs text-base-content/80">Replace existing compute challenge policies (uncheck to merge/upsert only)</span>
       </label>
       <div class="flex items-center gap-2">
         <button
@@ -60,8 +60,8 @@
           hx-post="{{ url_for('ui.validate_pow_yaml_editor') }}"
           hx-include="closest form"
           hx-target="#pow-yaml-result"
-          class="btn btn-sm btn-ghost border border-base-content/15"
-        >Validate &amp; Diff</button>
+          class="btn btn-sm bg-base-100 border-base-300"
+        >Validate &amp; diff</button>
         <button
           type="button"
           hx-post="{{ url_for('ui.apply_pow_yaml_editor') }}"
@@ -76,42 +76,42 @@
 </div>
 
 {% else %}
-<div class="bg-base-100 border border-base-content/10 rounded-xl overflow-hidden">
+<div class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
   {% if policies %}
-  <div class="px-3.5 py-2 border-b border-base-content/10 bg-base-200/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+  <div class="px-3.5 py-2 border-b border-base-300 sg-table-bar flex flex-wrap items-center justify-between gap-2 text-xs">
     <span class="font-mono tabular-nums text-base-content/75">
-      Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} Compute Challenge {{ 'policy' if pg.total == 1 else 'policies' }}
+      Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} compute challenge {{ 'policy' if pg.total == 1 else 'policies' }}
     </span>
-    <span class="text-[11px] text-base-content/55 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
+    <span class="text-[11px] text-base-content/60 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
   </div>
   <div class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto">
     <table class="table table-sm table-pin-rows w-full">
-      <thead>
-        <tr class="bg-base-200 border-b border-base-content/10 text-[11px] font-semibold uppercase tracking-wider text-base-content/65">
+      <thead class="text-xs">
+        <tr>
           <th>Policy</th>
           <th>Difficulty</th>
           <th>Mode</th>
-          <th>Host Scope</th>
+          <th>Host scope</th>
           <th>Exemptions</th>
-          <th>Dry-Run</th>
+          <th>Dry-run</th>
           <th>Enabled</th>
           <th class="text-right">Actions</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-base-content/5">
+      <tbody class="divide-y divide-base-300/60">
         {% for p in policies %}
-        <tr class="hover:bg-base-200/45 transition-colors {{ 'opacity-60' if not p.enabled }}">
+        <tr class="hover:bg-base-200/70 transition-colors {{ 'opacity-60' if not p.enabled }}">
           <td>
             <div class="font-semibold text-xs">{{ p.name }}</div>
             <div class="flex items-center gap-1.5 mt-1">
-              <span class="font-mono text-[10px] text-base-content/55">{{ p.id }}</span>
+              <span class="font-mono text-[10px] text-base-content/60">{{ p.id }}</span>
               <span class="badge badge-xs badge-ghost font-mono text-[10px]">
                 {{ 'exact' if p.specificity == 'exact' else ('wildcard' if p.specificity == 'wildcard' else 'catch-all') }}
               </span>
             </div>
           </td>
           <td class="whitespace-nowrap">
-            <span class="badge badge-xs badge-soft badge-info font-mono tabular-nums">D{{ p.difficulty }}</span>
+            <span class="badge badge-xs badge-soft badge-accent font-mono tabular-nums">D{{ p.difficulty }}</span>
           </td>
           <td class="whitespace-nowrap">
             <button
@@ -119,7 +119,7 @@
               hx-post="{{ url_for('ui.update_pow_policy', policy_id=p.id) }}"
               hx-vals="{{ {'toggle': 'mode', 'p': pg.page, 'per_page': pg.per_page}|tojson|forceescape }}"
               hx-target="#pow-policies-wrap"
-              title="Click to switch between Auto and Interactive mode"
+              title="Click to switch between auto and interactive mode"
               class="badge badge-xs cursor-pointer font-mono {% if p.mode == 'interactive' %} badge-soft badge-info {% else %} badge-ghost {% endif %}"
             >{{ p.mode }}</button>
           </td>
@@ -130,7 +130,7 @@
                 <span class="badge badge-xs badge-ghost font-mono max-w-[180px] truncate" title="{{ h }}">{{ h }}</span>
                 {% endfor %}
                 {% if p.include_hosts|length > 3 %}
-                <span class="badge badge-xs badge-ghost font-mono text-base-content/55" title="{{ p.include_hosts[3:]|join(', ') }}">+{{ p.include_hosts|length - 3 }}</span>
+                <span class="badge badge-xs badge-ghost font-mono text-base-content/60" title="{{ p.include_hosts[3:]|join(', ') }}">+{{ p.include_hosts|length - 3 }}</span>
                 {% endif %}
               {% else %}
                 <span class="badge badge-xs badge-ghost font-mono">* (all hosts)</span>
@@ -154,7 +154,7 @@
               <span class="badge badge-xs badge-ghost font-mono">{{ ep }}</span>
               {% endfor %}
               {% if p.exempt_paths|length > 4 %}
-              <span class="badge badge-xs badge-ghost font-mono text-base-content/55">+{{ p.exempt_paths|length - 4 }} paths</span>
+              <span class="badge badge-xs badge-ghost font-mono text-base-content/60">+{{ p.exempt_paths|length - 4 }} paths</span>
               {% endif %}
               {% if p.exempt_user_agents %}
               <span class="badge badge-xs badge-ghost">{{ p.exempt_user_agents|length }} UA</span>
@@ -191,17 +191,17 @@
                 hx-target="#pow-modal-slot"
                 class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
                 aria-label="Edit policy {{ p.name }}"
-                title="Edit Policy"
-              >{{ icon('edit', 'w-3.5 h-3.5') }}</button>
+                title="Edit policy"
+              >{{ icon('edit', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
               <button
                 type="button"
                 hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id, p=pg.page, per_page=pg.per_page) }}"
                 hx-target="#pow-policies-wrap"
-                hx-confirm="Delete Compute Challenge policy '{{ p.name }}'?"
-                class="btn btn-xs btn-ghost btn-square text-base-content/55 hover:text-error"
+                hx-confirm="Delete compute challenge policy '{{ p.name }}'?"
+                class="btn btn-xs btn-ghost btn-square text-base-content/60 hover:text-error"
                 aria-label="Delete policy {{ p.name }}"
-                title="Delete Policy"
-              >{{ icon('trash', 'w-3.5 h-3.5') }}</button>
+                title="Delete policy"
+              >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
             </div>
           </td>
         </tr>
@@ -216,18 +216,20 @@
     params={'tab': 'policies'}
   ) }}
   {% else %}
-  <div class="py-16 px-6 text-center space-y-3">
-    <div class="w-12 h-12 rounded-xl bg-info/15 text-info border border-info/25 flex items-center justify-center mx-auto">
-      {{ icon('shield', 'w-6 h-6') }}
+  <div class="bg-base-100 py-12 px-6 text-center space-y-3">
+    <div class="text-base-content/50 flex justify-center">
+      {{ icon('shield', 'w-6 h-6 stroke-[1.5]') }}
     </div>
-    <h3 class="text-sm font-semibold">No Compute Challenge policies configured yet</h3>
-    <p class="text-xs text-base-content/55 max-w-md mx-auto">Create a named Compute Challenge policy to protect specific domains (e.g. <code class="font-mono">git.example.com</code> at D5) or all hosts with lightweight browser Compute Challenges.</p>
-    <button
-      type="button"
-      hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"
-      hx-target="#pow-modal-slot"
-      class="btn btn-sm btn-primary gap-1.5"
-    >{{ icon('plus', 'w-4 h-4') }} Create First Challenge Policy</button>
+    <h2 class="sg-heading text-base font-bold">No compute challenge policies configured yet</h2>
+    <p class="text-xs text-base-content/70 max-w-md mx-auto">Create a named compute challenge policy to protect specific domains (e.g. <code class="font-mono">git.example.com</code> at D5) or all hosts with lightweight browser challenges.</p>
+    <div class="flex justify-center pt-1">
+      <button
+        type="button"
+        hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"
+        hx-target="#pow-modal-slot"
+        class="btn btn-sm btn-primary gap-1.5"
+      >{{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Create first challenge policy</button>
+    </div>
   </div>
   {% endif %}
 </div>

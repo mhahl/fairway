@@ -1,10 +1,10 @@
 {% if ok %}
-<div role="status" class="alert alert-success alert-soft text-xs py-2.5 flex-col items-start gap-1">
+<div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex-col items-start gap-1">
   <div class="font-semibold">
     {{ 'YAML applied and synced to fleet cache.' if applied else 'YAML is valid and ready to apply.' }}
   </div>
   {% if diff %}
-  <div class="flex flex-wrap gap-3 font-mono tabular-nums text-[11px] text-base-content/80">
+  <div class="flex flex-wrap gap-3 font-mono tabular-nums text-[11px] text-base-content/85">
     {% for sec, d in diff.items() %}
     <span>
       {{ sec }}: {{ d.total }}
@@ -15,17 +15,17 @@
   {% endif %}
 </div>
 {% else %}
-<div role="alert" class="alert alert-error alert-soft text-xs py-2.5 flex-col items-stretch gap-1.5">
+<div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex-col items-stretch gap-2">
   <div class="flex items-center justify-between gap-2 w-full">
-    <span class="font-semibold">YAML Validation Error</span>
+    <span class="font-semibold">YAML validation error</span>
     {% if error_line %}
     <button
       type="button"
       onclick="window.FairwayYamlEditor && window.FairwayYamlEditor.focusClosest(this, {{ error_line }}, {{ error_col or 1 }})"
-      class="btn btn-xs btn-ghost border border-error/30 text-error font-mono"
+      class="btn btn-xs bg-base-100 border-base-300 text-error font-mono tabular-nums"
     >Jump to line {{ error_line }}</button>
     {% endif %}
   </div>
-  <pre class="font-mono text-[11px] text-base-content break-all whitespace-pre-wrap">{{ error }}</pre>
+  <pre class="p-2.5 rounded-field bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] break-all whitespace-pre-wrap">{{ error }}</pre>
 </div>
 {% endif %}

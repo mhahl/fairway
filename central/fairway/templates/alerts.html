@@ -9,7 +9,7 @@
   @keydown.escape.window="closeMenu()"
   @resize.window="closeMenu()"
 >
-  <!-- Blueprint Filter Bar -->
+  <!-- Filter Toolbar -->
   <form
     id="alerts-filter"
     x-ref="filterForm"
@@ -18,12 +18,12 @@
     hx-target="#alerts-table-wrap"
     hx-indicator="#alerts-loading"
     hx-trigger="change, refreshAlerts, keyup changed delay:300ms from:input[name='q']"
-    class="bg-base-100 border border-base-content/10 rounded-xl p-3 flex flex-wrap items-center gap-2.5"
+    class="rounded-box bg-base-100 border border-base-300 p-3 flex flex-wrap items-center gap-2.5"
   >
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-200 border-base-content/10 font-mono text-xs gap-2">
-      <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5') }}</span>
+    <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
@@ -37,25 +37,25 @@
         x-show="q.length > 0"
         x-cloak
         @click="q = ''; triggerFilter(true)"
-        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/50 hover:text-base-content"
+        class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
-      >{{ icon('x', 'w-3 h-3') }}</button>
+      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
     </label>
 
-    <select name="node" x-model="node" aria-label="Filter by security engine" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto max-w-[180px]">
-      <option value="">All Security Engines</option>
+    <select name="node" x-model="node" aria-label="Filter by security engine" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[180px]">
+      <option value="">All security engines</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="range" x-model="rangeKey" aria-label="Filter by time range" class="select select-sm bg-base-200 border-base-content/10 text-xs w-auto">
+    <select name="range" x-model="rangeKey" aria-label="Filter by time range" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
       {% for rk, label in [('1h', 'Last 1 hour'), ('24h', 'Last 24 hours'), ('7d', 'Last 7 days'), ('all', 'All time')] %}
       <option value="{{ rk }}" {{ 'selected' if range_key == rk }}>{{ label }}</option>
       {% endfor %}
     </select>
 
-    <label class="label cursor-pointer gap-2 py-1 px-2.5 rounded-lg bg-base-200 border border-base-content/10 h-8">
+    <label class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8">
       <input type="checkbox" name="active_only" value="1" x-model="activeOnly" class="toggle toggle-xs">
       <span class="text-xs text-base-content/80 whitespace-nowrap">Active bans only</span>
     </label>
@@ -65,10 +65,10 @@
       x-show="hasActiveFilters"
       x-cloak
       @click="clearFilters()"
-      class="btn btn-ghost btn-sm text-xs text-base-content/70 hover:text-base-content gap-1"
+      class="btn btn-ghost btn-sm text-xs text-base-content/75 hover:text-base-content gap-1"
       title="Reset filters"
     >
-      {{ icon('x', 'w-3.5 h-3.5') }}
+      {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
       <span>Clear</span>
     </button>
 
@@ -91,50 +91,50 @@
     role="menu"
     aria-label="Alert quick actions"
   >
-    <ul class="menu menu-xs bg-base-100 border border-base-content/15 rounded-box shadow-2xl p-1.5 gap-0.5">
+    <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1">
         <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.ip"></span>
       </li>
       <li>
         <button type="button" @click="openDrawer(menu.drawerUrl); closeMenu()" class="gap-2">
-          {{ icon('eye', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>Inspect Incident</span>
+          {{ icon('eye', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>Inspect incident</span>
         </button>
       </li>
       <li>
         <a :href="logsUrlFor(menu.ip)" @click="closeMenu()" class="gap-2">
-          {{ icon('terminal', 'w-3.5 h-3.5 text-base-content/60') }}
-          <span>View Access Logs</span>
+          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          <span>View access logs</span>
         </a>
       </li>
       <li>
         <button type="button" @click="copyMenuIp()" class="gap-2">
-          {{ icon('copy', 'w-3.5 h-3.5 text-base-content/60') }}
+          {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
           <span>Copy IP address</span>
         </button>
       </li>
-      <li class="my-1 border-t border-base-content/10 pointer-events-none"></li>
+      <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="runDecision('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5') }}
+          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>Ban IP · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
-          {{ icon('shield', 'w-3.5 h-3.5') }}
-          <span>Compute Challenge · 24h</span>
+          {{ icon('shield', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Compute challenge · 24h</span>
         </button>
       </li>
       <li x-show="menu.revokeUrl">
         <button type="button" @click="revokeDecision()" class="gap-2 text-warning hover:bg-warning/15">
-          {{ icon('x', 'w-3.5 h-3.5') }}
-          <span>Revoke Active Decision</span>
+          {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          <span>Revoke active decision</span>
         </button>
       </li>
       <li>
         <button type="button" @click="allowlistIp()" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5') }}
+          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
           <span>Allowlist IP</span>
         </button>
       </li>

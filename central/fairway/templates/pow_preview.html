@@ -1,6 +1,6 @@
 {% from 'partials/_icons.html' import icon %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="sigaint-dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -12,33 +12,36 @@
   (function () {
     try {
       var t = localStorage.getItem('fairway-theme');
-      if (t === 'corporate' || t === 'night') {
+      if (t === 'night') t = 'sigaint-dark';
+      else if (t === 'corporate') t = 'sigaint-light';
+      if (t === 'sigaint-dark' || t === 'sigaint-light' || t === 'sigaint-dark-hc' || t === 'sigaint-light-hc') {
         document.documentElement.setAttribute('data-theme', t);
       }
     } catch (e) {}
   })();
 </script>
 </head>
-<body class="min-h-screen bg-base-300 text-base-content antialiased">
+<body class="min-h-screen bg-base-200 text-base-content font-sans antialiased sg-grid-bg">
   <main class="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-4 px-4 py-10">
-    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/60">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-base-content/70">
       <a
         href="{{ url_for('ui.compute_challenge') }}"
-        class="btn btn-xs btn-ghost gap-1"
-      >{{ icon('arrow-left', 'w-3.5 h-3.5') }}<span>Back to Compute Challenge</span></a>
+        class="btn btn-xs gap-1"
+      >{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back to compute challenge</span></a>
       <a
         href="{{ url_for('ui.pow_challenge_preview', difficulty=difficulty, mode=('auto' if interactive else 'interactive')) }}"
-        class="btn btn-xs btn-ghost border border-base-content/15"
-      >Switch to {% if interactive %}Auto{% else %}Interactive{% endif %}</a>
+        class="btn btn-xs"
+      >Switch to {% if interactive %}auto{% else %}interactive{% endif %}</a>
     </div>
 
     <section
       aria-labelledby="fw-heading"
-      class="card border border-base-content/10 bg-base-100 shadow-sm"
+      class="card card-border bg-base-100 border-base-300 sg-accent-top"
     >
       <div class="card-body gap-5 p-6 sm:p-8">
         <div class="space-y-1.5">
-          <h1 id="fw-heading" class="text-xl font-semibold tracking-tight text-base-content">{{ page_title }}</h1>
+          <span class="badge badge-soft badge-accent badge-sm font-mono">Browser check</span>
+          <h1 id="fw-heading" class="sg-heading text-xl font-bold tracking-tight text-base-content">{{ page_title }}</h1>
           <p class="text-sm leading-relaxed text-base-content/70">{{ page_subtitle }}</p>
         </div>
 
@@ -47,16 +50,16 @@
             <button
               id="fw-verify-btn"
               type="button"
-              class="btn btn-primary btn-block h-12 justify-start gap-3 px-4"
+              class="btn btn-primary btn-block h-11 justify-start gap-3 px-4"
             >
-              <span class="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border border-current/60" aria-hidden="true"></span>
+              <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-current/70" aria-hidden="true"></span>
               <span class="text-sm font-medium">Verify you are human</span>
             </button>
           </div>
 
           <div id="fw-progress" class="{% if interactive %}hidden{% endif %}">
-            <div class="space-y-2.5 rounded-box border border-base-content/10 bg-base-200 p-4">
-              <progress id="fw-bar" class="progress h-2 w-full" aria-label="Browser verification progress"></progress>
+            <div class="space-y-2.5 rounded-box border border-base-300 bg-base-200 p-4">
+              <progress id="fw-bar" class="progress progress-primary h-2 w-full" aria-label="Browser verification progress"></progress>
               <p id="fw-status" class="text-xs text-base-content/70" role="status" aria-live="polite">Checking your browser&hellip;</p>
             </div>
           </div>
@@ -64,13 +67,13 @@
           <p id="fw-interact-status" class="hidden text-xs text-error" role="status" aria-live="polite"></p>
 
           <div id="fw-actions" class="hidden">
-            <button id="fw-rerun" type="button" class="btn btn-sm btn-block">Run preview again</button>
+            <button id="fw-rerun" type="button" class="btn btn-sm btn-block bg-base-100 border-base-300">Run preview again</button>
           </div>
         </div>
 
-        <footer class="flex items-center justify-between gap-3 border-t border-base-content/10 pt-4 text-xs text-base-content/50">
-          <span class="truncate">Preview</span>
-          <span class="shrink-0 font-mono">Ref: {{ ref_id }}</span>
+        <footer class="flex items-center justify-between gap-3 rounded-box bg-neutral text-neutral-content border border-base-300 px-3.5 py-2.5 font-mono text-xs tabular-nums">
+          <span class="truncate text-neutral-content/70">Preview</span>
+          <span class="shrink-0">Ref: <span class="text-accent">{{ ref_id }}</span></span>
         </footer>
       </div>
     </section>
