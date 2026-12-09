@@ -80,10 +80,14 @@ def test_mgmt_api_blocklist_sync_no_typeerror_and_rules_test_bad_headers(
     _, admin_tok = create_api_token(db, name="bl-admin", scopes=["*"], created_by="test")
     hdrs = _bearer(admin_tok)
 
-    monkeypatch.setattr(
-        "fairway.feeds.socket.getaddrinfo",
-        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
-    )
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "feeds.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("fairway.feeds.socket.getaddrinfo", _fake_getaddrinfo)
 
     class _FakeResp:
         status_code = 200
@@ -154,10 +158,14 @@ def test_yaml_bomb_redos_smtp_ssrf_and_pinned_feed_adapter(monkeypatch):
         Notifier._validate_smtp_target("169.254.169.254", 25)
 
     # Pinned-IP resolution returns validated IPs and builds adapter
-    monkeypatch.setattr(
-        "fairway.feeds.socket.getaddrinfo",
-        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
-    )
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "feeds.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("fairway.feeds.socket.getaddrinfo", _fake_getaddrinfo)
     norm_url, ips = resolve_and_validate_feed_url("https://feeds.example.test/list.txt")
     assert norm_url == "https://feeds.example.test/list.txt"
     assert ips == ["93.184.216.34"]

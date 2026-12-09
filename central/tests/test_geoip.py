@@ -137,9 +137,16 @@ def test_notifier_smtp_port_fallback_header_sanitization_and_logging(fairway_ctx
         def send_message(self, msg):
             sent_calls.append((self.host, self.port, msg))
 
+    import socket as _socket
+
+    _real_getaddrinfo = _socket.getaddrinfo
     monkeypatch.setattr(
         "fairway.notifier.socket.getaddrinfo",
-        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+        lambda host, port, *a, **kw: (
+            [(2, 1, 6, "", ("93.184.216.34", port))]
+            if str(host).endswith(".example.test")
+            else _real_getaddrinfo(host, port, *a, **kw)
+        ),
     )
     monkeypatch.setattr("fairway.notifier.smtplib.SMTP", FakeSMTP)
 
@@ -212,9 +219,16 @@ def test_notifier_smtp_tls_context_and_telegram_token_redaction(fairway_ctx, mon
         def send_message(self, msg):
             pass
 
+    import socket as _socket
+
+    _real_getaddrinfo = _socket.getaddrinfo
     monkeypatch.setattr(
         "fairway.notifier.socket.getaddrinfo",
-        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", port))],
+        lambda host, port, *a, **kw: (
+            [(2, 1, 6, "", ("93.184.216.34", port))]
+            if str(host).endswith(".example.test")
+            else _real_getaddrinfo(host, port, *a, **kw)
+        ),
     )
     monkeypatch.setattr("smtplib.SMTP", FakeSMTP)
     monkeypatch.setattr("smtplib.SMTP_SSL", FakeSMTP)
