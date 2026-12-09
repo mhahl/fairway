@@ -269,10 +269,7 @@
                     class="{{ 'menu-active font-medium' if page == 'nodes' else 'text-base-content/75' }}"
                   >
                     <span class="flex items-center gap-2.5 min-w-0">{{ icon('server') }}<span x-show="!collapsed" class="truncate">Security Engines</span></span>
-                    <span x-show="!collapsed" class="badge badge-xs badge-ghost font-mono tabular-nums gap-1.5">
-                      <span class="status status-xs {{ 'status-success' if nav_total_nodes > 0 and nav_online_nodes == nav_total_nodes else 'status-warning' }}"></span>
-                      {{ nav_online_nodes }}/{{ nav_total_nodes }}
-                    </span>
+                    <span x-show="!collapsed" class="badge badge-xs font-mono tabular-nums {{ 'badge-soft badge-success' if nav_total_nodes > 0 and nav_online_nodes == nav_total_nodes else 'badge-soft badge-warning' }}">{{ nav_online_nodes }}/{{ nav_total_nodes }}</span>
                   </a>
                 </li>
                 <li>

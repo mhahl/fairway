@@ -36,12 +36,28 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-100 border border-base-content/10 p-0.5">
-        <button type="button" role="tab" :aria-selected="mode === 'form'" @click="setMode('form')" class="tab text-xs font-medium" :class="mode === 'form' ? 'tab-active' : 'text-base-content/65'">
-          {{ 'Guided Wizard' if is_new else 'Visual Builder' }}
+      <div role="tablist" aria-label="Editor mode" class="join">
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="mode === 'form'"
+          @click="setMode('form')"
+          class="join-item btn btn-xs gap-1.5 font-medium"
+          :class="mode === 'form' ? 'btn-primary' : 'bg-base-100 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-200'"
+        >
+          {{ icon('sliders', 'w-3.5 h-3.5') }}
+          <span>{{ 'Guided Wizard' if is_new else 'Visual Builder' }}</span>
         </button>
-        <button type="button" role="tab" :aria-selected="mode === 'yaml'" @click="setMode('yaml')" class="tab text-xs font-mono font-medium" :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/65'">
-          YAML
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="mode === 'yaml'"
+          @click="setMode('yaml')"
+          class="join-item btn btn-xs gap-1.5 font-medium"
+          :class="mode === 'yaml' ? 'btn-primary' : 'bg-base-100 border border-base-content/15 text-base-content/75 hover:text-base-content hover:bg-base-200'"
+        >
+          {{ icon('terminal', 'w-3.5 h-3.5') }}
+          <span>YAML</span>
         </button>
       </div>
       {% if not is_new and r.is_modified %}
