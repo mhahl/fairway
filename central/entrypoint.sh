@@ -160,7 +160,7 @@ if [ -n "${FAIRWAY_OIDC_ALLOWED_EMAILS:-}" ]; then
   PROXY_ARGS+=("--authenticated-emails-file=${EMAILS_FILE}")
 fi
 
-oauth2-proxy "${PROXY_ARGS[@]}" &
+sigaint-entrypoint "${PROXY_ARGS[@]}" &
 PROXY_PID=$!
 
 EXIT_CODE=0

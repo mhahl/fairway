@@ -10,7 +10,7 @@ COPY fairway/templates ./fairway/templates
 COPY fairway/ui.py ./fairway/ui.py
 RUN npm run build:fonts && npm run build:css && npm run build:editor && npm run build:icons
 
-FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 AS oauth2-proxy
+FROM ghcr.io/sigaint-au/oidc-proxy-sigaint:latest AS oauth2-proxy
 
 FROM docker.io/library/python:3.15-slim
 ENV PYTHONUNBUFFERED=1 \
@@ -20,7 +20,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY --from=oauth2-proxy /bin/oauth2-proxy /usr/local/bin/oauth2-proxy
+COPY --from=oauth2-proxy /usr/bin/oauth2-proxy /usr/bin/oauth2-proxy
+COPY --from=oauth2-proxy /usr/bin/sigaint-entrypoint /usr/local/bin/sigaint-entrypoint
 COPY fairway ./fairway
 COPY --from=css-builder /build/fairway/static/app.css ./fairway/static/app.css
 COPY --from=css-builder /build/fairway/static/fonts ./fairway/static/fonts
