@@ -77,7 +77,7 @@
                 {% endif %}
               </div>
               {% if d.asn_org %}
-              <div class="text-xs text-base-content/60 truncate max-w-[260px] mt-0.5">{{ d.asn_org }}</div>
+              <div class="text-xs text-base-content/60 truncate max-w-[340px] mt-0.5">{{ d.asn_org }}</div>
               {% endif %}
             </td>
             <td>
@@ -88,10 +88,10 @@
                 <span class="badge badge-xs badge-soft badge-error font-mono">ban</span>
                 {% endif %}
                 <span class="badge badge-xs badge-ghost font-mono">{{ d.source }}</span>
-                <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[260px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
+                <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[360px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
               </div>
               {% if d.reason and d.scenario and d.reason != d.scenario %}
-              <div class="text-xs text-base-content/60 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
+              <div class="text-xs text-base-content/60 truncate max-w-lg mt-0.5">{{ d.reason }}</div>
               {% endif %}
             </td>
             <td class="whitespace-nowrap">

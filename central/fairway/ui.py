@@ -6156,7 +6156,6 @@ def settings():
         page="settings",
         page_title="Settings",
         page_subtitle="Global allowlists, fleet engine defaults, notification webhooks, and automation API tokens.",
-        page_max_width="max-w-5xl",
         **_settings_context(active_tab=active_tab),
     )
 

@@ -521,12 +521,15 @@ def test_sigaint_v3_primer_design_compliance(client, fairway_ctx):
         html = client.get(url).get_data(as_text=True)
         assert len(re.findall(r"<h1\b", html)) == 1, f"Expected single <h1> on {url}"
 
-    # 3. Critical error banner & 4-theme accessibility selector
+    # 3. Critical error banner, Corvus-style side-nav shell (no desktop sticky header / max-w cap), & 4-theme selector
     root_html = client.get("/").get_data(as_text=True)
     assert 'id="fairway-system-error-banner"' in root_html
     assert "showsystemerror" in root_html
     assert "htmx:sendError" in root_html
     assert "sg-subbrand-divider" in root_html
+    assert 'id="app-sidenav"' in root_html
+    assert "max-w-7xl" not in root_html
+    assert "max-w-5xl" not in root_html
 
     settings_html = client.get("/settings?tab=general").get_data(as_text=True)
     for theme_id in ("sigaint-dark", "sigaint-light", "sigaint-dark-hc", "sigaint-light-hc"):

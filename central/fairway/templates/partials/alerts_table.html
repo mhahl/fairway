@@ -44,7 +44,7 @@
               type="button"
               data-drawer-url="{{ drawer_url }}"
               @click.stop="openDrawer($el.dataset.drawerUrl)"
-              class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[240px] cursor-pointer hover:border-base-300"
+              class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[300px] cursor-pointer hover:border-base-300"
               aria-label="Inspect alert {{ a.scenario }} for {{ a.ip }}"
             >
               {{ icon('alert', 'w-4 h-4 stroke-[1.5] text-warning shrink-0') }}
@@ -57,11 +57,11 @@
               <span class="font-mono tabular-nums text-xs font-semibold">{{ a.ip }}</span>
             </div>
             {% if a.asn_org %}
-            <div class="text-xs text-base-content/60 truncate max-w-[240px]">{{ a.asn_org }}</div>
+            <div class="text-xs text-base-content/60 truncate max-w-[300px]">{{ a.asn_org }}</div>
             {% endif %}
           </td>
           <td>
-            <div class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[200px]">{{ a.host or '-' }}</div>
+            <div class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[280px]">{{ a.host or '-' }}</div>
             <div class="font-mono text-xs text-base-content/60">{{ a.node_name or '-' }}</div>
           </td>
           <td class="whitespace-nowrap">

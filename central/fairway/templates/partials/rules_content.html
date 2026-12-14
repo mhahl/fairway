@@ -18,7 +18,7 @@
       @click="toggleRule($el.dataset.ruleId, $event)"
     >
   </td>
-  <td class="max-w-[320px]">
+  <td class="max-w-md">
     <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) }}" class="font-medium text-xs hover:text-primary hover:underline transition-colors">{{ r.name }}</a>
     {% if r.summary %}
     <div class="text-xs text-base-content/65 mt-0.5 leading-snug">{{ r.summary }}</div>
@@ -35,7 +35,7 @@
       <span class="font-mono text-xs text-base-content/60" title="Rule ID: {{ r.id }} · Category: {{ r.category }}">{{ r.category }}</span>
     </div>
   </td>
-  <td class="max-w-[320px]">
+  <td class="max-w-md">
     <div class="flex flex-wrap gap-1 mb-1">
       {% if r.negate %}
       <span class="badge badge-xs badge-soft badge-error font-mono" title="Negated pattern match">NOT</span>
@@ -44,7 +44,7 @@
       <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-xs">(missing)</code>
       {% endif %}
       {% for p in r.patterns[:2] %}
-      <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-xs truncate max-w-[180px]" title="{{ p }}">{{ p }}</code>
+      <code class="px-1.5 py-0.5 rounded bg-base-200 border border-base-300 font-mono text-xs truncate max-w-[260px]" title="{{ p }}">{{ p }}</code>
       {% endfor %}
       {% if r.patterns|length > 2 %}
       <span class="badge badge-xs badge-ghost font-mono text-xs" title="{{ r.patterns[2:]|join(', ') }}">+{{ r.patterns|length - 2 }}</span>

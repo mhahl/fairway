@@ -92,8 +92,8 @@
             </button>
           </td>
           <td class="whitespace-nowrap">
-            <div class="font-mono text-xs text-base-content/90 truncate max-w-[180px]" title="{{ row.host or '-' }}">{{ row.host or '-' }}</div>
-            <div class="font-mono text-xs text-base-content/60 truncate max-w-[180px]">{{ row.node_name }}</div>
+            <div class="font-mono text-xs text-base-content/90 truncate max-w-[260px]" title="{{ row.host or '-' }}">{{ row.host or '-' }}</div>
+            <div class="font-mono text-xs text-base-content/60 truncate max-w-[260px]">{{ row.node_name }}</div>
           </td>
           <td class="whitespace-nowrap" @click.stop>
             <span class="mr-1" aria-hidden="true">{{ row.country|country_flag }}</span>
@@ -105,7 +105,7 @@
               title="Filter logs by {{ row.ip }}"
             >{{ row.ip }}</button>
           </td>
-          <td class="max-w-[440px]">
+          <td class="max-w-xl">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="badge badge-xs badge-ghost font-mono font-semibold shrink-0">{{ row.method }}</span>
               <span class="font-mono tabular-nums text-xs truncate" title="{{ full_path }}">
@@ -139,7 +139,7 @@
               {% endif %}
             </div>
             {% if row.reason_label %}
-            <div class="mt-0.5 max-w-[210px] truncate text-xs leading-tight text-base-content/65" title="{{ row.reason_detail or row.reason_label }}">
+            <div class="mt-0.5 max-w-[300px] truncate text-xs leading-tight text-base-content/65" title="{{ row.reason_detail or row.reason_label }}">
               {% if row.reason_kind %}<span class="text-base-content/50">{{ row.reason_kind }}:</span> {% endif %}
               {% if row.reason_url %}
               <a href="{{ row.reason_url }}" @click.stop class="link link-hover text-base-content/90">{{ row.reason_label }}</a>
