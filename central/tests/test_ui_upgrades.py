@@ -528,10 +528,13 @@ def test_sigaint_v3_primer_design_compliance(client, fairway_ctx):
     assert "htmx:sendError" in root_html
     assert "sg-subbrand-divider" in root_html
     assert 'id="app-sidenav"' in root_html
+    assert 'data-density="compact"' in root_html
+    assert "px-4 sm:px-6 lg:px-8" in root_html
     assert "max-w-7xl" not in root_html
     assert "max-w-5xl" not in root_html
 
     settings_html = client.get("/settings?tab=general").get_data(as_text=True)
+    assert "max-w-5xl" in settings_html
     for theme_id in ("sigaint-dark", "sigaint-light", "sigaint-dark-hc", "sigaint-light-hc"):
         assert f"'{theme_id}'" in settings_html, f"Missing theme option {theme_id} on Settings"
 
@@ -553,6 +556,7 @@ def test_sigaint_v3_primer_design_compliance(client, fairway_ctx):
         assert "text-[11px]" not in text, f"Sub-12px text-[11px] found in {tpl.name}"
         assert "w-3 h-3" not in text, f"Sub-16px w-3 h-3 icon found in {tpl.name}"
         assert "w-3.5 h-3.5" not in text, f"Sub-16px w-3.5 h-3.5 icon found in {tpl.name}"
+        assert "lg:top-20" not in text, f"Stale lg:top-20 offset found in {tpl.name}"
 
     # 5. Caddy edge interstitials remain OS-adaptive with font-sans & monochrome F-mark
     for edge_file in ("blockpage.html", "powpage.html"):

@@ -77,8 +77,8 @@
   {% endif %}
 
   {% if active_tab == 'general' %}
-  <!-- GENERAL TAB: Fleet Enrollment, Retention & Backup -->
-  <div class="space-y-5">
+  <!-- GENERAL TAB: Fleet Enrollment, Retention & Backup (locally constrained per Primer SplitPageLayout) -->
+  <div class="max-w-5xl space-y-5">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <section class="min-w-0 card card-border bg-base-100 border-base-300">
         <div class="card-body p-5 gap-4">
@@ -283,9 +283,9 @@
   </div>
 
   {% elif active_tab == 'engines' %}
-  <!-- ENGINE DEFAULTS TAB -->
+  <!-- ENGINE DEFAULTS TAB (locally constrained form width) -->
   {% set fcfg = fleet_engine_cfg or {} %}
-  <section id="engine-fleet-defaults" class="card card-border bg-base-100 border-base-300">
+  <section id="engine-fleet-defaults" class="max-w-5xl card card-border bg-base-100 border-base-300">
     <div class="card-body p-5 gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -382,8 +382,8 @@
   </section>
 
   {% elif active_tab == 'notifications' %}
-  <!-- NOTIFICATIONS TAB -->
-  <section class="card card-border bg-base-100 border-base-300">
+  <!-- NOTIFICATIONS TAB (locally constrained form width) -->
+  <section class="max-w-5xl card card-border bg-base-100 border-base-300">
     <div class="card-body p-5 gap-4">
       <div class="flex items-center justify-between gap-2">
         <h2 class="sg-heading text-sm font-bold">Notifications (SMTP &amp; Telegram)</h2>
