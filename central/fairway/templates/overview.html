@@ -72,88 +72,34 @@
     {% include 'partials/overview_kpis.html' %}
   </div>
 
-  <!-- Asymmetric 12-Col Bento Row: Dominant Timeline (8 cols) + Triggered Scenarios & Firing Rules (4 cols) -->
-  <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-    <div class="lg:col-span-8 card card-border bg-base-100 border-base-300 sg-accent-top flex flex-col">
-      <div class="card-body p-5 gap-4 flex-1 flex flex-col">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
-            <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
-            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
-            <span id="fairway-timeline-updated" class="font-mono tabular-nums text-xs text-base-content/60"></span>
-          </div>
+  <!-- Full-Width Traffic & Threat Timeline -->
+  <section class="card card-border bg-base-100 border-base-300 sg-accent-top">
+    <div class="card-body p-5 gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
+          <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
         </div>
-        <div class="min-h-64 flex-1 w-full relative rounded-box bg-base-200 border border-base-300 p-3">
-          <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-field absolute inset-0"></div>
-          <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
-            <span>Unable to load traffic timeline telemetry.</span>
-            <button type="button" id="fairway-timeline-retry" class="btn btn-xs bg-base-100 border-base-300">Retry</button>
-          </div>
-          <canvas id="fairway-timeline-chart"></canvas>
+        <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
+          <span id="fairway-timeline-updated" class="font-mono tabular-nums text-xs text-base-content/60"></span>
         </div>
       </div>
-    </div>
-
-    <div class="lg:col-span-4 flex flex-col gap-4">
-      <!-- Top Triggered Scenarios -->
-      <div class="card card-border card-sm bg-base-100 border-base-300 flex-1">
-        <div class="card-body gap-3">
-          <div class="flex items-center justify-between">
-            <h3 class="sg-heading text-sm font-bold text-base-content">Top triggered scenarios</h3>
-            <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-primary">Alerts</a>
-          </div>
-          {% if top_scenarios %}
-          <div class="space-y-2">
-            {% for sc in top_scenarios %}
-            <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="text-warning shrink-0">{{ icon('alert', 'w-4 h-4 stroke-[1.5]') }}</span>
-                <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
-              </div>
-              <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
-            </a>
-            {% endfor %}
-          </div>
-          {% else %}
-          <div class="py-6 text-center text-xs text-base-content/60">No behavioral or rule alerts triggered yet.</div>
-          {% endif %}
+      <div class="h-72 w-full relative rounded-box bg-base-200 border border-base-300 p-3">
+        <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-field absolute inset-0"></div>
+        <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
+          <span>Unable to load traffic timeline telemetry.</span>
+          <button type="button" id="fairway-timeline-retry" class="btn btn-xs bg-base-100 border-base-300">Retry</button>
         </div>
-      </div>
-
-      <!-- Top Firing Rules -->
-      <div class="card card-border card-sm bg-base-100 border-base-300 flex-1">
-        <div class="card-body gap-3">
-          <div class="flex items-center justify-between">
-            <h3 class="sg-heading text-sm font-bold text-base-content">Top firing rules ({{ range_key }})</h3>
-            <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-primary">Rules</a>
-          </div>
-          {% if top_firing_rules %}
-          <div class="space-y-2">
-            {% for r in top_firing_rules %}
-            <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
-              <div class="min-w-0">
-                <div class="text-xs font-medium truncate">{{ r.name }}</div>
-                <div class="font-mono text-xs text-base-content/60 truncate">{{ r.id }}</div>
-              </div>
-              <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
-            </a>
-            {% endfor %}
-          </div>
-          {% else %}
-          <div class="py-6 text-center text-xs text-base-content/60">No URL rule matches in this window.</div>
-          {% endif %}
-        </div>
+        <canvas id="fairway-timeline-chart"></canvas>
       </div>
     </div>
   </section>
 
-  <!-- 2-Column Supporting Intelligence Row: Top Attacker IPs & Top Targeted Hosts -->
+  <!-- Supporting Intelligence Panels (2x2 Grid below Timeline) -->
   <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <!-- Top Attacker IPs -->
     <div class="card card-border card-sm bg-base-100 border-base-300">
@@ -208,6 +154,56 @@
         </div>
         {% else %}
         <div class="py-8 text-center text-xs text-base-content/60">Waiting for access telemetry from edge nodes.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Top Triggered Scenarios -->
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="sg-heading text-sm font-bold text-base-content">Top triggered scenarios</h3>
+          <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-primary">Alerts</a>
+        </div>
+        {% if top_scenarios %}
+        <div class="space-y-2">
+          {% for sc in top_scenarios %}
+          <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-warning shrink-0">{{ icon('alert', 'w-4 h-4 stroke-[1.5]') }}</span>
+              <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
+            </div>
+            <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-6 text-center text-xs text-base-content/60">No behavioral or rule alerts triggered yet.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Top Firing Rules -->
+    <div class="card card-border card-sm bg-base-100 border-base-300">
+      <div class="card-body gap-3">
+        <div class="flex items-center justify-between">
+          <h3 class="sg-heading text-sm font-bold text-base-content">Top firing rules ({{ range_key }})</h3>
+          <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-primary">Rules</a>
+        </div>
+        {% if top_firing_rules %}
+        <div class="space-y-2">
+          {% for r in top_firing_rules %}
+          <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <div class="min-w-0">
+              <div class="text-xs font-medium truncate">{{ r.name }}</div>
+              <div class="font-mono text-xs text-base-content/60 truncate">{{ r.id }}</div>
+            </div>
+            <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-6 text-center text-xs text-base-content/60">No URL rule matches in this window.</div>
         {% endif %}
       </div>
     </div>
