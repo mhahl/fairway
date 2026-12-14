@@ -1,106 +1,111 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
-{% block topbar_title %}
-<span class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</span>
+{% block workspace_attrs %}x-data="urlRuleBuilder()"{% endblock %}
+
+{% block page_header_breadcrumbs %}
+<div class="sm:hidden">
+  <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-base-content">
+    {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Rules &amp; scenarios</span>
+  </a>
+</div>
+<nav aria-label="Breadcrumb" class="hidden sm:block breadcrumbs text-xs p-0 text-base-content/65">
+  <ul>
+    <li><a href="{{ url_for('ui.rules', tab='url_rules') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
+    <li class="font-mono text-base-content">{{ 'New URL rule' if is_new else rule.name }}</li>
+  </ul>
+</nav>
+{% endblock %}
+
+{% block page_heading %}{{ 'Create URL & header rule' if is_new else rule.name }}{% endblock %}
+
+{% block page_header_badges %}
+{% if not is_new %}
+  {% if rule.origin == 'custom' %}
+  <span class="badge badge-xs badge-ghost">Custom</span>
+  {% else %}
+  <span class="badge badge-xs badge-ghost">Built-in · {{ rule.pack_label }}</span>
+  {% if rule.is_modified %}
+  <span class="badge badge-xs badge-soft badge-warning">Modified</span>
+  {% endif %}
+  {% endif %}
+  <span class="badge badge-xs {{ 'badge-soft badge-warning' if rule.dry_run else ('badge-soft badge-success' if rule.enabled else 'badge-ghost') }}">
+    {{ 'Dry-run' if rule.dry_run else ('Enforcing' if rule.enabled else 'Disabled') }}
+  </span>
+{% endif %}
+{% endblock %}
+
+{% block page_header_actions %}
+<div class="flex flex-wrap items-center gap-2">
+  <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="mode === 'form'"
+      @click="setMode('form')"
+      class="tab gap-1.5 text-xs"
+      :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
+    >
+      {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
+      <span>{{ 'Guided wizard' if is_new else 'Visual builder' }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="mode === 'yaml'"
+      @click="setMode('yaml')"
+      class="tab gap-1.5 text-xs"
+      :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
+    >
+      {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }}
+      <span>YAML</span>
+    </button>
+  </div>
+  {% if not is_new and rule.is_modified %}
+  <form x-ref="resetForm" method="post" action="{{ url_for('ui.reset_url_rule_default', rule_id=rule.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="page">
+    <button
+      type="button"
+      @click="confirmFormSubmit($refs.resetForm, 'Reset to default', 'Reset built-in rule ' + name + ' to its default configuration?', 'Reset rule', 'warning')"
+      class="btn btn-sm btn-warning btn-soft gap-1"
+    >{{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }} Reset</button>
+  </form>
+  {% endif %}
+  {% if not is_new %}
+  <form x-ref="deleteForm" method="post" action="{{ url_for('ui.delete_url_rule_page', rule_id=rule.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="page">
+    <button
+      type="button"
+      @click="confirmFormSubmit($refs.deleteForm, 'Delete URL rule', 'Delete URL rule ' + name + ' permanently?', 'Delete rule', 'error')"
+      class="btn btn-sm btn-error btn-soft"
+    >Delete</button>
+  </form>
+  {% endif %}
+  <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm gap-1">
+    {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Back</span>
+  </a>
+</div>
 {% endblock %}
 
 {% block content %}
 {% set r = rule %}
-<div class="space-y-5" x-data="urlRuleBuilder()">
-  <!-- Primer PageHeader -->
-  <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-300 pb-3">
-    <div class="space-y-1">
-      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/65">
-        <ul>
-          <li><a href="{{ url_for('ui.rules', tab='url_rules') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
-          <li class="font-mono text-base-content">{{ 'New URL rule' if is_new else r.name }}</li>
-        </ul>
-      </nav>
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="sg-heading text-xl font-bold tracking-tight">{{ 'Create URL & header rule' if is_new else r.name }}</h1>
-        {% if not is_new %}
-          {% if r.origin == 'custom' %}
-          <span class="badge badge-xs badge-ghost">Custom</span>
-          {% else %}
-          <span class="badge badge-xs badge-ghost">Built-in · {{ r.pack_label }}</span>
-          {% if r.is_modified %}
-          <span class="badge badge-xs badge-soft badge-warning">Modified</span>
-          {% endif %}
-          {% endif %}
-          <span class="badge badge-xs {{ 'badge-soft badge-warning' if r.dry_run else ('badge-soft badge-success' if r.enabled else 'badge-ghost') }}">
-            {{ 'Dry-run' if r.dry_run else ('Enforcing' if r.enabled else 'Disabled') }}
-          </span>
-        {% endif %}
-      </div>
-    </div>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mode === 'form'"
-          @click="setMode('form')"
-          class="tab gap-1.5 text-xs"
-          :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
-        >
-          {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
-          <span>{{ 'Guided wizard' if is_new else 'Visual builder' }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mode === 'yaml'"
-          @click="setMode('yaml')"
-          class="tab gap-1.5 text-xs"
-          :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
-        >
-          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }}
-          <span>YAML</span>
-        </button>
-      </div>
-      {% if not is_new and r.is_modified %}
-      <form x-ref="resetForm" method="post" action="{{ url_for('ui.reset_url_rule_default', rule_id=r.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="page">
-        <button
-          type="button"
-          @click="confirmFormSubmit($refs.resetForm, 'Reset to default', 'Reset built-in rule ' + name + ' to its default configuration?', 'Reset rule', 'warning')"
-          class="btn btn-xs btn-warning btn-soft gap-1"
-        >{{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Reset</button>
-      </form>
-      {% endif %}
-      {% if not is_new %}
-      <form x-ref="deleteForm" method="post" action="{{ url_for('ui.delete_url_rule_page', rule_id=r.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="page">
-        <button
-          type="button"
-          @click="confirmFormSubmit($refs.deleteForm, 'Delete URL rule', 'Delete URL rule ' + name + ' permanently?', 'Delete rule', 'error')"
-          class="btn btn-xs btn-error btn-soft"
-        >Delete</button>
-      </form>
-      {% endif %}
-      <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-xs gap-1">
-        {{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}
-        <span>Back</span>
-      </a>
-    </div>
-  </div>
-
+<div class="space-y-5">
   <!-- Single Page Banner (validation or server feedback) -->
   <div x-show="validationError" x-cloak role="alert" class="alert alert-warning alert-soft border border-base-300 text-xs py-2.5 flex items-center justify-between gap-2">
     <span x-text="validationError"></span>
-    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
   </div>
   {% if error_notice %}
-  <div x-show="!validationError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+  <div x-show="!validationError && !systemError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
     {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div x-show="!validationError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+  <div x-show="!validationError && !systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
     {{ icon('check', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ 'Reset built-in rule to default.' if saved_notice == 'reset' else 'URL rule saved and synced to the edge policy cache.' }}</span>
   </div>
@@ -127,12 +132,12 @@
             class="w-6 h-6 rounded-full text-xs font-semibold font-mono flex items-center justify-center shrink-0 transition-colors"
             :class="step === {{ num }} ? 'bg-primary text-primary-content' : (step > {{ num }} ? 'bg-success/15 text-success border border-success/35' : 'bg-base-200 text-base-content/65 border border-base-300')"
           >
-            <span x-show="step > {{ num }}" x-cloak>{{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+            <span x-show="step > {{ num }}" x-cloak>{{ icon('check', 'w-4 h-4 stroke-[1.5]') }}</span>
             <span x-show="step <= {{ num }}">{{ num }}</span>
           </span>
           <span class="min-w-0">
             <span class="block text-xs font-semibold truncate">{{ title }}</span>
-            <span class="block text-[10px] text-base-content/60 truncate">{{ desc }}</span>
+            <span class="block text-xs text-base-content/60 truncate">{{ desc }}</span>
           </span>
         </button>
       </li>
@@ -166,7 +171,7 @@
               </div>
               <button type="button" @click="startFromScratch()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
                 <span>Start from scratch</span>
-                {{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}
+                {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
               </button>
             </div>
 
@@ -190,11 +195,11 @@
                     <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
                     <span class="badge badge-xs badge-soft {{ tpl_cls }}">{{ tpl_badge }}</span>
                   </div>
-                  <p class="text-[11px] text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
+                  <p class="text-xs text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
                 </div>
-                <div class="text-[11px] font-medium text-primary flex items-center gap-1">
+                <div class="text-xs font-medium text-primary flex items-center gap-1">
                   <span>Use template</span>
-                  {{ icon('arrow-right', 'w-3 h-3 stroke-[1.5]') }}
+                  {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
                 </div>
               </button>
               {% endfor %}
@@ -211,7 +216,7 @@
                 <span class="badge badge-xs badge-ghost font-mono">{{ '2' if is_new else '1' }}</span>
                 <h2 class="sg-heading text-sm font-bold">What traffic should match?</h2>
               </div>
-              <span class="text-[11px] text-base-content/60">Evaluated in real time on every edge node</span>
+              <span class="text-xs text-base-content/60">Evaluated in real time on every edge node</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -266,7 +271,7 @@
                 <label for="rule-patterns" class="label text-xs font-medium text-base-content/80">Patterns <span class="text-error">*</span> <span class="font-normal text-base-content/55">(one per line)</span></label>
                 <label class="label cursor-pointer gap-1.5 py-0" x-show="target === 'header' || target === 'cookie'" x-cloak>
                   <input type="checkbox" name="negate" value="1" x-model="negate" class="checkbox checkbox-xs checkbox-error">
-                  <span class="text-[11px]">Invert (NOT)</span>
+                  <span class="text-xs">Invert (NOT)</span>
                 </label>
               </div>
               <textarea
@@ -285,25 +290,26 @@
             <!-- HTTP Methods Quick Toggle Chips -->
             <fieldset class="fieldset space-y-1.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <label for="rule-methods" class="label text-xs font-medium text-base-content/80">HTTP methods <span class="font-normal text-base-content/55">(optional, leave empty for all methods)</span></label>
+                <label for="rule-methods" class="label text-xs font-medium text-base-content/80">HTTP methods</label>
                 <div class="flex flex-wrap gap-1">
                   {% for m in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS') %}
                   <button
                     type="button"
                     @click="toggleMethod('{{ m }}')"
-                    class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
-                    :class="hasMethod('{{ m }}') ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                    class="btn btn-xs font-mono"
+                    :class="hasMethod('{{ m }}') ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'"
                   >{{ m }}</button>
                   {% endfor %}
                 </div>
               </div>
               <input id="rule-methods" type="text" name="methods" x-model="methods" placeholder="Leave blank to match all HTTP methods" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+              <p class="label text-xs text-base-content/65">Optional; leave blank to match all methods.</p>
             </fieldset>
 
             {% if is_new %}
             <div class="flex items-center justify-between pt-3 border-t border-base-300">
-              <button type="button" @click="goToStep(1)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Templates</span></button>
-              <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: scope &amp; exceptions</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              <button type="button" @click="goToStep(1)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Templates</span></button>
+              <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: scope &amp; exceptions</span>{{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</button>
             </div>
             {% endif %}
           </div>
@@ -316,9 +322,9 @@
               <div class="flex items-center gap-2">
                 <span class="badge badge-xs badge-ghost font-mono">{{ '3' if is_new else '2' }}</span>
                 <h2 class="sg-heading text-sm font-bold">Scope &amp; exceptions</h2>
-                <span class="badge badge-xs badge-ghost text-[10px]">Optional</span>
+                <span class="badge badge-xs badge-ghost">Optional</span>
               </div>
-              <span class="text-[11px] text-base-content/60">Leave blank to apply across your entire fleet</span>
+              <span class="text-xs text-base-content/60">Leave blank to apply across your entire fleet</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -366,8 +372,8 @@
 
             {% if is_new %}
             <div class="flex items-center justify-between pt-3 border-t border-base-300">
-              <button type="button" @click="goToStep(2)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
-              <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: action &amp; safety</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              <button type="button" @click="goToStep(2)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back</span></button>
+              <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: action &amp; safety</span>{{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</button>
             </div>
             {% endif %}
           </div>
@@ -399,7 +405,7 @@
                   <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
                   <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs">
                 </div>
-                <span class="text-[11px] text-base-content/65 leading-snug">{{ act_desc }}</span>
+                <span class="text-xs text-base-content/65 leading-snug">{{ act_desc }}</span>
               </label>
               {% endfor %}
             </div>
@@ -408,14 +414,14 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <fieldset class="fieldset" x-show="action === 'instant_ban' || action === 'block_and_count'">
                 <div class="flex items-center justify-between gap-1">
-                  <label for="rule-ban-dur" class="label text-xs font-medium text-base-content/80">Ban duration (sec)</label>
+                  <label for="rule-ban-dur" class="label text-xs font-medium text-base-content/80">Ban duration</label>
                   <div class="flex flex-wrap gap-1">
                     {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
                     <button
                       type="button"
                       @click="banDurationSec = {{ sec }}"
-                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
-                      :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                      class="btn btn-xs font-mono"
+                      :class="Number(banDurationSec) === {{ sec }} ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'"
                     >{{ lbl }}</button>
                     {% endfor %}
                   </div>
@@ -440,14 +446,14 @@
 
               <fieldset class="fieldset" x-show="action === 'block_and_count'" x-cloak>
                 <div class="flex items-center justify-between gap-1">
-                  <label for="rule-count-window" class="label text-xs font-medium text-base-content/80">Count window (sec)</label>
+                  <label for="rule-count-window" class="label text-xs font-medium text-base-content/80">Count window</label>
                   <div class="flex flex-wrap gap-1">
                     {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
                     <button
                       type="button"
                       @click="countWindowSec = {{ sec }}"
-                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
-                      :class="Number(countWindowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                      class="btn btn-xs font-mono"
+                      :class="Number(countWindowSec) === {{ sec }} ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'"
                     >{{ lbl }}</button>
                     {% endfor %}
                   </div>
@@ -480,21 +486,21 @@
               </fieldset>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300">
-              <label class="label cursor-pointer gap-2 py-0">
+            <div class="space-y-3 pt-3 border-t border-base-300">
+              <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input type="checkbox" name="dry_run" value="1" x-model="dryRun" class="toggle toggle-sm toggle-warning">
                 <span class="font-medium">Dry-run mode <span class="text-base-content/60 font-normal">(log matches without blocking)</span></span>
               </label>
               <div class="flex items-center gap-2">
+                <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+                  {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
+                  <span>{{ 'Create URL rule' if is_new else 'Save changes' }}</span>
+                </button>
                 {% if is_new %}
-                <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
+                <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back</span></button>
                 {% else %}
                 <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
                 {% endif %}
-                <button type="submit" class="btn btn-sm btn-primary gap-1.5">
-                  {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
-                  <span>{{ 'Create URL rule' if is_new else 'Save changes' }}</span>
-                </button>
               </div>
             </div>
           </div>
@@ -513,9 +519,9 @@
         <input type="hidden" name="source" value="page">
         <label for="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" class="text-xs text-base-content/70">Edit this rule directly as a <code class="font-mono">FairwayURLRule</code> YAML manifest.</label>
         <textarea id="{{ 'add-rule-yaml-text' if is_new else 'edit-rule-yaml-text' }}" name="yaml_text" aria-label="URL rule YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ rule_yaml }}</textarea>
-        <div class="flex justify-end gap-2">
-          <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
+        <div class="flex items-center gap-2 pt-2 border-t border-base-300">
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
+          <a href="{{ url_for('ui.rules', tab='url_rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
         </div>
       </form>
     </div>
@@ -525,15 +531,15 @@
       <section class="card card-border card-sm bg-base-100 border-base-300 sg-accent-top">
         <div class="card-body p-4 gap-3">
           <div class="flex items-center justify-between gap-2">
-            <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Live rule preview</div>
+            <div class="sg-heading text-xs font-bold text-base-content">Live rule preview</div>
             <span
               class="badge badge-xs badge-soft font-medium"
               :class="action === 'allow' ? 'badge-success' : (action === 'challenge' ? 'badge-info' : (action === 'log_only' ? 'badge-ghost' : (action === 'block' ? 'badge-warning' : 'badge-error')))"
               x-text="humanActionLabel()"
             ></span>
           </div>
-          <div class="p-3 rounded-field bg-base-100 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
-          <div class="flex flex-wrap gap-1.5 text-[10px]">
+          <div class="p-3 rounded-field bg-base-200 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
+          <div class="flex flex-wrap gap-1.5 text-xs">
             <span class="badge badge-xs badge-ghost font-mono" x-text="target + ' · ' + matchType"></span>
             <span x-show="methods && methods.trim()" x-cloak class="badge badge-xs badge-ghost font-mono" x-text="methods"></span>
             <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-run</span>
@@ -546,7 +552,7 @@
         <div class="card-body p-4 gap-3">
           <div>
             <h3 class="sg-heading text-xs font-bold">Test against active policy</h3>
-            <p class="text-[11px] text-base-content/60">Simulate a request against currently saved rules.</p>
+            <p class="text-xs text-base-content/60">Simulate a request against currently saved rules.</p>
           </div>
           <form
             hx-post="{{ url_for('ui.test_url_rule_match') }}"
@@ -555,7 +561,7 @@
           >
             <div class="grid grid-cols-3 gap-2">
               <fieldset class="fieldset">
-                <label for="builder-test-method" class="label text-[11px] text-base-content/70 py-0">Method</label>
+                <label for="builder-test-method" class="label text-xs text-base-content/70 py-0">Method</label>
                 <select id="builder-test-method" name="method" class="select select-xs w-full bg-base-100 border-base-300 font-mono">
                   {% for m in ('GET', 'POST', 'PUT', 'DELETE', 'HEAD') %}
                   <option value="{{ m }}">{{ m }}</option>
@@ -563,16 +569,16 @@
                 </select>
               </fieldset>
               <fieldset class="fieldset col-span-2">
-                <label for="builder-test-host" class="label text-[11px] text-base-content/70 py-0">Host</label>
+                <label for="builder-test-host" class="label text-xs text-base-content/70 py-0">Host</label>
                 <input id="builder-test-host" type="text" name="host" value="{{ prefill_host or 'app.example.com' }}" placeholder="app.example.com" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
             </div>
             <fieldset class="fieldset">
-              <label for="builder-test-url" class="label text-[11px] text-base-content/70 py-0">Path &amp; query</label>
+              <label for="builder-test-url" class="label text-xs text-base-content/70 py-0">Path &amp; query</label>
               <input id="builder-test-url" type="text" name="url" value="{{ prefill_url or '/.env' }}" placeholder="/path?query" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
             </fieldset>
             <fieldset class="fieldset">
-              <label for="builder-test-ua" class="label text-[11px] text-base-content/70 py-0">User-Agent</label>
+              <label for="builder-test-ua" class="label text-xs text-base-content/70 py-0">User-Agent</label>
               <input id="builder-test-ua" type="text" name="ua" value="{{ prefill_ua or 'curl/8.0' }}" placeholder="curl/8.0" class="input input-xs w-full bg-base-100 border-base-300 font-mono">
             </fieldset>
             <button type="submit" class="btn btn-xs bg-base-100 border-base-300 w-full">Run test request</button>
@@ -586,29 +592,32 @@
         <div class="card-body p-4 gap-3">
           <div class="flex items-center justify-between">
             <h3 class="sg-heading text-xs font-bold">24h rule activity</h3>
-            <a href="{{ url_for('ui.alerts', q=r.id) }}" class="link link-hover text-[11px] text-primary">Alerts &rarr;</a>
+            <a href="{{ url_for('ui.alerts', q=r.id) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+              <span>Alerts</span>
+              {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+            </a>
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <div class="p-2.5 rounded-field bg-base-100 border border-base-300">
-              <div class="font-mono text-[10px] text-base-content/60 uppercase">24h hits</div>
+            <div class="p-2.5 rounded-field bg-base-200 border border-base-300">
+              <div class="font-mono text-xs text-base-content/60">24h hits</div>
               <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ hits_24h|fmt_num }}</div>
             </div>
-            <div class="p-2.5 rounded-field bg-base-100 border border-base-300">
-              <div class="font-mono text-[10px] text-base-content/60 uppercase">24h alerts</div>
+            <div class="p-2.5 rounded-field bg-base-200 border border-base-300">
+              <div class="font-mono text-xs text-base-content/60">24h alerts</div>
               <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ alerts_24h|fmt_num }}</div>
             </div>
           </div>
           {% if recent_alerts %}
-          <div class="space-y-1.5 text-[11px]">
+          <div class="space-y-1.5 text-xs">
             {% for a in recent_alerts %}
             <div class="flex items-center justify-between gap-2 py-1 border-t border-base-300/60 font-mono tabular-nums">
               <span class="truncate">{{ a.ip }}</span>
-              <span class="text-base-content/60 shrink-0">{{ a.created_at|fmt_ts }}</span>
+              <span class="text-base-content/60 shrink-0" title="{{ a.created_at|fmt_utc }}">{{ a.created_at|fmt_ts }}</span>
             </div>
             {% endfor %}
           </div>
           {% else %}
-          <p class="text-[11px] text-base-content/60">No alerts recorded in the last 24h.</p>
+          <p class="text-xs text-base-content/60">No alerts recorded in the last 24h.</p>
           {% endif %}
         </div>
       </section>

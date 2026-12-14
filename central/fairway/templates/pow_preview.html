@@ -1,4 +1,4 @@
-{% from 'partials/_icons.html' import icon %}
+{% from 'partials/_icons.html' import icon, fairway_mark %}
 <!doctype html>
 <html lang="en" data-theme="sigaint-dark">
 <head>
@@ -27,7 +27,7 @@
       <a
         href="{{ url_for('ui.compute_challenge') }}"
         class="btn btn-xs gap-1"
-      >{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back to compute challenge</span></a>
+      >{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back to compute challenge</span></a>
       <a
         href="{{ url_for('ui.pow_challenge_preview', difficulty=difficulty, mode=('auto' if interactive else 'interactive')) }}"
         class="btn btn-xs"
@@ -39,7 +39,8 @@
       class="card card-border bg-base-100 border-base-300 sg-accent-top"
     >
       <div class="card-body gap-5 p-6 sm:p-8">
-        <div class="space-y-1.5">
+        <div class="space-y-2">
+          {{ fairway_mark('w-7 h-7 text-base-content') }}
           <h1 id="fw-heading" class="sg-heading text-xl font-bold tracking-tight text-base-content">{{ page_title }}</h1>
           <p class="text-sm leading-relaxed text-base-content/70">{{ page_subtitle }}</p>
         </div>

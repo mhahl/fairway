@@ -1,85 +1,90 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
-{% block content %}
-<div
-  class="space-y-5"
+{% block workspace_attrs %}
   x-data="{
     showSecret: false,
     cookieTtl: '{{ s.pow_cookie_ttl_sec or 86400 }}'
   }"
->
-  <!-- Header Actions & Unified Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
-    <div role="tablist" class="tabs tabs-border -mb-px">
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if tab == 'policies' else 'false' }}"
-        href="{{ url_for('ui.compute_challenge', tab='policies') }}"
-        class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'policies' else 'text-base-content/70' }}"
-      >
-        Challenge policies <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_policies }}</span>
-      </a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if tab == 'settings' else 'false' }}"
-        href="{{ url_for('ui.compute_challenge', tab='settings') }}"
-        class="tab text-xs font-medium {{ 'tab-active text-primary' if tab == 'settings' else 'text-base-content/70' }}"
-      >
-        Settings &amp; secret
-      </a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}"
-        href="{{ url_for('ui.compute_challenge', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
-        class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/70' }}"
-      >
-        YAML editor
-      </a>
-    </div>
+{% endblock %}
 
-    <div class="flex flex-wrap items-center gap-2 pb-2">
-      <a
-        href="{{ url_for('ui.pow_challenge_preview') }}"
-        target="_blank"
-        rel="noopener"
-        class="btn btn-sm gap-1.5"
-      >
-        {{ icon('external', 'w-3.5 h-3.5 stroke-[1.5]') }} Preview challenge
-      </a>
-      {% if tab == 'policies' %}
-      <button
-        type="button"
-        hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"
-        hx-target="#pow-modal-slot"
-        class="btn btn-sm btn-primary gap-1.5"
-      >
-        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add challenge policy
-      </button>
-      {% endif %}
-    </div>
-  </div>
+{% block page_header_pad %}pb-0{% endblock %}
+
+{% block page_header_actions %}
+<div class="flex flex-wrap items-center gap-2">
+  <a
+    href="{{ url_for('ui.pow_challenge_preview') }}"
+    target="_blank"
+    rel="noopener"
+    class="btn btn-sm gap-1.5"
+  >
+    {{ icon('external', 'w-4 h-4 stroke-[1.5]') }} Preview challenge
+  </a>
+  {% if tab == 'policies' %}
+  <button
+    type="button"
+    hx-get="{{ url_for('ui.partial_new_pow_policy_modal') }}"
+    hx-target="#pow-modal-slot"
+    class="btn btn-sm btn-primary gap-1.5"
+  >
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add challenge policy
+  </button>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block page_header_tabs %}
+<div role="tablist" class="tabs tabs-border -mb-px">
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if tab == 'policies' else 'false' }}"
+    href="{{ url_for('ui.compute_challenge', tab='policies') }}"
+    class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'policies' else 'text-base-content/70' }}"
+  >
+    Challenge policies <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_policies }}</span>
+  </a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if tab == 'settings' else 'false' }}"
+    href="{{ url_for('ui.compute_challenge', tab='settings') }}"
+    class="tab text-xs font-medium {{ 'tab-active' if tab == 'settings' else 'text-base-content/70' }}"
+  >
+    Settings &amp; secret
+  </a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}"
+    href="{{ url_for('ui.compute_challenge', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}"
+    class="tab text-xs font-medium font-mono {{ 'tab-active' if tab == 'yaml' else 'text-base-content/70' }}"
+  >
+    YAML editor
+  </a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
 
   {% if tab == 'policies' %}
   <!-- 24h Compute Challenge Telemetry KPI Strip -->
   <div class="stats stats-vertical md:stats-horizontal w-full border border-base-300 bg-base-100">
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Challenges issued (24h)</div>
-      <div class="stat-value text-2xl font-mono tabular-nums text-accent">{{ issued_24h|fmt_num }}</div>
+      <div class="stat-title font-mono text-xs">Challenges issued (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="{{ issued_24h|fmt_num }}">{{ issued_24h|fmt_compact }}</div>
       <div class="stat-desc font-mono tabular-nums">{{ enabled_policies }}/{{ total_policies }} policies active</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Solved &amp; passed (24h)</div>
-      <div class="stat-value text-2xl font-mono tabular-nums text-success">{{ passed_24h|fmt_num }}</div>
+      <div class="stat-title font-mono text-xs">Solved &amp; passed (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-success" title="{{ passed_24h|fmt_num }}">{{ passed_24h|fmt_compact }}</div>
       <div class="stat-desc font-mono tabular-nums">{{ pass_rate }}% pass rate</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Failed verifications (24h)</div>
-      <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-error' if failed_24h > 0 else 'text-base-content' }}">{{ failed_24h|fmt_num }}</div>
+      <div class="stat-title font-mono text-xs">Failed verifications (24h)</div>
+      <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-error' if failed_24h > 0 else 'text-base-content' }}" title="{{ failed_24h|fmt_num }}">{{ failed_24h|fmt_compact }}</div>
       <div class="stat-desc">Invalid, expired, or replayed</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Other challenge sources</div>
+      <div class="stat-title font-mono text-xs">Other challenge sources</div>
       <div class="stat-value text-base font-mono tabular-nums flex flex-wrap items-center gap-2 mt-1.5">
         <a href="{{ url_for('ui.rules') }}" class="text-primary hover:underline">{{ challenge_rules_count }} rules</a>
         <span class="text-base-content/35">&middot;</span>
@@ -97,7 +102,7 @@
       <strong class="text-base-content font-semibold">Policy precedence:</strong>
       Most-specific host match wins (<code class="font-mono">exact host</code> &gt; <code class="font-mono">*.wildcard</code> &gt; <code class="font-mono">catch-all</code>), tie-broken by highest difficulty. The winning policy owns its exemptions and difficulty.
     </span>
-    <span class="font-mono tabular-nums text-[11px] text-accent">Default: D{{ s.pow_default_difficulty or 4 }} &middot; {{ (s.pow_default_mode or 'auto')|capitalize }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
+    <span class="font-mono tabular-nums text-xs text-accent">Default: D{{ s.pow_default_difficulty or 4 }} &middot; {{ (s.pow_default_mode or 'auto')|capitalize }} &middot; Cookie TTL {{ (s.pow_cookie_ttl_sec or 86400)|int|fmt_dur }}</span>
   </div>
 
   <!-- Full-Width Challenge Policies Table -->
@@ -117,7 +122,7 @@
       <form hx-post="{{ url_for('ui.update_pow_settings') }}" hx-swap="none" class="space-y-4 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           <fieldset class="fieldset">
-            <label for="pow-default-diff" class="label text-xs font-medium text-base-content/80">Default difficulty (leading hex zeros)</label>
+            <label for="pow-default-diff" class="label text-xs font-medium text-base-content/80">Default difficulty</label>
             <select id="pow-default-diff" name="pow_default_difficulty" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
               {% set cur_diff = (s.pow_default_difficulty or '4')|int %}
               {% for d, hint in [
@@ -133,10 +138,11 @@
               <option value="{{ d }}" {{ 'selected' if cur_diff == d }}>{{ hint }}</option>
               {% endfor %}
             </select>
+            <p class="label text-xs text-base-content/65">Leading hex zeros required.</p>
           </fieldset>
 
           <fieldset class="fieldset">
-            <label for="pow-default-mode" class="label text-xs font-medium text-base-content/80">Default challenge mode</label>
+            <label for="pow-default-mode" class="label text-xs font-medium text-base-content/80">Default mode</label>
             {% set cur_mode = s.pow_default_mode or 'auto' %}
             <select id="pow-default-mode" name="pow_default_mode" class="select select-sm w-full bg-base-100 border-base-300">
               <option value="auto" {{ 'selected' if cur_mode != 'interactive' }}>Auto (silent background challenge)</option>
@@ -145,20 +151,22 @@
           </fieldset>
 
           <fieldset class="fieldset">
-            <label for="pow-chal-ttl" class="label text-xs font-medium text-base-content/80">Challenge expiry (seconds)</label>
+            <label for="pow-chal-ttl" class="label text-xs font-medium text-base-content/80">Challenge expiry</label>
             <input id="pow-chal-ttl" type="number" name="pow_challenge_ttl_sec" value="{{ s.pow_challenge_ttl_sec or 300 }}" min="30" max="3600" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+            <p class="label text-xs text-base-content/65">Duration in seconds (30–3600).</p>
           </fieldset>
 
           <fieldset class="fieldset">
             <div class="flex items-center justify-between gap-2">
-              <label for="pow-cookie-ttl" class="label text-xs font-medium text-base-content/80">Pass cookie TTL (sec)</label>
+              <label for="pow-cookie-ttl" class="label text-xs font-medium text-base-content/80">Pass cookie TTL</label>
               <div class="flex gap-1">
                 {% for sec, lbl in [('3600', '1h'), ('43200', '12h'), ('86400', '24h'), ('604800', '7d')] %}
-                <button type="button" @click="cookieTtl = '{{ sec }}'" class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer" :class="cookieTtl === '{{ sec }}' ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75'">{{ lbl }}</button>
+                <button type="button" @click="cookieTtl = '{{ sec }}'" class="btn btn-xs font-mono" :class="cookieTtl === '{{ sec }}' ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'">{{ lbl }}</button>
                 {% endfor %}
               </div>
             </div>
             <input id="pow-cookie-ttl" type="number" name="pow_cookie_ttl_sec" x-model="cookieTtl" min="60" max="2592000" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
+            <p class="label text-xs text-base-content/65">Seconds before re-verification.</p>
           </fieldset>
         </div>
 
@@ -182,7 +190,7 @@
             rel="noopener"
             class="btn btn-sm bg-base-100 border-base-300 gap-1.5"
           >
-            {{ icon('external', 'w-3.5 h-3.5 stroke-[1.5]') }} Open live preview
+            {{ icon('external', 'w-4 h-4 stroke-[1.5]') }} Open live preview
           </a>
         </div>
       </form>
@@ -239,13 +247,15 @@
         <p class="text-xs text-base-content/65">
           Enable compute challenge directly on a Caddy site block (applies when no central compute challenge policy matches the host):
         </p>
-        <pre class="p-3.5 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] overflow-x-auto"><code>protected.example.com {
-    fairway {
-        challenge 4 interactive
-        exempt_path /api/webhooks/ /rss.xml
-    }
-    reverse_proxy app:8080
-}</code></pre>
+        <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3 overflow-x-auto">
+          <pre data-prefix="1"><code>protected.example.com {</code></pre>
+          <pre data-prefix="2"><code>    fairway {</code></pre>
+          <pre data-prefix="3" class="text-accent"><code>        challenge 4 interactive</code></pre>
+          <pre data-prefix="4"><code>        exempt_path /api/webhooks/ /rss.xml</code></pre>
+          <pre data-prefix="5"><code>    }</code></pre>
+          <pre data-prefix="6"><code>    reverse_proxy app:8080</code></pre>
+          <pre data-prefix="7"><code>}</code></pre>
+        </div>
       </div>
     </section>
   </div>

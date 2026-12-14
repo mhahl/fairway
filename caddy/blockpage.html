@@ -7,7 +7,7 @@
 <title>__FW_STATUS__ __FW_STATUS_TEXT__</title>
 <style>__FW_CSS__</style>
 </head>
-<body class="min-h-screen bg-base-200 text-base-content antialiased sg-grid-bg">
+<body class="min-h-screen bg-base-200 text-base-content font-sans antialiased sg-grid-bg">
   <main class="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10">
     <section
       aria-labelledby="fw-block-heading"
@@ -15,7 +15,14 @@
     >
       <div class="card-body gap-5 p-6 sm:p-8">
         <div class="space-y-2">
-          <span class="badge badge-soft badge-error badge-sm font-mono tabular-nums">HTTP __FW_STATUS__</span>
+          <div class="flex items-center justify-between gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="12 10 40 44" width="28" height="28" fill="currentColor" class="text-base-content shrink-0" aria-hidden="true">
+              <path d="M16 14H48L43.5 23.5H25.5V50H16V14Z"/>
+              <path d="M30 30H44.5L40 39.5H30V30Z"/>
+              <path d="M30 44H38L35 50H30V44Z" opacity="0.65"/>
+            </svg>
+            <span class="badge badge-soft badge-error badge-sm font-mono tabular-nums">HTTP __FW_STATUS__</span>
+          </div>
           <h1 id="fw-block-heading" class="sg-heading text-2xl font-bold tracking-tight text-base-content">Request blocked</h1>
           <p class="text-sm leading-relaxed text-base-content/70">Access to this page was denied by the site&rsquo;s security policy.</p>
         </div>

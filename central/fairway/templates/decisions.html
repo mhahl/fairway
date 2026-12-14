@@ -1,31 +1,37 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_skeleton.html' import table_skeleton %}
 
-{% block content %}
-<div
-  class="space-y-4"
+{% block workspace_attrs %}
   x-data="decisionsConsole()"
   @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'decisions-table-wrap') onTableSwap()"
   @keydown.escape.window="handleEscape()"
   @resize.window="closeMenu()"
->
-  <!-- Header Controls -->
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
-    <div role="tablist" aria-label="Decisions view" class="tabs tabs-border -mb-px">
-      <a role="tab" aria-selected="{{ 'true' if tab == 'active' else 'false' }}" href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'active' else 'text-base-content/70' }}">
-        Active decisions <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_total|fmt_num }}</span>
-      </a>
-      <a role="tab" aria-selected="{{ 'true' if tab == 'blocklists' else 'false' }}" href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'blocklists' else 'text-base-content/70' }}">
-        Blocklist entries <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ bl_total|fmt_num }}</span>
-      </a>
-    </div>
+{% endblock %}
 
-    <div class="pb-2">
-      <button type="button" @click="banModal = true" class="btn btn-sm btn-primary gap-1.5">
-        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add manual decision
-      </button>
-    </div>
-  </div>
+{% block page_header_pad %}pb-0{% endblock %}
+
+{% block page_header_actions %}
+<div class="flex items-center gap-2">
+  <button type="button" @click="banModal = true" class="btn btn-sm btn-primary gap-1.5">
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add manual decision
+  </button>
+</div>
+{% endblock %}
+
+{% block page_header_tabs %}
+<div role="tablist" aria-label="Decisions view" class="tabs tabs-border -mb-px">
+  <a role="tab" aria-selected="{{ 'true' if tab == 'active' else 'false' }}" href="{{ url_for('ui.decisions', tab='active', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'active' else 'text-base-content/70' }}">
+    Active decisions <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_total|fmt_num }}</span>
+  </a>
+  <a role="tab" aria-selected="{{ 'true' if tab == 'blocklists' else 'false' }}" href="{{ url_for('ui.decisions', tab='blocklists', q=q) }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'blocklists' else 'text-base-content/70' }}">
+    Blocklist entries <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ bl_total|fmt_num }}</span>
+  </a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
 
   <!-- Filter Toolbar -->
   <form
@@ -42,7 +48,7 @@
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
     <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
-      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
@@ -58,7 +64,7 @@
         @click="q = ''; triggerFilter(true)"
         class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
-      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
+      >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
 
     {% if tab == 'active' %}
@@ -90,15 +96,16 @@
       class="btn btn-ghost btn-sm text-xs text-base-content/75 hover:text-base-content gap-1"
       title="Reset filters"
     >
-      {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
+      {{ icon('x', 'w-4 h-4 stroke-[1.5]') }}
       <span>Clear</span>
     </button>
-
-    <span id="decisions-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
   </form>
 
-  <div id="decisions-table-wrap">
-    {% include 'partials/decisions_table.html' %}
+  <div class="relative">
+    {{ table_skeleton('decisions-loading', 'Loading decisions') }}
+    <div id="decisions-table-wrap">
+      {% include 'partials/decisions_table.html' %}
+    </div>
   </div>
 
   <!-- Single Shared Floating Row Action Menu (Active Decisions) -->
@@ -115,54 +122,54 @@
   >
     <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
-        <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.target"></span>
+        <span class="font-mono tabular-nums text-xs text-base-content/75 truncate" x-text="menu.target"></span>
         <span
-          class="badge badge-xs badge-soft font-mono text-[10px]"
+          class="badge badge-xs badge-soft font-mono text-xs"
           :class="menu.action === 'challenge' ? 'badge-info' : 'badge-error'"
           x-text="menu.action"
         ></span>
       </li>
       <li>
         <a :href="logsUrlFor(menu.target)" @click="closeMenu()" class="gap-2">
-          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('terminal', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>View access logs</span>
         </a>
       </li>
       <li>
         <button type="button" @click="copyMenuTarget()" class="gap-2">
-          {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('copy', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>Copy target</span>
         </button>
       </li>
       <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="runRowBulkOp('extend', 86400)" class="gap-2">
-          {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5] text-primary') }}
+          {{ icon('refresh', 'w-4 h-4 stroke-[1.5] text-primary') }}
           <span>Extend TTL · 24h</span>
         </button>
       </li>
       <li x-show="menu.action !== 'challenge'">
         <button type="button" @click="runRowBulkOp('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
-          {{ icon('shield', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('shield', 'w-4 h-4 stroke-[1.5]') }}
           <span>Switch to challenge · 24h</span>
         </button>
       </li>
       <li x-show="menu.action === 'challenge'">
         <button type="button" @click="runRowBulkOp('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
           <span>Switch to ban · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="allowlistMenuTarget()" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
           <span>Allowlist target</span>
         </button>
       </li>
       <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="runRowBulkOp('revoke', 0)" class="gap-2 text-warning hover:bg-warning/15">
-          {{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}
           <span>Revoke decision</span>
         </button>
       </li>
@@ -200,7 +207,7 @@
           @click="runBulk('revoke')"
           class="btn btn-xs btn-success btn-soft gap-1"
         >
-          {{ icon('check', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
           <span>Revoke</span>
         </button>
         <button
@@ -209,7 +216,7 @@
           @click="runBulk('extend')"
           class="btn btn-xs btn-primary btn-soft gap-1"
         >
-          {{ icon('refresh', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }}
           <span>Set TTL</span>
         </button>
         <button
@@ -218,7 +225,7 @@
           @click="runBulk('ban')"
           class="btn btn-xs btn-error btn-soft gap-1"
         >
-          {{ icon('ban', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
           <span>Ban</span>
         </button>
         <button
@@ -227,7 +234,7 @@
           @click="runBulk('challenge')"
           class="btn btn-xs btn-info btn-soft gap-1"
         >
-          {{ icon('shield', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('shield', 'w-4 h-4 stroke-[1.5]') }}
           <span>Challenge</span>
         </button>
       </div>
@@ -240,7 +247,7 @@
         class="btn btn-xs bg-base-100 border-base-300 gap-1"
         title="Copy selected IP/CIDR targets"
       >
-        {{ icon('copy', 'w-3 h-3 stroke-[1.5]') }}
+        {{ icon('copy', 'w-4 h-4 stroke-[1.5]') }}
         <span class="hidden sm:inline">Copy</span>
       </button>
 
@@ -262,43 +269,44 @@
     x-effect="banModal ? ($refs.banDialog && !$refs.banDialog.open && $refs.banDialog.showModal()) : ($refs.banDialog && $refs.banDialog.open && $refs.banDialog.close())"
     @close="banModal = false"
   >
-    <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-md p-6 space-y-4 shadow-lg">
-      <div class="flex items-center justify-between border-b border-base-300 pb-3">
+    <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-md p-0 overflow-hidden shadow-lg">
+      <div class="px-5 py-4 flex items-center justify-between border-b border-base-300">
         <h3 id="ban-modal-title" class="sg-heading text-base font-bold">Add manual decision</h3>
-        <button type="button" @click="banModal = false" aria-label="Close modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+        <button type="button" @click="banModal = false" aria-label="Close modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
       </div>
       <form
         hx-post="{{ url_for('ui.create_decision') }}"
         hx-target="#decisions-table-wrap"
         @htmx:after-request="if($event.detail.successful && $event.detail.xhr.status < 400) banModal = false"
-        class="space-y-3"
       >
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend text-xs font-medium text-base-content/80">Enforcement action</legend>
-          <input type="hidden" name="action" :value="decAction">
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" @click="decAction = 'ban'" class="btn btn-xs border-base-300" :class="decAction === 'ban' ? 'btn-error' : 'bg-base-100'">Hard ban (403)</button>
-            <button type="button" @click="decAction = 'challenge'" class="btn btn-xs border-base-300" :class="decAction === 'challenge' ? 'btn-primary' : 'bg-base-100'">Compute challenge</button>
-          </div>
-        </fieldset>
-        <fieldset class="fieldset">
-          <label for="ban-target" class="label text-xs font-medium text-base-content/80">Target IP or CIDR</label>
-          <input id="ban-target" type="text" name="target" required placeholder="203.0.113.45 or 198.51.100.0/24" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend text-xs font-medium text-base-content/80">Duration</legend>
-          <input type="hidden" name="duration_sec" :value="duration">
-          <div class="grid grid-cols-5 gap-1.5">
-            {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d'), ('0', 'Perm')] %}
-            <button type="button" @click="duration = '{{ sec }}'" class="btn btn-xs font-mono border-base-300" :class="duration === '{{ sec }}' ? 'btn-primary' : 'bg-base-100'">{{ lbl }}</button>
-            {% endfor %}
-          </div>
-        </fieldset>
-        <fieldset class="fieldset">
-          <label for="ban-reason" class="label text-xs font-medium text-base-content/80">Reason</label>
-          <input id="ban-reason" type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full bg-base-100 border-base-300">
-        </fieldset>
-        <div class="modal-action mt-0 flex justify-end gap-2 pt-3 border-t border-base-300">
+        <div class="p-5 space-y-3">
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend text-xs font-medium text-base-content/80">Enforcement action</legend>
+            <input type="hidden" name="action" :value="decAction">
+            <div role="tablist" aria-label="Enforcement action" class="tabs tabs-box tabs-sm grid grid-cols-2">
+              <button type="button" role="tab" :aria-selected="decAction === 'ban'" @click="decAction = 'ban'" class="tab text-xs" :class="decAction === 'ban' ? 'tab-active' : 'text-base-content/70'">Hard ban (403)</button>
+              <button type="button" role="tab" :aria-selected="decAction === 'challenge'" @click="decAction = 'challenge'" class="tab text-xs" :class="decAction === 'challenge' ? 'tab-active' : 'text-base-content/70'">Compute challenge</button>
+            </div>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="ban-target" class="label text-xs font-medium text-base-content/80">Target IP or CIDR</label>
+            <input id="ban-target" type="text" name="target" required placeholder="203.0.113.45 or 198.51.100.0/24" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+          </fieldset>
+          <fieldset class="fieldset">
+            <legend class="fieldset-legend text-xs font-medium text-base-content/80">Duration</legend>
+            <input type="hidden" name="duration_sec" :value="duration">
+            <div role="tablist" aria-label="Decision duration" class="tabs tabs-box tabs-xs grid grid-cols-5">
+              {% for sec, lbl in [('3600', '1h'), ('14400', '4h'), ('86400', '24h'), ('604800', '7d'), ('0', 'Perm')] %}
+              <button type="button" role="tab" :aria-selected="duration === '{{ sec }}'" @click="duration = '{{ sec }}'" class="tab font-mono text-xs" :class="duration === '{{ sec }}' ? 'tab-active' : 'text-base-content/70'">{{ lbl }}</button>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="ban-reason" class="label text-xs font-medium text-base-content/80">Reason</label>
+            <input id="ban-reason" type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full bg-base-100 border-base-300">
+          </fieldset>
+        </div>
+        <div class="modal-action m-0 px-5 py-3 sg-box-bar border-t border-base-300 flex justify-end gap-2">
           <button type="button" @click="banModal = false" class="btn btn-sm border-base-300 bg-base-100">Cancel</button>
           <button type="submit" class="btn btn-sm" :class="decAction === 'challenge' ? 'btn-primary' : 'btn-error'" x-text="decAction === 'challenge' ? 'Challenge target' : 'Ban target'"></button>
         </div>

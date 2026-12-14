@@ -1,0 +1,13 @@
+{% macro table_skeleton(id, label='Loading rows', rows=6) -%}
+<div
+  id="{{ id }}"
+  class="htmx-indicator-block absolute inset-0 z-20 rounded-box bg-base-100/90 border border-base-300 p-4 space-y-2.5"
+  aria-busy="true"
+  aria-label="{{ label }}"
+>
+  <div class="skeleton h-4 w-44"></div>
+  {% for _ in range(rows) %}
+  <div class="skeleton h-9 w-full"></div>
+  {% endfor %}
+</div>
+{%- endmacro %}

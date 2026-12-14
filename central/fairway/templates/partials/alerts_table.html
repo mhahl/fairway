@@ -11,7 +11,7 @@
       <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
       {% endif %}
     </div>
-    <span class="text-[11px] text-base-content/60 hidden md:inline">Click any row to open incident inspector</span>
+    <span class="text-xs text-base-content/60 hidden md:inline">Click any row to open incident inspector</span>
   </div>
 
   <div
@@ -47,7 +47,7 @@
               class="badge badge-sm badge-ghost font-mono gap-1.5 max-w-[240px] cursor-pointer hover:border-base-300"
               aria-label="Inspect alert {{ a.scenario }} for {{ a.ip }}"
             >
-              {{ icon('alert', 'w-3 h-3 stroke-[1.5] text-warning shrink-0') }}
+              {{ icon('alert', 'w-4 h-4 stroke-[1.5] text-warning shrink-0') }}
               <span class="truncate">{{ a.scenario }}</span>
             </button>
           </td>
@@ -57,12 +57,12 @@
               <span class="font-mono tabular-nums text-xs font-semibold">{{ a.ip }}</span>
             </div>
             {% if a.asn_org %}
-            <div class="text-[11px] text-base-content/60 truncate max-w-[240px]">{{ a.asn_org }}</div>
+            <div class="text-xs text-base-content/60 truncate max-w-[240px]">{{ a.asn_org }}</div>
             {% endif %}
           </td>
           <td>
             <div class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[200px]">{{ a.host or '-' }}</div>
-            <div class="font-mono text-[11px] text-base-content/60">{{ a.node_name or '-' }}</div>
+            <div class="font-mono text-xs text-base-content/60">{{ a.node_name or '-' }}</div>
           </td>
           <td class="whitespace-nowrap">
             <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ a.events_count|fmt_num }}</span>

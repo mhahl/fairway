@@ -18,7 +18,7 @@
     }
   }"
 >
-  <div class="px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-3">
+  <div class="sg-box-bar px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="sg-heading text-sm font-bold">Blocklists YAML configuration</h2>
       <p class="text-xs text-base-content/65 mt-0.5">Scoped to <code class="font-mono">blocklists</code> only. URL rules, scenarios, and allowlists are untouched.</p>
@@ -26,13 +26,13 @@
     <div class="flex flex-wrap items-center gap-2">
       <input x-ref="blYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load blocklists YAML file" @change="loadYamlFile($event)" class="hidden">
       <button type="button" @click="$refs.blYamlFileInput.click()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('upload', 'w-3.5 h-3.5 stroke-[1.5]') }} Load file
+        {{ icon('upload', 'w-4 h-4 stroke-[1.5]') }} Load file
       </button>
       <button type="button" @click="copyText($refs.blYamlArea.value, $el)" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5]') }} Copy
+        {{ icon('copy', 'w-4 h-4 stroke-[1.5]') }} Copy
       </button>
       <a href="{{ url_for('ui.export_blocklists_yaml_route') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('download', 'w-3.5 h-3.5 stroke-[1.5]') }} Download
+        {{ icon('download', 'w-4 h-4 stroke-[1.5]') }} Download
       </a>
     </div>
   </div>
@@ -49,20 +49,8 @@
       class="textarea w-full bg-base-100 border-base-300 font-mono text-xs"
     >{{ yaml_doc }}</textarea>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <label class="label cursor-pointer gap-2 py-0">
-        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
-        <span class="text-xs text-base-content/80">Replace existing feeds (uncheck to merge/upsert only)</span>
-      </label>
-
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300">
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          hx-post="{{ url_for('ui.validate_blocklists_yaml_editor') }}"
-          hx-include="closest form"
-          hx-target="#blocklists-yaml-result"
-          class="btn btn-sm bg-base-100 border-base-300"
-        >Validate &amp; diff</button>
         <button
           type="button"
           hx-post="{{ url_for('ui.apply_blocklists_yaml_editor') }}"
@@ -70,7 +58,19 @@
           hx-target="#blocklists-yaml-result"
           class="btn btn-sm btn-primary"
         >Apply YAML</button>
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.validate_blocklists_yaml_editor') }}"
+          hx-include="closest form"
+          hx-target="#blocklists-yaml-result"
+          class="btn btn-sm bg-base-100 border-base-300"
+        >Validate &amp; diff</button>
       </div>
+
+      <label class="label cursor-pointer gap-2 py-0">
+        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
+        <span class="text-xs text-base-content/80">Replace existing feeds (uncheck to merge/upsert only)</span>
+      </label>
     </div>
 
     <div id="blocklists-yaml-result"></div>
@@ -82,22 +82,22 @@
   <!-- Summary KPI Strip -->
   <div class="stats stats-vertical md:stats-horizontal w-full border border-base-300 bg-base-100">
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Enabled feeds</div>
+      <div class="stat-title font-mono text-xs">Enabled feeds</div>
       <div class="stat-value text-2xl font-mono tabular-nums">{{ enabled_feeds }}<span class="text-sm font-normal text-base-content/60"> / {{ total_feeds }}</span></div>
       <div class="stat-desc">Configured threat feeds</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Raw feed entries</div>
-      <div class="stat-value text-2xl font-mono tabular-nums">{{ raw_entries|fmt_num }}</div>
+      <div class="stat-title font-mono text-xs">Raw feed entries</div>
+      <div class="stat-value text-2xl font-mono tabular-nums" title="{{ raw_entries|fmt_num }}">{{ raw_entries|fmt_compact }}</div>
       <div class="stat-desc">Active CIDRs</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Collapsed edge snapshot</div>
-      <div class="stat-value text-2xl font-mono tabular-nums text-accent">{{ (snapshot_ips + snapshot_cidrs)|fmt_num }}</div>
+      <div class="stat-title font-mono text-xs">Collapsed edge snapshot</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="{{ (snapshot_ips + snapshot_cidrs)|fmt_num }}">{{ (snapshot_ips + snapshot_cidrs)|fmt_compact }}</div>
       <div class="stat-desc font-mono tabular-nums">{{ snapshot_gzip_kb }} KB gz</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs uppercase tracking-wider">Feed health</div>
+      <div class="stat-title font-mono text-xs">Feed health</div>
       <div class="stat-value text-lg font-mono flex items-center gap-2 mt-1">
         {% if failing_feeds == 0 %}
         <span class="text-success">All healthy</span>
@@ -148,7 +148,10 @@
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="sg-heading text-sm font-bold">Cloudflare trusted proxies</h2>
             <span class="badge badge-xs badge-soft badge-accent font-mono tabular-nums">{{ cf_count }} ranges</span>
-            <a href="{{ url_for('ui.settings', tab='allowlists') }}" class="link link-hover text-xs text-primary">Manage allowlists &rarr;</a>
+            <a href="{{ url_for('ui.settings', tab='allowlists') }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+              <span>Manage allowlists</span>
+              {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+            </a>
           </div>
           <p class="text-xs text-base-content/65 mt-0.5">Automatically trusts <code class="font-mono">CF-Connecting-IP</code> from official Cloudflare edge CIDRs. Last synced: <span class="font-mono tabular-nums">{{ cf_last|fmt_ts }}</span></p>
         </div>
@@ -172,7 +175,7 @@
           class="btn btn-sm bg-base-100 border-base-300 gap-1.5"
         >
           <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-          {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Sync Cloudflare IPs
+          {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }} Sync Cloudflare IPs
         </button>
       </div>
     </div>
@@ -205,7 +208,7 @@
                 <span class="badge badge-xs badge-soft badge-warning font-mono" title="Authenticated request header configured">auth</span>
                 {% endif %}
                 {% endif %}
-                <span class="text-[10px] font-mono tabular-nums text-base-content/55" title="Auto-refresh interval">every {{ f.refresh_minutes }}m</span>
+                <span class="text-xs font-mono tabular-nums text-base-content/60" title="Auto-refresh interval">every {{ f.refresh_minutes }}m</span>
               </div>
             </div>
             <input
@@ -237,7 +240,7 @@
               title="Inspect entries from {{ f.name }}"
             >
               <span class="text-lg font-bold font-mono tabular-nums">{{ f.entry_count|fmt_num }}</span>
-              <span class="text-[11px] text-base-content/60 ml-1">CIDRs</span>
+              <span class="text-xs text-base-content/60 ml-1">CIDRs</span>
             </a>
             {% if f.min_score > 0 %}
             <span class="badge badge-xs badge-ghost font-mono tabular-nums">score &ge; {{ f.min_score }}</span>
@@ -255,6 +258,9 @@
               hx-target="#blocklists-grid-wrap"
               hx-disabled-elt="this"
               hx-confirm="Bypass the >3x spike circuit breaker for '{{ f.name }}' and accept the larger feed?"
+              data-confirm-title="Force sync blocklist"
+              data-confirm-text="Force sync"
+              data-confirm-variant="warning"
               class="btn btn-xs btn-warning btn-soft gap-1"
               title="Bypass >3x spike circuit breaker (still rejects empty feeds and broad prefixes)"
             >
@@ -270,7 +276,7 @@
               class="btn btn-xs bg-base-100 border-base-300 gap-1"
             >
               <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-              {{ icon('refresh', 'w-3 h-3 stroke-[1.5]') }} Sync
+              {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }} Sync
             </button>
             <button
               type="button"
@@ -279,16 +285,19 @@
               title="Edit {{ f.name }}"
               aria-label="Edit {{ f.name }}"
               class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
-            >{{ icon('edit', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+            >{{ icon('edit', 'w-4 h-4 stroke-[1.5]') }}</button>
             <button
               type="button"
               hx-delete="{{ url_for('ui.delete_blocklist', feed_id=f.id) }}"
               hx-target="#blocklists-grid-wrap"
               hx-confirm="Delete blocklist '{{ f.name }}' and remove its {{ f.entry_count|fmt_num }} entries from the edge snapshot?"
+              data-confirm-title="Delete blocklist"
+              data-confirm-text="Delete blocklist"
+              data-confirm-variant="error"
               title="Delete {{ f.name }}"
               aria-label="Delete {{ f.name }}"
               class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-error"
-            >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+            >{{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}</button>
           </div>
         </div>
       </div>

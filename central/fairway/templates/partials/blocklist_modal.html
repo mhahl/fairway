@@ -11,13 +11,13 @@
   @close="document.getElementById('blocklists-modal-slot').innerHTML = ''"
 >
   <div
-    class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-lg"
+    class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-0 shadow-lg"
   >
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300 pb-3">
+    <div class="px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
       <div>
         <h3 id="bl-modal-title" class="sg-heading text-base font-bold">{{ 'Edit blocklist feed' if is_edit else 'Add blocklist feed' }}</h3>
         {% if is_edit %}
-        <p class="font-mono text-[11px] text-base-content/60">{{ feed.id }}</p>
+        <p class="font-mono text-xs text-base-content/60">{{ feed.id }}</p>
         {% else %}
         <p class="text-xs text-base-content/65">Add an HTTP threat feed (lines, CSV, JSON) or a local GeoIP country / ASN blocklist.</p>
         {% endif %}
@@ -32,7 +32,7 @@
             class="tab gap-1.5 text-xs"
             :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
           >
-            {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
+            {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
             <span>Form</span>
           </button>
           <button
@@ -43,11 +43,11 @@
             class="tab gap-1.5 text-xs"
             :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
           >
-            {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }}
+            {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }}
             <span>YAML</span>
           </button>
         </div>
-        <button type="button" @click="$el.closest('dialog').close()" aria-label="Close blocklist modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+        <button type="button" @click="$el.closest('dialog').close()" aria-label="Close blocklist modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
       </div>
     </div>
 
@@ -57,8 +57,9 @@
       hx-post="{{ url_for('ui.edit_blocklist', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist') }}"
       hx-target="#blocklists-grid-wrap"
       @htmx:after-request.self="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
-      class="space-y-3 text-xs"
+      class="text-xs"
     >
+      <div class="p-6 space-y-3">
       {% if is_edit %}
       <input type="hidden" name="feed_id" value="{{ feed.id }}">
       {% endif %}
@@ -92,7 +93,7 @@
           :placeholder="kind === 'http' ? 'https://example.com/blocklist.txt' : (kind === 'geo_country' ? 'RU, KP' : 'AS14061, AS4134')"
           class="input input-sm w-full bg-base-100 border-base-300 font-mono text-xs"
         >
-        <p x-show="kind !== 'http'" x-cloak class="mt-1 text-[11px] text-base-content/60">
+        <p x-show="kind !== 'http'" x-cloak class="mt-1 text-xs text-base-content/60">
           Compiled directly from Central's local IPtoASN index into edge CIDRs with zero edge latency.
           {% if not geoip_loaded %}
           <span class="text-warning">Note: GeoIP database is still initializing in the background.</span>
@@ -123,7 +124,7 @@
           {% if is_edit and feed.auth_header %}
           <label class="label cursor-pointer justify-start gap-2 py-0 mt-1">
             <input type="checkbox" name="clear_auth_header" value="1" class="checkbox checkbox-xs checkbox-warning">
-            <span class="text-[11px] text-base-content/75">Clear saved auth header</span>
+            <span class="text-xs text-base-content/75">Clear saved auth header</span>
           </label>
           {% endif %}
         </fieldset>
@@ -148,12 +149,12 @@
         </fieldset>
       </div>
 
-      <!-- Pre-Enable 24h Impact Preview -->
-      <div class="p-3 rounded-box bg-base-100 border border-base-300 space-y-2">
+      <!-- Pre-Enable 24h Impact Preview (recessed bg-base-200 well) -->
+      <div class="p-3 rounded-box bg-base-200 border border-base-300 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span class="font-semibold text-xs">Dry-run impact check</span>
-            <p class="text-[11px] text-base-content/60">Fetch &amp; parse without saving, then simulate against the last 24h of client traffic.</p>
+            <p class="text-xs text-base-content/65">Fetch &amp; parse without saving, then simulate against the last 24h of client traffic.</p>
           </div>
           <button
             type="button"
@@ -171,15 +172,15 @@
         <div id="blocklist-preview-result"></div>
       </div>
 
-      <div class="modal-action mt-0 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300">
-        <label class="label cursor-pointer gap-2 py-0">
-          <input type="checkbox" name="sync_now" value="1" class="checkbox checkbox-xs" {{ '' if is_edit else 'checked' }}>
-          <span class="text-xs text-base-content/80">Sync immediately on save</span>
-        </label>
-        <div class="flex gap-2">
-          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
-          <button type="submit" class="btn btn-sm btn-primary">{{ 'Save changes' if is_edit else 'Add feed' }}</button>
-        </div>
+      <label class="label cursor-pointer justify-start gap-2 py-0">
+        <input type="checkbox" name="sync_now" value="1" class="checkbox checkbox-xs" {{ '' if is_edit else 'checked' }}>
+        <span class="text-xs text-base-content/80">Sync immediately on save</span>
+      </label>
+      </div>
+
+      <div class="modal-action m-0 px-6 py-3 sg-box-bar border-t border-base-300 flex justify-end gap-2">
+        <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">{{ 'Save changes' if is_edit else 'Add feed' }}</button>
       </div>
     </form>
 
@@ -190,29 +191,29 @@
       hx-post="{{ url_for('ui.edit_blocklist_yaml', feed_id=feed.id) if is_edit else url_for('ui.create_blocklist_yaml') }}"
       hx-target="#blocklists-grid-wrap"
       @htmx:after-request.self="if($event.detail.successful && $event.detail.xhr.status < 400) document.getElementById('blocklists-modal-slot').innerHTML = ''"
-      class="space-y-3 text-xs"
+      class="text-xs"
     >
-      <div class="flex items-center justify-between">
-        <label for="bl-modal-yaml" class="font-medium text-base-content/80">Blocklist YAML {{ '(ID pinned to ' ~ feed.id ~ ')' if is_edit else '(single mapping or blocklists: list)' }}</label>
-        <button type="button" @click="copyText($refs.blModalYaml.value, $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
-      </div>
-      <textarea
-        id="bl-modal-yaml"
-        x-ref="blModalYaml"
-        name="yaml_text"
-        data-yaml-editor
-        data-yaml-height="modal"
-        rows="14"
-        spellcheck="false"
-        class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs"
-      >{{ feed_yaml }}</textarea>
-      <div id="blocklist-yaml-error"></div>
-      <div class="modal-action mt-0 flex items-center justify-between pt-3 border-t border-base-300">
-        <span class="text-[11px] text-base-content/60">Supports <code class="font-mono">kind: http | geo_country | geo_asn</code> and <code class="font-mono">format: lines | csv | json</code>.</span>
-        <div class="flex gap-2">
-          <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
-          <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
+      <div class="p-6 space-y-3">
+        <div class="flex items-center justify-between">
+          <label for="bl-modal-yaml" class="font-medium text-base-content/80">Blocklist YAML</label>
+          <button type="button" @click="copyText($refs.blModalYaml.value, $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
         </div>
+        <textarea
+          id="bl-modal-yaml"
+          x-ref="blModalYaml"
+          name="yaml_text"
+          data-yaml-editor
+          data-yaml-height="modal"
+          rows="14"
+          spellcheck="false"
+          class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs"
+        >{{ feed_yaml }}</textarea>
+        <p class="text-xs text-base-content/65">Supports <code class="font-mono">kind: http | geo_country | geo_asn</code> and <code class="font-mono">format: lines | csv | json</code>{{ ' (ID pinned to ' ~ feed.id ~ ')' if is_edit else '' }}.</p>
+        <div id="blocklist-yaml-error"></div>
+      </div>
+      <div class="modal-action m-0 px-6 py-3 sg-box-bar border-t border-base-300 flex justify-end gap-2">
+        <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save YAML</button>
       </div>
     </form>
   </div>

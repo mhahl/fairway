@@ -492,3 +492,71 @@ def test_enterprise_ux_audit_remediations(client, fairway_ctx):
     assert "--menu-active-bg:" in plugin_css
 
 
+def test_sigaint_v3_primer_design_compliance(client, fairway_ctx):
+    """Regression checks for Sigaint Design System v3.0 Primer alignment."""
+    import pathlib
+
+    from fairway.ui import fmt_compact, fmt_utc
+
+    # 1. Timestamp and compact KPI filters
+    assert fmt_utc(0) == "-"
+    assert fmt_utc(1700000000) == "2023-11-14T22:13:20Z"
+    assert fmt_compact(1_240_000) == "1.24M"
+    assert fmt_compact(18_400) == "18.4K"
+    assert fmt_compact(8_419) == "8,419"
+    assert fmt_compact(0) == "0"
+
+    # 2. Single <h1> inside Primer PageHeader across every console route
+    for url in (
+        "/",
+        "/alerts",
+        "/logs",
+        "/decisions",
+        "/blocklists",
+        "/rules",
+        "/pow",
+        "/nodes",
+        "/settings",
+    ):
+        html = client.get(url).get_data(as_text=True)
+        assert len(re.findall(r"<h1\b", html)) == 1, f"Expected single <h1> on {url}"
+
+    # 3. Critical error banner & 4-theme accessibility selector
+    root_html = client.get("/").get_data(as_text=True)
+    assert 'id="fairway-system-error-banner"' in root_html
+    assert "showsystemerror" in root_html
+    assert "htmx:sendError" in root_html
+    assert "sg-subbrand-divider" in root_html
+
+    settings_html = client.get("/settings?tab=general").get_data(as_text=True)
+    for theme_id in ("sigaint-dark", "sigaint-light", "sigaint-dark-hc", "sigaint-light-hc"):
+        assert f"'{theme_id}'" in settings_html, f"Missing theme option {theme_id} on Settings"
+
+    # 4. Template & JS static invariants: zero hardcoded hex, zero sub-12px text, zero <16px icons
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
+    templates_dir = repo_root / "central" / "fairway" / "templates"
+    hex_re = re.compile(r"#[0-9a-fA-F]{3,6}\b")
+
+    yaml_editor_js = (repo_root / "central" / "fairway" / "static" / "yaml_editor.js").read_text(encoding="utf-8")
+    assert not hex_re.search(yaml_editor_js), "Hardcoded hex literal found in yaml_editor.js"
+
+    overview_tpl = (templates_dir / "overview.html").read_text(encoding="utf-8")
+    assert not hex_re.search(overview_tpl), "Hardcoded hex literal found in overview.html"
+
+    for tpl in templates_dir.rglob("*.html"):
+        text = tpl.read_text(encoding="utf-8")
+        assert "tab-active text-primary" not in text, f"tab-active text-primary found in {tpl.name}"
+        assert "text-[10px]" not in text, f"Sub-12px text-[10px] found in {tpl.name}"
+        assert "text-[11px]" not in text, f"Sub-12px text-[11px] found in {tpl.name}"
+        assert "w-3 h-3" not in text, f"Sub-16px w-3 h-3 icon found in {tpl.name}"
+        assert "w-3.5 h-3.5" not in text, f"Sub-16px w-3.5 h-3.5 icon found in {tpl.name}"
+
+    # 5. Caddy edge interstitials remain OS-adaptive with font-sans & monochrome F-mark
+    for edge_file in ("blockpage.html", "powpage.html"):
+        edge_text = (repo_root / "caddy" / edge_file).read_text(encoding="utf-8")
+        assert "font-sans" in edge_text, f"Missing font-sans in caddy/{edge_file}"
+        assert "currentColor" in edge_text, f"Missing monochrome F-mark in caddy/{edge_file}"
+        assert "data-theme=" not in edge_text, f"Hardcoded data-theme found in caddy/{edge_file}"
+
+
+

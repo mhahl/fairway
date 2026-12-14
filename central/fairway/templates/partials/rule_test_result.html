@@ -1,4 +1,4 @@
-<div class="p-3.5 rounded-box bg-base-100 border border-base-300 space-y-3 text-xs">
+<div class="p-3.5 rounded-box bg-base-200 border border-base-300 space-y-3 text-xs">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex flex-wrap items-center gap-3">
       <span class="badge badge-xs badge-ghost font-mono font-semibold">{{ method }}</span>
@@ -17,7 +17,7 @@
         <span class="text-base-content/60">Client IP:</span>
         <code class="ml-1 font-mono tabular-nums">{{ test_client_ip }}</code>
         {% if test_country or test_asn %}
-        <span class="ml-1 font-mono text-[11px] text-base-content/65">({{ test_country or '?' }}{% if test_asn %} · {{ test_asn }}{% endif %})</span>
+        <span class="ml-1 font-mono text-xs text-base-content/65">({{ test_country or '?' }}{% if test_asn %} · {{ test_asn }}{% endif %})</span>
         {% endif %}
       </div>
       {% endif %}
@@ -43,12 +43,12 @@
       <div class="space-y-0.5 min-w-0">
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="font-semibold">{{ m.name }}</span>
-          <span class="font-mono text-[10px] text-base-content/55">{{ m.id }}</span>
+          <span class="font-mono text-xs text-base-content/60">{{ m.id }}</span>
           {% if loop.first %}
           <span class="badge badge-xs badge-soft badge-accent">Enforced first</span>
           {% endif %}
         </div>
-        <div class="text-[11px] text-base-content/65 font-mono truncate">
+        <div class="text-xs text-base-content/65 font-mono truncate">
           pattern: <code class="text-base-content">{{ m.matched_pattern }}</code>
           <span class="ml-1 text-base-content/40">&middot;</span>
           <span class="ml-1">candidate:</span> <code class="text-primary">{{ m.matched_candidate }}</code>

@@ -1,108 +1,113 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
-{% block topbar_title %}
-<span class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</span>
+{% block workspace_attrs %}x-data="scenarioBuilder()"{% endblock %}
+
+{% block page_header_breadcrumbs %}
+<div class="sm:hidden">
+  <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-base-content">
+    {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Rules &amp; scenarios</span>
+  </a>
+</div>
+<nav aria-label="Breadcrumb" class="hidden sm:block breadcrumbs text-xs p-0 text-base-content/65">
+  <ul>
+    <li><a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
+    <li class="font-mono text-base-content">{{ 'New scenario' if is_new else scenario.name }}</li>
+  </ul>
+</nav>
+{% endblock %}
+
+{% block page_heading %}{{ 'Create behavioral scenario' if is_new else scenario.name }}{% endblock %}
+
+{% block page_header_badges %}
+{% if not is_new %}
+  {% if scenario.origin == 'custom' %}
+  <span class="badge badge-xs badge-ghost">Custom</span>
+  {% else %}
+  <span class="badge badge-xs badge-ghost">Built-in · {{ scenario.pack_label }}</span>
+  {% if scenario.is_modified %}
+  <span class="badge badge-xs badge-soft badge-warning">Modified</span>
+  {% endif %}
+  {% endif %}
+  <span class="badge badge-xs {{ 'badge-soft badge-warning' if scenario.dry_run else ('badge-soft badge-success' if scenario.enabled else 'badge-ghost') }}">
+    {{ 'Dry-run' if scenario.dry_run else ('Enforcing' if scenario.enabled else 'Disabled') }}
+  </span>
+{% endif %}
+{% endblock %}
+
+{% block page_header_actions %}
+<div class="flex flex-wrap items-center gap-2">
+  <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="mode === 'form'"
+      @click="setMode('form')"
+      class="tab gap-1.5 text-xs"
+      :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
+    >
+      {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
+      <span>{{ 'Guided wizard' if is_new else 'Visual builder' }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      :aria-selected="mode === 'yaml'"
+      @click="setMode('yaml')"
+      class="tab gap-1.5 text-xs"
+      :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
+    >
+      {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }}
+      <span>YAML</span>
+    </button>
+  </div>
+  {% if not is_new and scenario.is_modified %}
+  <form x-ref="resetForm" method="post" action="{{ url_for('ui.reset_scenario_default', sc_id=scenario.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="page">
+    <button
+      type="button"
+      @click="confirmFormSubmit($refs.resetForm, 'Reset to default', 'Reset built-in scenario ' + name + ' to its default configuration?', 'Reset scenario', 'warning')"
+      class="btn btn-sm btn-warning btn-soft gap-1"
+    >{{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }} Reset</button>
+  </form>
+  {% endif %}
+  {% if not is_new %}
+  <form x-ref="deleteForm" method="post" action="{{ url_for('ui.delete_scenario_page', scenario_id=scenario.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="page">
+    <button
+      type="button"
+      @click="confirmFormSubmit($refs.deleteForm, 'Delete scenario', 'Delete scenario ' + name + ' permanently?', 'Delete scenario', 'error')"
+      class="btn btn-sm btn-error btn-soft"
+    >Delete</button>
+  </form>
+  {% endif %}
+  <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm gap-1">
+    {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Back</span>
+  </a>
+</div>
 {% endblock %}
 
 {% block content %}
 {% set sc = scenario %}
 {% set sm = sc.match or {} %}
 {% set sm_num = (sm.get('numerator') if sm else {}) or {} %}
-<div class="space-y-5" x-data="scenarioBuilder()">
-  <!-- Primer PageHeader -->
-  <div class="flex flex-wrap items-start justify-between gap-4 border-b border-base-300 pb-3">
-    <div class="space-y-1">
-      <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/65">
-        <ul>
-          <li><a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
-          <li class="font-mono text-base-content">{{ 'New scenario' if is_new else sc.name }}</li>
-        </ul>
-      </nav>
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="sg-heading text-xl font-bold tracking-tight">{{ 'Create behavioral scenario' if is_new else sc.name }}</h1>
-        {% if not is_new %}
-          {% if sc.origin == 'custom' %}
-          <span class="badge badge-xs badge-ghost">Custom</span>
-          {% else %}
-          <span class="badge badge-xs badge-ghost">Built-in · {{ sc.pack_label }}</span>
-          {% if sc.is_modified %}
-          <span class="badge badge-xs badge-soft badge-warning">Modified</span>
-          {% endif %}
-          {% endif %}
-          <span class="badge badge-xs {{ 'badge-soft badge-warning' if sc.dry_run else ('badge-soft badge-success' if sc.enabled else 'badge-ghost') }}">
-            {{ 'Dry-run' if sc.dry_run else ('Enforcing' if sc.enabled else 'Disabled') }}
-          </span>
-        {% endif %}
-      </div>
-    </div>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <div role="tablist" aria-label="Editor mode" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mode === 'form'"
-          @click="setMode('form')"
-          class="tab gap-1.5 text-xs"
-          :class="mode === 'form' ? 'tab-active' : 'text-base-content/70'"
-        >
-          {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
-          <span>{{ 'Guided wizard' if is_new else 'Visual builder' }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="mode === 'yaml'"
-          @click="setMode('yaml')"
-          class="tab gap-1.5 text-xs"
-          :class="mode === 'yaml' ? 'tab-active' : 'text-base-content/70'"
-        >
-          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }}
-          <span>YAML</span>
-        </button>
-      </div>
-      {% if not is_new and sc.is_modified %}
-      <form x-ref="resetForm" method="post" action="{{ url_for('ui.reset_scenario_default', sc_id=sc.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="page">
-        <button
-          type="button"
-          @click="confirmFormSubmit($refs.resetForm, 'Reset to default', 'Reset built-in scenario ' + name + ' to its default configuration?', 'Reset scenario', 'warning')"
-          class="btn btn-xs btn-warning btn-soft gap-1"
-        >{{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }} Reset</button>
-      </form>
-      {% endif %}
-      {% if not is_new %}
-      <form x-ref="deleteForm" method="post" action="{{ url_for('ui.delete_scenario_page', scenario_id=sc.id) }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="source" value="page">
-        <button
-          type="button"
-          @click="confirmFormSubmit($refs.deleteForm, 'Delete scenario', 'Delete scenario ' + name + ' permanently?', 'Delete scenario', 'error')"
-          class="btn btn-xs btn-error btn-soft"
-        >Delete</button>
-      </form>
-      {% endif %}
-      <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-xs gap-1">
-        {{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}
-        <span>Back</span>
-      </a>
-    </div>
-  </div>
-
+<div class="space-y-5">
   <!-- Single Page Banner -->
   <div x-show="validationError" x-cloak role="alert" class="alert alert-warning alert-soft border border-base-300 text-xs py-2.5 flex items-center justify-between gap-2">
     <span x-text="validationError"></span>
-    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+    <button type="button" @click="validationError = ''" aria-label="Dismiss validation error" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
   </div>
   {% if error_notice %}
-  <div x-show="!validationError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+  <div x-show="!validationError && !systemError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
     {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div x-show="!validationError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+  <div x-show="!validationError && !systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
     {{ icon('check', 'w-4 h-4 stroke-[1.5] shrink-0') }}
     <span>{{ 'Reset built-in scenario to default.' if saved_notice == 'reset' else 'Scenario saved and synced to the behavioral engine.' }}</span>
   </div>
@@ -129,12 +134,12 @@
             class="w-6 h-6 rounded-full text-xs font-semibold font-mono flex items-center justify-center shrink-0 transition-colors"
             :class="step === {{ num }} ? 'bg-primary text-primary-content' : (step > {{ num }} ? 'bg-success/15 text-success border border-success/35' : 'bg-base-200 text-base-content/65 border border-base-300')"
           >
-            <span x-show="step > {{ num }}" x-cloak>{{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+            <span x-show="step > {{ num }}" x-cloak>{{ icon('check', 'w-4 h-4 stroke-[1.5]') }}</span>
             <span x-show="step <= {{ num }}">{{ num }}</span>
           </span>
           <span class="min-w-0">
             <span class="block text-xs font-semibold truncate">{{ title }}</span>
-            <span class="block text-[10px] text-base-content/60 truncate">{{ desc }}</span>
+            <span class="block text-xs text-base-content/60 truncate">{{ desc }}</span>
           </span>
         </button>
       </li>
@@ -167,7 +172,7 @@
               </div>
               <button type="button" @click="startFromScratch()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
                 <span>Start from scratch</span>
-                {{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}
+                {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
               </button>
             </div>
 
@@ -190,11 +195,11 @@
                     <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
                     <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono tabular-nums">{{ tpl_badge }}</span>
                   </div>
-                  <p class="text-[11px] text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
+                  <p class="text-xs text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
                 </div>
-                <div class="text-[11px] font-medium text-primary flex items-center gap-1">
+                <div class="text-xs font-medium text-primary flex items-center gap-1">
                   <span>Use template</span>
-                  {{ icon('arrow-right', 'w-3 h-3 stroke-[1.5]') }}
+                  {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
                 </div>
               </button>
               {% endfor %}
@@ -211,7 +216,7 @@
                 <span class="badge badge-xs badge-ghost font-mono">{{ '2' if is_new else '1' }}</span>
                 <h2 class="sg-heading text-sm font-bold">Detection logic</h2>
               </div>
-              <span class="text-[11px] text-base-content/60">Evaluated across sliding time windows</span>
+              <span class="text-xs text-base-content/60">Evaluated across sliding time windows</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -268,14 +273,14 @@
               </fieldset>
               <fieldset class="fieldset">
                 <div class="flex items-center justify-between gap-1">
-                  <label for="sc-window" class="label text-xs font-medium text-base-content/80">Sliding window (sec)</label>
+                  <label for="sc-window" class="label text-xs font-medium text-base-content/80">Sliding window</label>
                   <div class="flex flex-wrap gap-1">
                     {% for sec, lbl in [(30, '30s'), (60, '1m'), (300, '5m'), (900, '15m')] %}
                     <button
                       type="button"
                       @click="windowSec = {{ sec }}"
-                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
-                      :class="Number(windowSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                      class="btn btn-xs font-mono"
+                      :class="Number(windowSec) === {{ sec }} ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'"
                     >{{ lbl }}</button>
                     {% endfor %}
                   </div>
@@ -298,7 +303,7 @@
             <details class="rounded-box border border-base-300 bg-base-200 group" :open="kind === 'custom' || metric === 'ratio' || hasMatchFilters">
               <summary class="px-3.5 py-2.5 cursor-pointer list-none text-xs font-medium text-base-content/85 flex items-center justify-between select-none">
                 <span class="flex items-center gap-2">
-                  <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+                  <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
                   <span>Declarative event match filters (status, regex, UA, latency, ratio)</span>
                 </span>
                 <span class="badge badge-xs badge-ghost font-mono">Optional</span>
@@ -359,8 +364,8 @@
 
             {% if is_new %}
             <div class="flex items-center justify-between pt-3 border-t border-base-300">
-              <button type="button" @click="goToStep(1)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Templates</span></button>
-              <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: scope &amp; exceptions</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              <button type="button" @click="goToStep(1)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Templates</span></button>
+              <button type="button" @click="nextFromStep2()" class="btn btn-sm btn-primary gap-1.5"><span>Next: scope &amp; exceptions</span>{{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</button>
             </div>
             {% endif %}
           </div>
@@ -373,9 +378,9 @@
               <div class="flex items-center gap-2">
                 <span class="badge badge-xs badge-ghost font-mono">{{ '3' if is_new else '2' }}</span>
                 <h2 class="sg-heading text-sm font-bold">Scope &amp; exceptions</h2>
-                <span class="badge badge-xs badge-ghost text-[10px]">Optional</span>
+                <span class="badge badge-xs badge-ghost">Optional</span>
               </div>
-              <span class="text-[11px] text-base-content/60">Leave blank to monitor all hosts &amp; paths</span>
+              <span class="text-xs text-base-content/60">Leave blank to monitor all hosts &amp; paths</span>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -427,8 +432,8 @@
 
             {% if is_new %}
             <div class="flex items-center justify-between pt-3 border-t border-base-300">
-              <button type="button" @click="goToStep(2)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
-              <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: response &amp; safety</span>{{ icon('arrow-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              <button type="button" @click="goToStep(2)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back</span></button>
+              <button type="button" @click="goToStep(4)" class="btn btn-sm btn-primary gap-1.5"><span>Next: response &amp; safety</span>{{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</button>
             </div>
             {% endif %}
           </div>
@@ -457,7 +462,7 @@
                   <span class="font-semibold text-xs text-base-content">{{ act_lbl }}</span>
                   <input type="radio" name="action" value="{{ act_val }}" x-model="action" class="radio radio-xs">
                 </div>
-                <span class="text-[11px] text-base-content/65 leading-snug">{{ act_desc }}</span>
+                <span class="text-xs text-base-content/65 leading-snug">{{ act_desc }}</span>
               </label>
               {% endfor %}
             </div>
@@ -465,14 +470,14 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <fieldset class="fieldset">
                 <div class="flex items-center justify-between gap-1">
-                  <label for="sc-ban-dur" class="label text-xs font-medium text-base-content/80">Decision duration (sec)</label>
+                  <label for="sc-ban-dur" class="label text-xs font-medium text-base-content/80">Decision duration</label>
                   <div class="flex flex-wrap gap-1">
                     {% for sec, lbl in [(900, '15m'), (3600, '1h'), (14400, '4h'), (86400, '24h'), (604800, '7d')] %}
                     <button
                       type="button"
                       @click="banDurationSec = {{ sec }}"
-                      class="px-1.5 py-0.5 rounded-field text-[10px] font-mono border transition-colors cursor-pointer"
-                      :class="Number(banDurationSec) === {{ sec }} ? 'bg-primary text-primary-content border-primary' : 'bg-base-100 border-base-300 text-base-content/75 hover:border-primary/60'"
+                      class="btn btn-xs font-mono"
+                      :class="Number(banDurationSec) === {{ sec }} ? 'btn-soft btn-primary' : 'bg-base-100 border-base-300'"
                     >{{ lbl }}</button>
                     {% endfor %}
                   </div>
@@ -503,21 +508,21 @@
               </fieldset>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-base-300">
-              <label class="label cursor-pointer gap-2 py-0">
+            <div class="space-y-3 pt-3 border-t border-base-300">
+              <label class="label cursor-pointer justify-start gap-2 py-0">
                 <input type="checkbox" name="dry_run" value="1" x-model="dryRun" class="toggle toggle-sm toggle-warning">
                 <span class="font-medium">Dry-run mode <span class="text-base-content/60 font-normal">(record alerts without issuing bans)</span></span>
               </label>
               <div class="flex items-center gap-2">
+                <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+                  {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
+                  <span>{{ 'Create scenario' if is_new else 'Save changes' }}</span>
+                </button>
                 {% if is_new %}
-                <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-3.5 h-3.5 stroke-[1.5]') }}<span>Back</span></button>
+                <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back</span></button>
                 {% else %}
                 <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
                 {% endif %}
-                <button type="submit" class="btn btn-sm btn-primary gap-1.5">
-                  {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
-                  <span>{{ 'Create scenario' if is_new else 'Save changes' }}</span>
-                </button>
               </div>
             </div>
           </div>
@@ -536,9 +541,9 @@
         <input type="hidden" name="source" value="page">
         <label for="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" class="text-xs text-base-content/70">Edit this scenario directly as a <code class="font-mono">FairwayScenario</code> YAML manifest.</label>
         <textarea id="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" name="yaml_text" aria-label="Scenario YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ scenario_yaml }}</textarea>
-        <div class="flex justify-end gap-2">
-          <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
+        <div class="flex items-center gap-2 pt-2 border-t border-base-300">
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
+          <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
         </div>
       </form>
     </div>
@@ -548,15 +553,15 @@
       <section class="card card-border card-sm bg-base-100 border-base-300 sg-accent-top">
         <div class="card-body p-4 gap-3">
           <div class="flex items-center justify-between gap-2">
-            <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Live scenario preview</div>
+            <div class="sg-heading text-xs font-bold text-base-content">Live scenario preview</div>
             <span
               class="badge badge-xs badge-soft font-medium"
               :class="action === 'challenge' ? 'badge-info' : (action === 'log_only' ? 'badge-warning' : 'badge-error')"
               x-text="humanActionLabel()"
             ></span>
           </div>
-          <div class="p-3 rounded-field bg-base-100 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
-          <div class="flex flex-wrap gap-1.5 text-[10px]">
+          <div class="p-3 rounded-field bg-base-200 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
+          <div class="flex flex-wrap gap-1.5 text-xs">
             <span class="badge badge-xs badge-ghost font-mono" x-text="kind"></span>
             <span class="badge badge-xs badge-ghost font-mono" x-text="'by:' + groupBy"></span>
             <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-run</span>
@@ -569,23 +574,26 @@
         <div class="card-body p-4 gap-3">
           <div class="flex items-center justify-between">
             <h3 class="sg-heading text-xs font-bold">24h scenario alerts</h3>
-            <a href="{{ url_for('ui.alerts', q=sc.id) }}" class="link link-hover text-[11px] text-primary">All alerts &rarr;</a>
+            <a href="{{ url_for('ui.alerts', q=sc.id) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+              <span>All alerts</span>
+              {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+            </a>
           </div>
-          <div class="p-2.5 rounded-field bg-base-100 border border-base-300">
-            <div class="font-mono text-[10px] text-base-content/60 uppercase">Triggered (24h)</div>
+          <div class="p-2.5 rounded-field bg-base-200 border border-base-300">
+            <div class="font-mono text-xs text-base-content/60">Triggered (24h)</div>
             <div class="font-mono text-base font-semibold tabular-nums mt-0.5">{{ alerts_24h|fmt_num }}</div>
           </div>
           {% if recent_alerts %}
-          <div class="space-y-1.5 text-[11px]">
+          <div class="space-y-1.5 text-xs">
             {% for a in recent_alerts %}
             <div class="flex items-center justify-between gap-2 py-1 border-t border-base-300/60 font-mono tabular-nums">
               <span class="truncate">{{ a.ip }}</span>
-              <span class="text-base-content/60 shrink-0">{{ a.created_at|fmt_ts }}</span>
+              <span class="text-base-content/60 shrink-0" title="{{ a.created_at|fmt_utc }}">{{ a.created_at|fmt_ts }}</span>
             </div>
             {% endfor %}
           </div>
           {% else %}
-          <p class="text-[11px] text-base-content/60">No alerts triggered in the last 24h.</p>
+          <p class="text-xs text-base-content/60">No alerts triggered in the last 24h.</p>
           {% endif %}
         </div>
       </section>

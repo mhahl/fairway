@@ -46,38 +46,62 @@ function isDarkTheme() {
   return t !== 'sigaint-light' && t !== 'sigaint-light-hc';
 }
 
-function buildSyntaxStyle(dark) {
-  if (dark) {
-    return HighlightStyle.define([
-      { tag: tags.propertyName, color: '#58A6FF', fontWeight: '500' },
-      { tag: tags.string, color: '#3FB950' },
-      { tag: [tags.number, tags.float, tags.integer], color: '#22D3EE' },
-      { tag: [tags.bool, tags.atom, tags.null], color: '#A371F7', fontWeight: '600' },
-      { tag: tags.comment, color: '#6B7E96', fontStyle: 'italic' },
-      { tag: [tags.meta, tags.documentMeta], color: '#22D3EE', fontWeight: '600' },
-      { tag: [tags.labelName, tags.special(tags.string)], color: '#67E8F9' },
-      { tag: tags.punctuation, color: '#8B9BB0' },
-      { tag: tags.invalid, color: '#F85149', textDecoration: 'underline wavy' },
-    ]);
-  }
+function isHighContrastTheme() {
+  const t = document.documentElement.getAttribute('data-theme');
+  return t === 'sigaint-dark-hc' || t === 'sigaint-light-hc';
+}
+
+function readThemeTokens() {
+  const s = getComputedStyle(document.documentElement);
+  const v = (k) => s.getPropertyValue(k).trim();
+  return {
+    info: v('--color-info') || 'var(--color-info)',
+    primary: v('--color-primary') || 'var(--color-primary)',
+    secondary: v('--color-secondary') || 'var(--color-secondary)',
+    accent: v('--color-accent') || 'var(--color-accent)',
+    success: v('--color-success') || 'var(--color-success)',
+    warning: v('--color-warning') || 'var(--color-warning)',
+    error: v('--color-error') || 'var(--color-error)',
+    baseContent: v('--color-base-content') || 'var(--color-base-content)',
+    base100: v('--color-base-100') || 'var(--color-base-100)',
+    base200: v('--color-base-200') || 'var(--color-base-200)',
+    base300: v('--color-base-300') || 'var(--color-base-300)',
+    neutral: v('--color-neutral') || 'var(--color-neutral)',
+  };
+}
+
+function buildSyntaxStyle(dark, hc) {
+  const tok = readThemeTokens();
+  const keyColor = dark ? tok.info : tok.primary;
+  const mutedColor = hc
+    ? 'color-mix(in oklab, var(--color-base-content) 75%, transparent)'
+    : 'color-mix(in oklab, var(--color-base-content) 60%, transparent)';
   return HighlightStyle.define([
-    { tag: tags.propertyName, color: '#0B63CE', fontWeight: '600' },
-    { tag: tags.string, color: '#157347' },
-    { tag: [tags.number, tags.float, tags.integer], color: '#0E7490' },
-    { tag: [tags.bool, tags.atom, tags.null], color: '#6D42C7', fontWeight: '600' },
-    { tag: tags.comment, color: '#526071', fontStyle: 'italic' },
-    { tag: [tags.meta, tags.documentMeta], color: '#0E7490', fontWeight: '600' },
-    { tag: [tags.labelName, tags.special(tags.string)], color: '#0E7490' },
-    { tag: tags.punctuation, color: '#526071' },
-    { tag: tags.invalid, color: '#C81E32', textDecoration: 'underline wavy' },
+    { tag: tags.propertyName, color: keyColor, fontWeight: dark ? '500' : '600' },
+    { tag: tags.string, color: tok.success },
+    { tag: [tags.number, tags.float, tags.integer], color: tok.accent },
+    { tag: [tags.bool, tags.atom, tags.null], color: tok.warning, fontWeight: '600' },
+    { tag: tags.comment, color: mutedColor, fontStyle: 'italic' },
+    { tag: [tags.meta, tags.documentMeta], color: tok.accent, fontWeight: '600' },
+    { tag: [tags.labelName, tags.special(tags.string)], color: tok.secondary },
+    { tag: tags.punctuation, color: mutedColor },
+    { tag: tags.invalid, color: tok.error, textDecoration: 'underline wavy' },
   ]);
 }
 
-function buildEditorTheme(dark, heightMode) {
+function buildEditorTheme(dark, hc, heightMode) {
   const heightRule =
     heightMode === 'tall'
       ? { minHeight: '420px', maxHeight: '70vh' }
       : { minHeight: '260px', maxHeight: '52vh' };
+  const activeAlpha = hc ? (dark ? '14%' : '9%') : (dark ? '8%' : '6%');
+  const activeGutterAlpha = hc ? (dark ? '20%' : '12%') : (dark ? '14%' : '8%');
+  const selectionBg = dark
+    ? 'color-mix(in oklab, var(--color-primary) 32%, var(--color-neutral))'
+    : 'color-mix(in oklab, var(--color-primary) 18%, var(--color-base-100))';
+  const gutterFg = hc
+    ? 'color-mix(in oklab, var(--color-base-content) 78%, transparent)'
+    : 'color-mix(in oklab, var(--color-base-content) 60%, transparent)';
 
   return EditorView.theme(
     {
@@ -104,19 +128,19 @@ function buildEditorTheme(dark, heightMode) {
       },
       '.cm-gutters': {
         backgroundColor: 'var(--color-base-200)',
-        color: dark ? '#6B7E96' : '#526071',
+        color: gutterFg,
         borderRight: '1px solid var(--color-base-300)',
         userSelect: 'none',
       },
       '.cm-activeLineGutter': {
-        backgroundColor: dark ? 'rgba(88, 166, 255, 0.14)' : 'rgba(11, 99, 206, 0.08)',
+        backgroundColor: `color-mix(in oklab, var(--color-info) ${activeGutterAlpha}, transparent)`,
         color: 'var(--color-base-content)',
       },
       '.cm-activeLine': {
-        backgroundColor: dark ? 'rgba(88, 166, 255, 0.08)' : 'rgba(11, 99, 206, 0.06)',
+        backgroundColor: `color-mix(in oklab, var(--color-info) ${activeAlpha}, transparent)`,
       },
       '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
-        backgroundColor: dark ? '#1A3A5C !important' : '#D9ECFF !important',
+        backgroundColor: `${selectionBg} !important`,
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: 'var(--color-primary)',
@@ -130,7 +154,7 @@ function buildEditorTheme(dark, heightMode) {
         cursor: 'pointer',
       },
       '.cm-panels': {
-        backgroundColor: 'var(--color-base-200)',
+        backgroundColor: 'var(--sg-surface-header, var(--color-base-200))',
         color: 'var(--color-base-content)',
         borderBottom: '1px solid var(--color-base-300)',
       },
@@ -167,12 +191,12 @@ function buildEditorTheme(dark, heightMode) {
         color: 'var(--color-base-content)',
         border: '1px solid var(--color-base-300)',
         borderRadius: '8px',
-        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
+        boxShadow: '0 8px 24px color-mix(in oklab, var(--color-neutral) 30%, transparent)',
       },
       '.cm-diagnostic-error': {
         borderLeft: '3px solid var(--color-error)',
         padding: '4px 8px',
-        fontSize: '11px',
+        fontSize: '12px',
       },
     },
     { dark }
@@ -233,7 +257,7 @@ function enhanceTextarea(textarea) {
 
   const statusBar = document.createElement('div');
   statusBar.className =
-    'fw-yaml-status px-3 py-1.5 bg-base-200 border-t border-base-300 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-base-content/65';
+    'fw-yaml-status sg-box-bar px-3 py-1.5 border-t border-base-300 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-base-content/70';
 
   const leftGroup = document.createElement('div');
   leftGroup.className = 'flex items-center gap-3';
@@ -348,6 +372,7 @@ function enhanceTextarea(textarea) {
   );
 
   const dark = isDarkTheme();
+  const hc = isHighContrastTheme();
   const state = EditorState.create({
     doc: textarea.value || '',
     extensions: [
@@ -370,8 +395,8 @@ function enhanceTextarea(textarea) {
       lintGutter(),
       wrapComp.of([]),
       themeComp.of([
-        buildEditorTheme(dark, heightMode),
-        syntaxHighlighting(buildSyntaxStyle(dark), { fallback: true }),
+        buildEditorTheme(dark, hc, heightMode),
+        syntaxHighlighting(buildSyntaxStyle(dark, hc), { fallback: true }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       ]),
       keymap.of([
@@ -490,21 +515,30 @@ function focusClosest(fromEl, lineNum, colNum) {
   }
 }
 
-window.addEventListener('fairway-theme-changed', () => {
+function reconfigureAllEditors() {
   pruneDisconnected();
   const dark = isDarkTheme();
-  const style = buildSyntaxStyle(dark);
+  const hc = isHighContrastTheme();
+  const style = buildSyntaxStyle(dark, hc);
   for (const rec of ACTIVE_RECORDS) {
     if (!rec.view) continue;
     rec.view.dispatch({
       effects: rec.themeComp.reconfigure([
-        buildEditorTheme(dark, rec.heightMode),
+        buildEditorTheme(dark, hc, rec.heightMode),
         syntaxHighlighting(style, { fallback: true }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       ]),
     });
   }
-});
+}
+
+window.addEventListener('fairway-theme-changed', reconfigureAllEditors);
+if (typeof MutationObserver !== 'undefined') {
+  new MutationObserver(reconfigureAllEditors).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  });
+}
 
 window.FairwayYamlEditor = {
   enhanceAll,

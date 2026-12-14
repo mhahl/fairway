@@ -6,56 +6,58 @@
   x-init="$el.showModal()"
   @close="document.getElementById('blocklists-modal-slot').innerHTML = ''"
 >
-  <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-lg">
-    <div class="flex items-center justify-between border-b border-base-300 pb-3">
+  <div class="modal-box bg-base-100 border border-base-300 rounded-box w-full max-w-2xl max-h-[90vh] overflow-y-auto p-0 shadow-lg">
+    <div class="px-6 py-4 flex items-center justify-between border-b border-base-300">
       <div>
         <h3 id="bl-catalog-modal-title" class="sg-heading text-base font-bold">Curated threat feed catalog</h3>
         <p class="text-xs text-base-content/65 mt-0.5">Optional community IP/CIDR feeds ready for one-click install.</p>
       </div>
-      <button type="button" @click="$el.closest('dialog').close()" aria-label="Close feed catalog modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x') }}</button>
+      <button type="button" @click="$el.closest('dialog').close()" aria-label="Close feed catalog modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </div>
 
-    {% if items %}
-    <div class="space-y-2.5">
-      {% for item in items %}
-      <div class="p-4 rounded-box bg-base-200 border border-base-300 flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0 flex-1 space-y-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <h4 class="text-sm font-semibold">{{ item.name }}</h4>
-            <span class="badge badge-xs badge-ghost font-mono">{{ item.category }}</span>
-            {% if item.format != 'lines' %}
-            <span class="badge badge-xs badge-soft badge-info font-mono uppercase">{{ item.format }}</span>
-            {% endif %}
-            <span class="text-[10px] font-mono tabular-nums text-base-content/55">every {{ item.refresh_minutes }}m</span>
+    <div class="p-6">
+      {% if items %}
+      <div class="space-y-2.5">
+        {% for item in items %}
+        <div class="p-4 rounded-box bg-base-200 border border-base-300 flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h4 class="text-sm font-semibold">{{ item.name }}</h4>
+              <span class="badge badge-xs badge-ghost font-mono">{{ item.category }}</span>
+              {% if item.format != 'lines' %}
+              <span class="badge badge-xs badge-soft badge-info font-mono uppercase">{{ item.format }}</span>
+              {% endif %}
+              <span class="text-xs font-mono tabular-nums text-base-content/60">every {{ item.refresh_minutes }}m</span>
+            </div>
+            <p class="text-xs text-base-content/70">{{ item.description }}</p>
+            <div class="font-mono text-xs text-base-content/60 truncate" title="{{ item.url }}">{{ item.url }}</div>
           </div>
-          <p class="text-xs text-base-content/70">{{ item.description }}</p>
-          <div class="font-mono text-[11px] text-base-content/55 truncate" title="{{ item.url }}">{{ item.url }}</div>
+          <div class="shrink-0">
+            {% if item.installed %}
+            <span class="badge badge-sm badge-soft badge-success font-medium">Installed</span>
+            {% else %}
+            <button
+              type="button"
+              hx-post="{{ url_for('ui.install_catalog_feed_route', feed_id=item.id) }}"
+              hx-target="#blocklists-grid-wrap"
+              hx-disabled-elt="this"
+              @htmx:after-request="if($event.detail.successful) $el.closest('dialog').close()"
+              class="btn btn-xs btn-primary gap-1"
+            >
+              <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+              Install
+            </button>
+            {% endif %}
+          </div>
         </div>
-        <div class="shrink-0">
-          {% if item.installed %}
-          <span class="badge badge-sm badge-soft badge-success font-medium">Installed</span>
-          {% else %}
-          <button
-            type="button"
-            hx-post="{{ url_for('ui.install_catalog_feed_route', feed_id=item.id) }}"
-            hx-target="#blocklists-grid-wrap"
-            hx-disabled-elt="this"
-            @htmx:after-request="if($event.detail.successful) $el.closest('dialog').close()"
-            class="btn btn-xs btn-primary gap-1"
-          >
-            <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-            Install
-          </button>
-          {% endif %}
-        </div>
+        {% endfor %}
       </div>
-      {% endfor %}
+      {% else %}
+      <p class="text-xs text-base-content/60 py-8 text-center">No catalog feeds available.</p>
+      {% endif %}
     </div>
-    {% else %}
-    <p class="text-xs text-base-content/60 py-8 text-center">No catalog feeds available.</p>
-    {% endif %}
 
-    <div class="modal-action mt-0 pt-3 border-t border-base-300">
+    <div class="modal-action m-0 px-6 py-3 sg-box-bar border-t border-base-300 flex justify-end">
       <button type="button" @click="$el.closest('dialog').close()" class="btn btn-sm bg-base-100 border-base-300">Close</button>
     </div>
   </div>

@@ -17,14 +17,14 @@
   </div>
 
   {% if result.sample_entries %}
-  <div class="text-[11px] text-base-content/65 font-mono truncate">
+  <div class="text-xs text-base-content/65 font-mono truncate">
     Sample entries: {{ result.sample_entries|join(', ') }}
   </div>
   {% endif %}
 
   {% if result.matched_samples %}
   <div class="space-y-1 pt-1.5 border-t border-base-300">
-    <div class="text-[11px] text-base-content/65">Top matched recent client IPs (24h):</div>
+    <div class="text-xs text-base-content/65">Top matched recent client IPs (24h):</div>
     <div class="flex flex-wrap gap-1.5">
       {% for m in result.matched_samples %}
       <span class="badge badge-xs badge-soft font-mono tabular-nums {{ 'badge-success' if m.allowlisted else 'badge-warning' }}">

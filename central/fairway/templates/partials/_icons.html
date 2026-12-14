@@ -1,3 +1,11 @@
 {% macro icon(name, cls='w-4 h-4 stroke-[1.5]') -%}
 <i data-lucide="{{ name }}" class="inline-block shrink-0 {{ cls }}" aria-hidden="true"></i>
 {%- endmacro %}
+
+{% macro fairway_mark(cls='w-6 h-6') -%}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 10 40 44" fill="currentColor" class="shrink-0 {{ cls }}" aria-hidden="true">
+  <path d="M16 14H48L43.5 23.5H25.5V50H16V14Z"/>
+  <path d="M30 30H44.5L40 39.5H30V30Z"/>
+  <path d="M30 44H38L35 50H30V44Z" opacity="0.65"/>
+</svg>
+{%- endmacro %}

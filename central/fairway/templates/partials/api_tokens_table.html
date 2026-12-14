@@ -1,11 +1,11 @@
 {% from 'partials/_icons.html' import icon %}
 {% from 'partials/_pagination.html' import render_pagination %}
-<div class="space-y-3">
+<div class="space-y-4">
   {% if created_token_secret %}
   <div role="status" class="p-4 rounded-box bg-success/10 border border-success/35 space-y-3 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="font-semibold text-success">New API token "{{ created_token_name }}" created. Copy it now.</span>
-      <span class="text-[11px] text-base-content/70">This secret will not be shown again.</span>
+      <span class="text-xs text-base-content/70">This secret will not be shown again.</span>
     </div>
     <div class="flex items-center gap-2">
       <input
@@ -19,8 +19,8 @@
         type="button"
         data-copy="{{ created_token_secret }}"
         onclick="copyText(this.dataset.copy, this)"
-        class="btn btn-sm btn-primary gap-1"
-      >{{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5]') }} Copy token</button>
+        class="btn btn-sm btn-soft btn-primary gap-1"
+      >{{ icon('copy', 'w-4 h-4 stroke-[1.5]') }} Copy token</button>
     </div>
     <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-2.5">
       <pre data-prefix="$"><code>curl -H "Authorization: Bearer {{ created_token_secret }}" {{ public_url }}/api/v1/status</code></pre>
@@ -28,7 +28,15 @@
   </div>
   {% endif %}
 
-  <div class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
+  <section class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
+    <div class="sg-box-bar flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-base-300">
+      <div class="flex items-center gap-2">
+        <h2 class="sg-heading text-sm font-bold">Automation API tokens</h2>
+        {% if tokens_pg and tokens_pg.total is defined %}
+        <span class="badge badge-ghost badge-sm font-mono tabular-nums">{{ tokens_pg.total }}</span>
+        {% endif %}
+      </div>
+    </div>
     {% if api_tokens %}
     <div class="overflow-x-auto max-h-80 overflow-y-auto">
       <table class="table table-sm table-pin-rows w-full">
@@ -49,7 +57,7 @@
             <td>
               <div class="font-medium text-xs">{{ t.name }}</div>
               {% if t.created_by %}
-              <div class="text-[10px] text-base-content/55 font-mono">{{ t.created_by }}</div>
+              <div class="text-xs text-base-content/60 font-mono">{{ t.created_by }}</div>
               {% endif %}
             </td>
             <td class="whitespace-nowrap font-mono text-xs text-base-content/80">{{ t.token_prefix }}&hellip;</td>
@@ -62,24 +70,24 @@
             </td>
             <td class="whitespace-nowrap">
               {% if t.status == 'active' %}
-              <span class="badge badge-xs badge-soft badge-success">Active</span>
+              <span class="badge badge-xs badge-soft badge-success gap-1.5"><span class="status status-success status-xs"></span>Active</span>
               {% elif t.status == 'revoked' %}
               <span class="badge badge-xs badge-soft badge-error">Revoked</span>
               {% else %}
               <span class="badge badge-xs badge-soft badge-warning">Expired</span>
               {% endif %}
             </td>
-            <td class="whitespace-nowrap text-[11px] font-mono tabular-nums text-base-content/70">
+            <td class="whitespace-nowrap text-xs font-mono tabular-nums text-base-content/70">
               {% if t.last_used_at > 0 %}
-                <div>{{ t.last_used_at|fmt_ts }}</div>
+                <div title="{{ t.last_used_at|fmt_utc }}">{{ t.last_used_at|fmt_ts }}</div>
                 {% if t.last_used_ip %}
-                <div class="text-[10px] text-base-content/55">{{ t.last_used_ip }}</div>
+                <div class="text-xs text-base-content/60">{{ t.last_used_ip }}</div>
                 {% endif %}
               {% else %}
                 <span class="text-base-content/50">Never</span>
               {% endif %}
             </td>
-            <td class="whitespace-nowrap text-[11px] font-mono tabular-nums text-base-content/70">
+            <td class="whitespace-nowrap text-xs font-mono tabular-nums text-base-content/70">
               {{ t.expires_at|fmt_ttl if t.expires_at > 0 else 'Never' }}
             </td>
             <td class="text-right whitespace-nowrap">
@@ -89,7 +97,10 @@
                   type="button"
                   hx-post="{{ url_for('ui.revoke_api_token_ui', token_id=t.id) }}"
                   hx-target="#api-tokens-table-wrap"
-                  hx-confirm="Revoke API token '{{ t.name }}'?"
+                  hx-confirm="Revoke API token '{{ t.name }}'? Any client authenticating with this token will receive HTTP 401 immediately."
+                  data-confirm-title="Revoke API token"
+                  data-confirm-text="Revoke API token"
+                  data-confirm-variant="warning"
                   class="btn btn-xs bg-base-100 border-base-300 hover:text-warning"
                 >Revoke</button>
                 {% endif %}
@@ -98,10 +109,13 @@
                   hx-delete="{{ url_for('ui.delete_api_token_ui', token_id=t.id) }}"
                   hx-target="#api-tokens-table-wrap"
                   hx-confirm="Delete API token '{{ t.name }}' permanently?"
+                  data-confirm-title="Delete API token"
+                  data-confirm-text="Delete API token"
+                  data-confirm-variant="error"
                   aria-label="Delete token {{ t.name }}"
                   title="Delete token"
                   class="btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-error"
-                >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+                >{{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}</button>
               </div>
             </td>
           </tr>
@@ -115,13 +129,13 @@
       '#api-tokens-table-wrap'
     ) }}
     {% else %}
-    <div class="bg-base-100 py-10 px-6 text-center space-y-2">
+    <div class="bg-base-100 py-12 px-6 text-center space-y-3">
       <div class="text-base-content/50 flex justify-center">
         {{ icon('terminal', 'w-6 h-6 stroke-[1.5]') }}
       </div>
-      <p class="sg-heading text-sm font-bold">No automation API tokens created yet</p>
-      <p class="text-xs text-base-content/65">Create a scoped Bearer token above to integrate CI/CD or Ansible workflows.</p>
+      <h2 class="sg-heading text-base font-bold">No automation API tokens created yet</h2>
+      <p class="text-xs text-base-content/70 max-w-md mx-auto">Create a scoped Bearer token above to integrate CI/CD or Ansible workflows.</p>
     </div>
     {% endif %}
-  </div>
+  </section>
 </div>

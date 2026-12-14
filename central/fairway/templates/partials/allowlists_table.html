@@ -1,6 +1,14 @@
 {% from 'partials/_icons.html' import icon %}
 {% from 'partials/_pagination.html' import render_pagination %}
-<div class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
+<section class="rounded-box border border-base-300 bg-base-100 overflow-hidden">
+  <div class="sg-box-bar flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-base-300">
+    <div class="flex items-center gap-2">
+      <h2 class="sg-heading text-sm font-bold">Allowlists &amp; trusted proxies</h2>
+      {% if pg and pg.total is defined %}
+      <span class="badge badge-ghost badge-sm font-mono tabular-nums">{{ pg.total }}</span>
+      {% endif %}
+    </div>
+  </div>
   {% if allowlists %}
   <div class="overflow-x-auto max-h-80 overflow-y-auto">
     <table class="table table-sm table-pin-rows w-full">
@@ -38,10 +46,13 @@
               hx-delete="{{ url_for('ui.delete_allowlist', entry_id=a.id, p=pg.page, per_page=pg.per_page) }}"
               hx-target="#allowlists-table-wrap"
               hx-confirm="Remove {{ a.cidr }} from {{ a.kind }}?"
+              data-confirm-title="Remove allowlist entry"
+              data-confirm-text="Remove entry"
+              data-confirm-variant="error"
               aria-label="Remove {{ a.cidr }}"
               title="Remove {{ a.cidr }}"
               class="btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-error"
-            >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+            >{{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}</button>
           </td>
         </tr>
         {% endfor %}
@@ -55,12 +66,12 @@
     form_id='allowlists-add-form'
   ) }}
   {% else %}
-  <div class="bg-base-100 py-10 px-6 text-center space-y-2">
+  <div class="bg-base-100 py-12 px-6 text-center space-y-3">
     <div class="text-base-content/50 flex justify-center">
       {{ icon('shield', 'w-6 h-6 stroke-[1.5]') }}
     </div>
-    <p class="sg-heading text-sm font-bold">No allowlists or trusted proxies configured</p>
-    <p class="text-xs text-base-content/65">Add an IP or CIDR above to exempt trusted traffic or resolve proxy client headers.</p>
+    <h2 class="sg-heading text-base font-bold">No allowlists or trusted proxies configured</h2>
+    <p class="text-xs text-base-content/70 max-w-md mx-auto">Add an IP or CIDR above to exempt trusted traffic or resolve proxy client headers.</p>
   </div>
   {% endif %}
-</div>
+</section>

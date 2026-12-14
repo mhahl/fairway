@@ -1,14 +1,52 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_skeleton.html' import table_skeleton %}
 
-{% block content %}
-<div
-  class="space-y-4"
+{% block workspace_attrs %}
   x-data="logsConsole()"
   @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'logs-table-wrap') onTableSwap()"
   @keydown.escape.window="handleEscape()"
   @resize.window="closeMenu()"
->
+{% endblock %}
+
+{% block page_header_actions %}
+<div class="flex flex-wrap items-center gap-2">
+  <label
+    class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8"
+    :title="livePaused && live ? (pageNum > 1 ? 'Live tail paused on page 2+ (return to page 1 to resume)' : 'Live tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
+  >
+    <input
+      type="checkbox"
+      form="logs-filter"
+      name="live"
+      value="1"
+      x-model="live"
+      @change="syncLiveFlag()"
+      class="toggle toggle-xs toggle-success"
+    >
+    <span class="text-xs font-medium whitespace-nowrap">Live (5s)</span>
+    <span
+      x-show="live && livePaused"
+      x-cloak
+      class="badge badge-xs badge-soft badge-warning font-mono"
+    >Paused</span>
+  </label>
+
+  <button
+    type="button"
+    @click="triggerFilter()"
+    class="btn btn-sm gap-1.5"
+    title="Refresh logs now"
+    aria-label="Refresh access logs"
+  >
+    {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Refresh</span>
+  </button>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
   <!-- Filter Toolbar -->
   <form
     id="logs-filter"
@@ -23,7 +61,7 @@
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
     <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
-      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
@@ -40,7 +78,7 @@
         class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
         title="Clear search"
-      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
+      >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
 
     <select name="host" x-model="host" aria-label="Filter by host" class="select select-sm bg-base-100 border-base-300 text-xs font-mono w-auto max-w-[190px]">
@@ -86,47 +124,17 @@
       class="btn btn-ghost btn-sm text-xs text-base-content/75 hover:text-base-content gap-1"
       title="Reset all filters"
     >
-      {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
+      {{ icon('x', 'w-4 h-4 stroke-[1.5]') }}
       <span>Clear</span>
     </button>
-
-    <div class="flex items-center gap-2 ml-auto">
-      <label
-        class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8"
-        :title="livePaused && live ? (pageNum > 1 ? 'Live tail paused on page 2+ (return to page 1 to resume)' : 'Live tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
-      >
-        <input
-          type="checkbox"
-          name="live"
-          value="1"
-          x-model="live"
-          @change="syncLiveFlag()"
-          class="toggle toggle-xs toggle-success"
-        >
-        <span class="text-xs font-medium whitespace-nowrap">Live (5s)</span>
-        <span
-          x-show="live && livePaused"
-          x-cloak
-          class="badge badge-xs badge-soft badge-warning font-mono"
-        >Paused</span>
-      </label>
-
-      <button
-        type="button"
-        @click="triggerFilter()"
-        class="btn btn-sm btn-square bg-base-100 border-base-300"
-        title="Refresh logs now"
-        aria-label="Refresh access logs"
-      >
-        <span id="logs-loading" class="htmx-indicator loading loading-spinner loading-xs"></span>
-        {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }}
-      </button>
-    </div>
   </form>
 
-  <!-- Access Logs Table Container -->
-  <div id="logs-table-wrap">
-    {% include 'partials/logs_table.html' %}
+  <!-- Access Logs Table Container with Skeleton Loader -->
+  <div class="relative">
+    {{ table_skeleton('logs-loading', 'Loading access logs') }}
+    <div id="logs-table-wrap">
+      {% include 'partials/logs_table.html' %}
+    </div>
   </div>
 
   <!-- Single Shared Floating Row Action Menu (rendered outside overflow-x-auto to prevent clipping) -->
@@ -142,49 +150,49 @@
   >
     <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1 flex flex-row items-center justify-between gap-2">
-        <span class="font-mono tabular-nums text-[11px] text-base-content/75 truncate" x-text="menu.ip"></span>
-        <span class="badge badge-xs badge-ghost font-mono tabular-nums text-[10px]" x-text="menu.status"></span>
+        <span class="font-mono tabular-nums text-xs text-base-content/75 truncate" x-text="menu.ip"></span>
+        <span class="badge badge-xs badge-ghost font-mono tabular-nums text-xs" x-text="menu.status"></span>
       </li>
       <li>
         <button type="button" @click="toggleExpand(menu.id); closeMenu()" class="gap-2">
-          {{ icon('eye', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('eye', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span x-text="expandedId === menu.id ? 'Hide details' : 'Inspect UA & rule'"></span>
         </button>
       </li>
       <li>
         <button type="button" @click="filterByIp(menu.ip)" class="gap-2">
-          {{ icon('filter', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('filter', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>Filter by this IP</span>
         </button>
       </li>
       <li>
         <button type="button" @click="copyMenuIp()" class="gap-2">
-          {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('copy', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>Copy IP address</span>
         </button>
       </li>
       <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="runRowDecision('ban', 3600)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
           <span>Ban IP · 1h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowDecision('ban', 86400)" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
           <span>Ban IP · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowDecision('challenge', 86400)" class="gap-2 text-info hover:bg-info/15">
-          {{ icon('shield', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('shield', 'w-4 h-4 stroke-[1.5]') }}
           <span>Compute challenge · 24h</span>
         </button>
       </li>
       <li>
         <button type="button" @click="runRowAllowlist()" class="gap-2 text-success hover:bg-success/15">
-          {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
           <span>Allowlist IP</span>
         </button>
       </li>
@@ -225,7 +233,7 @@
           @click="runBulkAction('ban')"
           class="btn btn-xs btn-error btn-soft gap-1"
         >
-          {{ icon('ban', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
           <span>Ban</span>
         </button>
         <button
@@ -234,7 +242,7 @@
           @click="runBulkAction('challenge')"
           class="btn btn-xs btn-info btn-soft gap-1"
         >
-          {{ icon('shield', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('shield', 'w-4 h-4 stroke-[1.5]') }}
           <span>Challenge</span>
         </button>
         <button
@@ -243,7 +251,7 @@
           @click="runBulkAction('allow')"
           class="btn btn-xs btn-success btn-soft gap-1"
         >
-          {{ icon('check', 'w-3 h-3 stroke-[1.5]') }}
+          {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
           <span>Allowlist</span>
         </button>
       </div>
@@ -256,7 +264,7 @@
         class="btn btn-xs bg-base-100 border-base-300 gap-1"
         title="Copy deduplicated IP list"
       >
-        {{ icon('copy', 'w-3 h-3 stroke-[1.5]') }}
+        {{ icon('copy', 'w-4 h-4 stroke-[1.5]') }}
         <span class="hidden sm:inline">Copy IPs</span>
       </button>
 

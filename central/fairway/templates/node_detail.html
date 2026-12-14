@@ -1,229 +1,237 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
-{% block topbar_title %}
-<span class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</span>
+{% block page_header_pad %}pb-0{% endblock %}
+
+{% block page_header_breadcrumbs %}
+<div class="sm:hidden">
+  <a href="{{ url_for('ui.nodes') }}" class="inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-base-content">
+    {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Security engines</span>
+  </a>
+</div>
+<nav aria-label="Breadcrumb" class="hidden sm:block breadcrumbs text-xs p-0 text-base-content/65">
+  <ul>
+    <li><a href="{{ url_for('ui.nodes') }}" class="hover:text-base-content transition-colors">Security engines</a></li>
+    <li class="font-mono text-base-content">{{ node.name }}</li>
+  </ul>
+</nav>
+{% endblock %}
+
+{% block page_heading %}<span class="font-mono">{{ node.name }}</span>{% endblock %}
+
+{% block page_header_badges %}
+{% if node.health == 'online' %}
+  <span class="badge badge-sm badge-soft badge-success font-medium gap-1.5"><span class="status status-success status-xs"></span>Online</span>
+{% elif node.health == 'stale' %}
+  <span class="badge badge-sm badge-soft badge-warning font-medium gap-1.5"><span class="status status-warning status-xs"></span>Stale</span>
+{% elif node.health == 'offline' %}
+  <span class="badge badge-sm badge-soft badge-error font-medium gap-1.5"><span class="status status-error status-xs"></span>Offline</span>
+{% elif node.health == 'pending' %}
+  <span class="badge badge-sm badge-soft badge-info gap-1.5"><span class="status status-info status-xs"></span>Pending approval</span>
+{% else %}
+  <span class="badge badge-sm badge-ghost text-base-content/65">Revoked</span>
+{% endif %}
+
+{% if node.sync_state == 'synced' %}
+  <span class="badge badge-xs badge-soft badge-success font-mono" title="Fleet ETag: {{ fleet_etag }}">Rules: synced</span>
+{% elif node.sync_state == 'lagging' %}
+  <span class="badge badge-xs badge-soft badge-warning font-mono" title="Node {{ node.synced_etag }} vs Fleet {{ fleet_etag }}">Rules: lagging</span>
+{% else %}
+  <span class="badge badge-xs badge-ghost font-mono">Rules: initial</span>
+{% endif %}
+
+{% if node.config_sync_state == 'synced' %}
+  <span class="badge badge-xs badge-soft badge-success font-mono" title="Config ETag: {{ node.config_etag }}">Config: synced</span>
+{% elif node.config_sync_state == 'pending' %}
+  <span class="badge badge-xs badge-soft badge-warning font-mono" title="Synced {{ node.synced_config_etag }} vs Target {{ node.config_etag }}">Config: pending</span>
+{% else %}
+  <span class="badge badge-xs badge-ghost font-mono" title="Target Config ETag: {{ node.config_etag }}">Config: initial</span>
+{% endif %}
+{% endblock %}
+
+{% block page_header_subtitle %}
+{% if node.description %}
+<p class="text-sm text-base-content/70">{{ node.description }}</p>
+{% endif %}
+{% endblock %}
+
+{% block page_header_actions %}
+<!-- PageHeader Trailing Actions (Secondary left -> Primary rightmost) -->
+<div
+  class="flex flex-wrap items-center gap-2"
+  x-data="{ actionsOpen: false }"
+  @keydown.escape.window="actionsOpen = false"
+>
+  <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-sm gap-1.5">
+    {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }} Access logs
+  </a>
+  <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-sm gap-1.5">
+    {{ icon('alert', 'w-4 h-4 stroke-[1.5]') }} Alerts
+  </a>
+
+  <div class="relative" @click.outside="actionsOpen = false">
+    <button
+      type="button"
+      @click="actionsOpen = !actionsOpen"
+      class="btn btn-sm gap-1.5"
+      aria-haspopup="menu"
+      :aria-expanded="actionsOpen"
+    >
+      <span>Engine actions</span>
+      {{ icon('chevron-down', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
+    </button>
+
+    <div
+      x-show="actionsOpen"
+      x-cloak
+      x-transition.opacity.duration.100ms
+      role="menu"
+      aria-label="Security engine actions"
+      class="absolute right-0 mt-1.5 w-48 z-40"
+    >
+      <ul class="menu menu-xs w-full bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
+        {% if node.status == 'revoked' %}
+        <li>
+          <button
+            type="submit"
+            form="node-action-reactivate"
+            @click="actionsOpen = false"
+            class="gap-2 text-success hover:bg-success/10"
+          >
+            {{ icon('check', 'w-4 h-4 stroke-[1.5]') }}
+            <span>Re-activate engine</span>
+          </button>
+        </li>
+        {% elif node.status != 'pending' %}
+        <li>
+          <button
+            type="submit"
+            form="node-action-revoke"
+            @click="actionsOpen = false"
+            class="gap-2 text-warning hover:bg-warning/10"
+          >
+            {{ icon('ban', 'w-4 h-4 stroke-[1.5]') }}
+            <span>Revoke engine</span>
+          </button>
+        </li>
+        {% endif %}
+        <li>
+          <button
+            type="submit"
+            form="node-action-rotate-key"
+            @click="actionsOpen = false"
+            class="gap-2"
+          >
+            {{ icon('refresh', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
+            <span>Rotate API key</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="submit"
+            form="node-action-reset-counters"
+            @click="actionsOpen = false"
+            class="gap-2"
+          >
+            {{ icon('refresh', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
+            <span>Reset counters</span>
+          </button>
+        </li>
+        <li class="my-1 border-t border-base-300 pointer-events-none" aria-hidden="true"></li>
+        <li>
+          <button
+            type="submit"
+            form="node-action-delete"
+            @click="actionsOpen = false"
+            class="gap-2 text-error hover:bg-error/10"
+          >
+            {{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}
+            <span>Delete engine</span>
+          </button>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  {% if node.status == 'pending' %}
+  <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+    <input type="hidden" name="status" value="active">
+    <button type="submit" class="btn btn-sm btn-primary gap-1.5">
+      {{ icon('check', 'w-4 h-4 stroke-[1.5]') }} Approve engine
+    </button>
+  </form>
+  {% endif %}
+
+  {% if node.status == 'revoked' %}
+  <form id="node-action-reactivate" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+    <input type="hidden" name="status" value="active">
+  </form>
+  {% elif node.status != 'pending' %}
+  <form id="node-action-revoke" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden" data-confirm="Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads." data-confirm-title="Revoke security engine" data-confirm-text="Revoke engine" data-confirm-variant="warning">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+    <input type="hidden" name="status" value="revoked">
+  </form>
+  {% endif %}
+  <form id="node-action-rotate-key" method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="hidden" data-confirm="Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync." data-confirm-title="Rotate engine API key" data-confirm-text="Rotate key" data-confirm-variant="warning">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+  </form>
+  <form id="node-action-reset-counters" method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="hidden" data-confirm="Reset lifetime telemetry counters for {{ node.name }}?" data-confirm-title="Reset telemetry counters" data-confirm-text="Reset counters" data-confirm-variant="warning">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+  </form>
+  <form id="node-action-delete" method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="hidden" data-confirm="Permanently delete security engine {{ node.name }}?" data-confirm-title="Delete security engine" data-confirm-text="Delete engine" data-confirm-variant="error">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source" value="detail">
+  </form>
+</div>
+{% endblock %}
+
+{% block page_header_tabs %}
+<div class="flex flex-wrap items-center justify-between gap-2">
+  <div role="tablist" aria-label="Engine sections" class="tabs tabs-border -mb-px">
+    <a
+      role="tab"
+      aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}"
+      href="{{ url_for('ui.node_detail', node_id=node.id, tab='overview') }}"
+      class="tab text-xs font-medium {{ 'tab-active' if active_tab == 'overview' else 'text-base-content/70' }}"
+    >Overview &amp; telemetry</a>
+    <a
+      role="tab"
+      aria-selected="{{ 'true' if active_tab == 'config' else 'false' }}"
+      href="{{ url_for('ui.node_detail', node_id=node.id, tab='config') }}"
+      class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if active_tab == 'config' else 'text-base-content/70' }}"
+    >
+      Configuration
+      {% if node.has_custom_config %}
+      <span class="badge badge-xs badge-soft badge-accent font-mono">Custom</span>
+      {% endif %}
+    </a>
+  </div>
+  <a href="{{ url_for('ui.settings', tab='engines') }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary pb-2">
+    <span>Edit fleet defaults</span>
+    {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+  </a>
+</div>
 {% endblock %}
 
 {% block content %}
 {% set cfg = node.config or {} %}
 {% set fcfg = fleet_engine_cfg or {} %}
 <div class="space-y-5">
-  <!-- Primer PageHeader -->
-  <div class="border-b border-base-300 space-y-3">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <div class="space-y-1.5">
-        <nav aria-label="Breadcrumb" class="breadcrumbs text-xs p-0 text-base-content/65">
-          <ul>
-            <li><a href="{{ url_for('ui.nodes') }}" class="hover:text-base-content transition-colors">Security engines</a></li>
-            <li class="font-mono text-base-content">{{ node.name }}</li>
-          </ul>
-        </nav>
-        <div class="flex flex-wrap items-center gap-2">
-          <h1 class="sg-heading text-xl font-bold font-mono tracking-tight">{{ node.name }}</h1>
-          {% if node.health == 'online' %}
-            <span class="badge badge-sm badge-soft badge-success font-medium">Online</span>
-          {% elif node.health == 'stale' %}
-            <span class="badge badge-sm badge-soft badge-warning font-medium">Stale</span>
-          {% elif node.health == 'offline' %}
-            <span class="badge badge-sm badge-soft badge-error font-medium">Offline</span>
-          {% elif node.health == 'pending' %}
-            <span class="badge badge-sm badge-soft badge-info">Pending approval</span>
-          {% else %}
-            <span class="badge badge-sm badge-ghost text-base-content/65">Revoked</span>
-          {% endif %}
-
-          {% if node.sync_state == 'synced' %}
-            <span class="badge badge-xs badge-soft badge-success font-mono" title="Fleet ETag: {{ fleet_etag }}">Rules: synced</span>
-          {% elif node.sync_state == 'lagging' %}
-            <span class="badge badge-xs badge-soft badge-warning font-mono" title="Node {{ node.synced_etag }} vs Fleet {{ fleet_etag }}">Rules: lagging</span>
-          {% else %}
-            <span class="badge badge-xs badge-ghost font-mono">Rules: initial</span>
-          {% endif %}
-
-          {% if node.config_sync_state == 'synced' %}
-            <span class="badge badge-xs badge-soft badge-success font-mono" title="Config ETag: {{ node.config_etag }}">Config: synced</span>
-          {% elif node.config_sync_state == 'pending' %}
-            <span class="badge badge-xs badge-soft badge-warning font-mono" title="Synced {{ node.synced_config_etag }} vs Target {{ node.config_etag }}">Config: pending</span>
-          {% else %}
-            <span class="badge badge-xs badge-ghost font-mono" title="Target Config ETag: {{ node.config_etag }}">Config: initial</span>
-          {% endif %}
-        </div>
-        {% if node.description %}
-        <p class="text-xs text-base-content/70">{{ node.description }}</p>
-        {% endif %}
-      </div>
-
-      <!-- PageHeader Trailing Actions (Secondary left -> Primary rightmost) -->
-      <div
-        class="flex flex-wrap items-center gap-2"
-        x-data="{ actionsOpen: false }"
-        @keydown.escape.window="actionsOpen = false"
-      >
-        <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-sm gap-1.5">
-          {{ icon('terminal', 'w-3.5 h-3.5 stroke-[1.5]') }} Access logs
-        </a>
-        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-sm gap-1.5">
-          {{ icon('alert', 'w-3.5 h-3.5 stroke-[1.5]') }} Alerts
-        </a>
-
-        <div class="relative" @click.outside="actionsOpen = false">
-          <button
-            type="button"
-            @click="actionsOpen = !actionsOpen"
-            class="btn btn-sm gap-1.5"
-            aria-haspopup="menu"
-            :aria-expanded="actionsOpen"
-          >
-            <span>Engine actions</span>
-            {{ icon('chevron-down', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
-          </button>
-
-          <div
-            x-show="actionsOpen"
-            x-cloak
-            x-transition.opacity.duration.100ms
-            role="menu"
-            aria-label="Security engine actions"
-            class="absolute right-0 mt-1.5 w-48 z-40"
-          >
-            <ul class="menu menu-xs w-full bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
-              {% if node.status == 'revoked' %}
-              <li>
-                <button
-                  type="submit"
-                  form="node-action-reactivate"
-                  @click="actionsOpen = false"
-                  class="gap-2 text-success hover:bg-success/10"
-                >
-                  {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }}
-                  <span>Re-activate engine</span>
-                </button>
-              </li>
-              {% elif node.status != 'pending' %}
-              <li>
-                <button
-                  type="submit"
-                  form="node-action-revoke"
-                  @click="actionsOpen = false"
-                  class="gap-2 text-warning hover:bg-warning/10"
-                >
-                  {{ icon('ban', 'w-3.5 h-3.5 stroke-[1.5]') }}
-                  <span>Revoke engine</span>
-                </button>
-              </li>
-              {% endif %}
-              <li>
-                <button
-                  type="submit"
-                  form="node-action-rotate-key"
-                  @click="actionsOpen = false"
-                  class="gap-2"
-                >
-                  {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
-                  <span>Rotate API key</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="submit"
-                  form="node-action-reset-counters"
-                  @click="actionsOpen = false"
-                  class="gap-2"
-                >
-                  {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
-                  <span>Reset counters</span>
-                </button>
-              </li>
-              <li class="my-1 border-t border-base-300 pointer-events-none" aria-hidden="true"></li>
-              <li>
-                <button
-                  type="submit"
-                  form="node-action-delete"
-                  @click="actionsOpen = false"
-                  class="gap-2 text-error hover:bg-error/10"
-                >
-                  {{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}
-                  <span>Delete engine</span>
-                </button>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {% if node.status == 'pending' %}
-        <form method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-          <input type="hidden" name="status" value="active">
-          <button type="submit" class="btn btn-sm btn-primary gap-1.5">
-            {{ icon('check', 'w-3.5 h-3.5 stroke-[1.5]') }} Approve engine
-          </button>
-        </form>
-        {% endif %}
-
-        {% if node.status == 'revoked' %}
-        <form id="node-action-reactivate" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-          <input type="hidden" name="status" value="active">
-        </form>
-        {% elif node.status != 'pending' %}
-        <form id="node-action-revoke" method="post" action="{{ url_for('ui.update_node_status', node_id=node.id) }}" class="hidden" data-confirm="Revoke engine {{ node.name }}? It will immediately receive 403 on policy sync and event uploads." data-confirm-title="Revoke security engine" data-confirm-text="Revoke engine" data-confirm-variant="warning">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-          <input type="hidden" name="status" value="revoked">
-        </form>
-        {% endif %}
-        <form id="node-action-rotate-key" method="post" action="{{ url_for('ui.rotate_node_key', node_id=node.id) }}" class="hidden" data-confirm="Invalidate API key for {{ node.name }}? The engine will re-enroll on its next sync." data-confirm-title="Rotate engine API key" data-confirm-text="Rotate key" data-confirm-variant="warning">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-        </form>
-        <form id="node-action-reset-counters" method="post" action="{{ url_for('ui.reset_node_counters', node_id=node.id) }}" class="hidden" data-confirm="Reset lifetime telemetry counters for {{ node.name }}?" data-confirm-title="Reset telemetry counters" data-confirm-text="Reset counters" data-confirm-variant="warning">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-        </form>
-        <form id="node-action-delete" method="post" action="{{ url_for('ui.delete_node', node_id=node.id) }}" class="hidden" data-confirm="Permanently delete security engine {{ node.name }}?" data-confirm-title="Delete security engine" data-confirm-text="Delete engine" data-confirm-variant="error">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="source" value="detail">
-        </form>
-      </div>
-    </div>
-
-    <!-- Flush Local Section Nav -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div role="tablist" aria-label="Engine sections" class="tabs tabs-border -mb-px">
-        <a
-          role="tab"
-          aria-selected="{{ 'true' if active_tab == 'overview' else 'false' }}"
-          href="{{ url_for('ui.node_detail', node_id=node.id, tab='overview') }}"
-          class="tab text-xs font-medium {{ 'tab-active text-primary' if active_tab == 'overview' else 'text-base-content/70' }}"
-        >Overview &amp; telemetry</a>
-        <a
-          role="tab"
-          aria-selected="{{ 'true' if active_tab == 'config' else 'false' }}"
-          href="{{ url_for('ui.node_detail', node_id=node.id, tab='config') }}"
-          class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if active_tab == 'config' else 'text-base-content/70' }}"
-        >
-          Configuration
-          {% if node.has_custom_config %}
-          <span class="badge badge-xs badge-soft badge-accent font-mono">Custom</span>
-          {% endif %}
-        </a>
-      </div>
-      <a href="{{ url_for('ui.settings', tab='engines') }}" class="link link-hover text-xs text-primary pb-2">
-        Edit fleet defaults &rarr;
-      </a>
-    </div>
-  </div>
-
   <!-- Feedback Banner (max 1) -->
   {% if error_notice %}
-  <div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5">
+  <div x-show="!systemError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5">
     <span>{{ error_notice }}</span>
   </div>
   {% elif saved_notice %}
-  <div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
+  <div x-show="!systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
     <span>
       {% if saved_notice == 'config' %}Engine configuration saved. Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
       {% elif saved_notice == 'reset' %}All per-engine configuration overrides cleared (inheriting fleet defaults &amp; node env vars).
@@ -242,26 +250,26 @@
     <!-- KPI Strip -->
     <div class="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
       <div class="stat">
-        <div class="stat-title font-mono text-xs uppercase tracking-wider">24h requests</div>
-        <div class="stat-value text-2xl font-mono tabular-nums text-primary">{{ reqs_24h|fmt_num }}</div>
+        <div class="stat-title font-mono text-xs">24h requests</div>
+        <div class="stat-value text-2xl font-mono tabular-nums text-primary" title="{{ reqs_24h|fmt_num }}">{{ reqs_24h|fmt_compact }}</div>
         <div class="stat-desc font-mono tabular-nums">Lifetime: {{ node.total_requests|fmt_num }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title font-mono text-xs uppercase tracking-wider">24h blocked</div>
-        <div class="stat-value text-2xl font-mono tabular-nums text-error">
-          {{ blocked_24h|fmt_num }}
+        <div class="stat-title font-mono text-xs">24h blocked</div>
+        <div class="stat-value text-2xl font-mono tabular-nums text-error" title="{{ blocked_24h|fmt_num }}">
+          {{ blocked_24h|fmt_compact }}
           <span class="text-xs font-normal text-base-content/65">({{ block_rate_24h }}%)</span>
         </div>
         <div class="stat-desc font-mono tabular-nums">Lifetime: {{ node.total_blocked|fmt_num }}</div>
       </div>
       <div class="stat">
-        <div class="stat-title font-mono text-xs uppercase tracking-wider">Challenges issued</div>
-        <div class="stat-value text-2xl font-mono tabular-nums text-accent">{{ node.total_challenged|fmt_num }}</div>
+        <div class="stat-title font-mono text-xs">Challenges issued</div>
+        <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="{{ node.total_challenged|fmt_num }}">{{ node.total_challenged|fmt_compact }}</div>
         <div class="stat-desc">Lifetime PoW challenges</div>
       </div>
       <div class="stat">
-        <div class="stat-title font-mono text-xs uppercase tracking-wider">Dropped events</div>
-        <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-warning' if node.total_dropped > 0 else 'text-base-content' }}">{{ node.total_dropped|fmt_num }}</div>
+        <div class="stat-title font-mono text-xs">Dropped events</div>
+        <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-warning' if node.total_dropped > 0 else 'text-base-content' }}" title="{{ node.total_dropped|fmt_num }}">{{ node.total_dropped|fmt_compact }}</div>
         <div class="stat-desc">Edge queue overflow</div>
       </div>
     </div>
@@ -279,7 +287,7 @@
             <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span> Blocked</span>
           </div>
         </div>
-        <div class="h-28 flex items-end gap-1 pt-2 px-2 pb-1 rounded-box bg-base-100 border border-base-300">
+        <div class="h-28 flex items-end gap-1 pt-2 px-2 pb-1 rounded-box bg-base-200 border border-base-300">
           {% for b in sparkline_buckets %}
           <div
             class="flex-1 h-full flex flex-col justify-end relative group"
@@ -293,7 +301,7 @@
           </div>
           {% endfor %}
         </div>
-        <div class="flex justify-between text-[10px] font-mono tabular-nums text-base-content/55">
+        <div class="flex justify-between text-xs font-mono tabular-nums text-base-content/60">
           <span>{{ sparkline_buckets[0].label if sparkline_buckets else '' }}</span>
           <span>{{ sparkline_buckets[12].label if sparkline_buckets|length > 12 else '' }}</span>
           <span>{{ sparkline_buckets[-1].label if sparkline_buckets else '' }}</span>
@@ -311,7 +319,7 @@
               <dt class="text-base-content/60">Node ID</dt>
               <dd class="font-mono text-base-content mt-0.5 flex items-center gap-1.5">
                 <span class="break-all">{{ node.id }}</span>
-                <button type="button" data-copy="{{ node.id }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-xs bg-base-100 border-base-300 px-1.5 h-5 min-h-0 text-[10px]">Copy</button>
+                <button type="button" data-copy="{{ node.id }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-xs bg-base-100 border-base-300 px-1.5 h-5 min-h-0 text-xs">Copy</button>
               </dd>
             </div>
             <div>
@@ -341,7 +349,10 @@
       <section class="min-w-0 rounded-box border border-base-300 bg-base-100 overflow-hidden flex flex-col">
         <div class="sg-box-bar flex items-center justify-between px-5 py-3.5 border-b border-base-300">
           <h2 class="sg-heading text-sm font-bold">Top targeted hosts (24h)</h2>
-          <a href="{{ url_for('ui.logs', node=node.name) }}" class="link link-hover text-xs text-primary">All logs &rarr;</a>
+          <a href="{{ url_for('ui.logs', node=node.name) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+            <span>All logs</span>
+            {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+          </a>
         </div>
         {% if top_hosts %}
         <div class="overflow-x-auto flex-1">
@@ -376,7 +387,10 @@
     <section class="min-w-0 rounded-box border border-base-300 bg-base-100 overflow-hidden">
       <div class="sg-box-bar flex items-center justify-between px-5 py-3.5 border-b border-base-300">
         <h2 class="sg-heading text-sm font-bold">Recent alerts</h2>
-        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="link link-hover text-xs text-primary">View all alerts &rarr;</a>
+        <a href="{{ url_for('ui.alerts', node=node.name) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+          <span>View all alerts</span>
+          {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+        </a>
       </div>
       {% if recent_alerts %}
       <div class="overflow-x-auto">
@@ -486,27 +500,27 @@
           <fieldset class="fieldset">
             <label for="cfg-bypass-paths" class="label text-xs font-medium text-base-content/80">Bypass paths</label>
             <textarea id="cfg-bypass-paths" name="bypass_paths" rows="5" placeholder="/healthz&#10;/metrics&#10;/webhooks/*" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (cfg.get('bypass_paths') or [])|join('\n') }}</textarea>
-            <p class="label text-[11px] text-base-content/60">Skip enforcement &amp; logging.</p>
+            <p class="label text-xs text-base-content/60">Skip enforcement &amp; logging.</p>
             {% if fcfg.get('bypass_paths') and not cfg.get('replace_fleet_lists') %}
-            <p class="text-[11px] text-base-content/55 font-mono">Inherited from fleet: {{ fcfg.bypass_paths|join(', ') }}</p>
+            <p class="text-xs text-base-content/60 font-mono">Inherited from fleet: {{ fcfg.bypass_paths|join(', ') }}</p>
             {% endif %}
           </fieldset>
 
           <fieldset class="fieldset">
             <label for="cfg-ignore-log-paths" class="label text-xs font-medium text-base-content/80">Ignore log paths</label>
             <textarea id="cfg-ignore-log-paths" name="ignore_log_paths" rows="5" placeholder="/api/ping&#10;/live/heartbeat/*" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (cfg.get('ignore_log_paths') or [])|join('\n') }}</textarea>
-            <p class="label text-[11px] text-base-content/60">Enforce policy, suppress allow logs.</p>
+            <p class="label text-xs text-base-content/60">Enforce policy, suppress allow logs.</p>
             {% if fcfg.get('ignore_log_paths') and not cfg.get('replace_fleet_lists') %}
-            <p class="text-[11px] text-base-content/55 font-mono">Inherited from fleet: {{ fcfg.ignore_log_paths|join(', ') }}</p>
+            <p class="text-xs text-base-content/60 font-mono">Inherited from fleet: {{ fcfg.ignore_log_paths|join(', ') }}</p>
             {% endif %}
           </fieldset>
 
           <fieldset class="fieldset">
             <label for="cfg-bypass-hosts" class="label text-xs font-medium text-base-content/80">Bypass hosts</label>
             <textarea id="cfg-bypass-hosts" name="bypass_hosts" rows="5" placeholder="internal.example.com&#10;*.corp.local" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ (cfg.get('bypass_hosts') or [])|join('\n') }}</textarea>
-            <p class="label text-[11px] text-base-content/60">Skip enforcement &amp; logging.</p>
+            <p class="label text-xs text-base-content/60">Skip enforcement &amp; logging.</p>
             {% if fcfg.get('bypass_hosts') and not cfg.get('replace_fleet_lists') %}
-            <p class="text-[11px] text-base-content/55 font-mono">Inherited from fleet: {{ fcfg.bypass_hosts|join(', ') }}</p>
+            <p class="text-xs text-base-content/60 font-mono">Inherited from fleet: {{ fcfg.bypass_hosts|join(', ') }}</p>
             {% endif %}
           </fieldset>
         </div>
@@ -556,16 +570,18 @@
       </div>
     </section>
 
-    <!-- Effective Config JSON Preview (always-dark Obsidian block) -->
+    <!-- Effective Config JSON Preview (always-dark Obsidian terminal block) -->
     <details class="rounded-box bg-base-100 border border-base-300 p-4 group">
       <summary class="text-xs font-semibold cursor-pointer list-none flex items-center justify-between gap-2 select-none">
         <span class="flex items-center gap-2">
-          <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+          <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
           <span>Effective config payload (delivered to Caddy)</span>
         </span>
-        <span class="font-mono tabular-nums text-[11px] text-base-content/60">ETag: {{ node.config_etag }} · Node synced: {{ node.synced_config_etag or 'none' }}</span>
+        <span class="font-mono tabular-nums text-xs text-base-content/60">ETag: {{ node.config_etag }} · Node synced: {{ node.synced_config_etag or 'none' }}</span>
       </summary>
-      <pre class="mt-3 p-3.5 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] overflow-x-auto"><code>{{ effective_config_json }}</code></pre>
+      <div class="mt-3 mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3 overflow-x-auto">
+        <pre data-prefix=">"><code>{{ effective_config_json }}</code></pre>
+      </div>
     </details>
   </form>
   {% endif %}

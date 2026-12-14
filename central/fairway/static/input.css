@@ -44,3 +44,12 @@
 .htmx-request.htmx-indicator {
   display: inline-flex !important;
 }
+
+.htmx-indicator-block {
+  display: none;
+}
+
+.htmx-request .htmx-indicator-block,
+.htmx-request.htmx-indicator-block {
+  display: block;
+}

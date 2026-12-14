@@ -30,7 +30,7 @@
 
   {% if result.matches %}
   <div class="space-y-1">
-    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Matching blocklist feeds ({{ result.matches|length }})</div>
+    <div class="font-mono text-xs text-base-content/60">Matching blocklist feeds ({{ result.matches|length }})</div>
     <div class="flex flex-wrap gap-1.5">
       {% for m in result.matches %}
       <a
@@ -40,7 +40,7 @@
         <span class="font-medium">{{ m.feed_name }}</span>
         <code class="font-mono tabular-nums">{{ m.target }}</code>
         {% if not m.enabled %}
-        <span class="text-[10px]">(disabled)</span>
+        <span class="text-xs">(disabled)</span>
         {% endif %}
       </a>
       {% endfor %}
@@ -52,7 +52,7 @@
 
   {% if result.decision_matches %}
   <div class="space-y-1">
-    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Active decisions ({{ result.decision_matches|length }})</div>
+    <div class="font-mono text-xs text-base-content/60">Active decisions ({{ result.decision_matches|length }})</div>
     <div class="flex flex-wrap gap-1.5">
       {% for d in result.decision_matches %}
       <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">{{ d.target }} · {{ d.source }} ({{ d.reason or 'ban' }})</span>
@@ -63,7 +63,7 @@
 
   {% if result.allowlist_matches %}
   <div class="space-y-1">
-    <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Matching allowlists / trusted proxies</div>
+    <div class="font-mono text-xs text-base-content/60">Matching allowlists / trusted proxies</div>
     <div class="flex flex-wrap gap-1.5">
       {% for a in result.allowlist_matches %}
       <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums">{{ a.cidr }} ({{ a.kind }}{% if a.note %}: {{ a.note }}{% endif %})</span>

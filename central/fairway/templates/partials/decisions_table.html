@@ -12,7 +12,7 @@
         <span class="badge badge-xs badge-soft badge-primary">Filtered</span>
         {% endif %}
       </div>
-      <span class="text-[11px] text-base-content/60 hidden md:inline">
+      <span class="text-xs text-base-content/60 hidden md:inline">
         Select rows for bulk revoke, TTL update, or ban/challenge switch · Shift+click supported
       </span>
     </div>
@@ -71,13 +71,13 @@
                   class="font-mono tabular-nums text-xs font-semibold hover:text-primary cursor-pointer"
                   title="Copy {{ d.target }}"
                 >{{ d.target }}</button>
-                <span class="badge badge-xs badge-ghost uppercase font-mono text-[10px]">{{ d.scope }}</span>
+                <span class="badge badge-xs badge-ghost uppercase font-mono text-xs">{{ d.scope }}</span>
                 {% if d.allowlisted %}
                 <span class="badge badge-xs badge-soft badge-warning" title="Covered by an allowlist entry. Will not be enforced until removed from Settings -> Allowlists.">Allowlisted</span>
                 {% endif %}
               </div>
               {% if d.asn_org %}
-              <div class="text-[11px] text-base-content/60 truncate max-w-[260px] mt-0.5">{{ d.asn_org }}</div>
+              <div class="text-xs text-base-content/60 truncate max-w-[260px] mt-0.5">{{ d.asn_org }}</div>
               {% endif %}
             </td>
             <td>
@@ -91,7 +91,7 @@
                 <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[260px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
               </div>
               {% if d.reason and d.scenario and d.reason != d.scenario %}
-              <div class="text-[11px] text-base-content/60 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
+              <div class="text-xs text-base-content/60 truncate max-w-[320px] mt-0.5">{{ d.reason }}</div>
               {% endif %}
             </td>
             <td class="whitespace-nowrap">
@@ -106,6 +106,9 @@
                   type="button"
                   hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
                   hx-confirm="Revoke active {{ d.action }} decision for {{ d.target }}?"
+                  data-confirm-title="Revoke decision"
+                  data-confirm-text="Revoke decision"
+                  data-confirm-variant="warning"
                   hx-target="#decisions-table-wrap"
                   class="btn btn-xs bg-base-100 border-base-300 hover:border-success/50 hover:text-success"
                 >Revoke</button>

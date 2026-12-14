@@ -18,7 +18,7 @@
     }
   }"
 >
-  <div class="px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-3">
+  <div class="sg-box-bar px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="sg-heading text-sm font-bold">Compute challenge YAML configuration</h2>
       <p class="text-xs text-base-content/65 mt-0.5">Scoped to <code class="font-mono">pow</code> (non-secret) and <code class="font-mono">pow_policies</code>. <code class="font-mono">pow_secret</code> is never exported.</p>
@@ -26,13 +26,13 @@
     <div class="flex flex-wrap items-center gap-2">
       <input x-ref="powYamlFileInput" type="file" accept=".yaml,.yml" aria-label="Load compute challenge YAML file" @change="loadYamlFile($event)" class="hidden">
       <button type="button" @click="$refs.powYamlFileInput.click()" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('upload', 'w-3.5 h-3.5 stroke-[1.5]') }} Load file
+        {{ icon('upload', 'w-4 h-4 stroke-[1.5]') }} Load file
       </button>
       <button type="button" @click="copyText($refs.powYamlArea.value, $el)" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5]') }} Copy
+        {{ icon('copy', 'w-4 h-4 stroke-[1.5]') }} Copy
       </button>
       <a href="{{ url_for('ui.export_pow_yaml_route') }}" class="btn btn-xs bg-base-100 border-base-300 gap-1">
-        {{ icon('download', 'w-3.5 h-3.5 stroke-[1.5]') }} Download
+        {{ icon('download', 'w-4 h-4 stroke-[1.5]') }} Download
       </a>
     </div>
   </div>
@@ -49,19 +49,8 @@
       class="textarea w-full bg-base-100 border-base-300 font-mono text-xs"
     >{{ yaml_doc }}</textarea>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <label class="label cursor-pointer gap-2 py-0">
-        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
-        <span class="text-xs text-base-content/80">Replace existing compute challenge policies (uncheck to merge/upsert only)</span>
-      </label>
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300">
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          hx-post="{{ url_for('ui.validate_pow_yaml_editor') }}"
-          hx-include="closest form"
-          hx-target="#pow-yaml-result"
-          class="btn btn-sm bg-base-100 border-base-300"
-        >Validate &amp; diff</button>
         <button
           type="button"
           hx-post="{{ url_for('ui.apply_pow_yaml_editor') }}"
@@ -69,7 +58,18 @@
           hx-target="#pow-yaml-result"
           class="btn btn-sm btn-primary"
         >Apply YAML</button>
+        <button
+          type="button"
+          hx-post="{{ url_for('ui.validate_pow_yaml_editor') }}"
+          hx-include="closest form"
+          hx-target="#pow-yaml-result"
+          class="btn btn-sm bg-base-100 border-base-300"
+        >Validate &amp; diff</button>
       </div>
+      <label class="label cursor-pointer gap-2 py-0">
+        <input type="checkbox" name="replace" value="1" checked class="checkbox checkbox-xs">
+        <span class="text-xs text-base-content/80">Replace existing compute challenge policies (uncheck to merge/upsert only)</span>
+      </label>
     </div>
     <div id="pow-yaml-result"></div>
   </form>
@@ -82,7 +82,7 @@
     <span class="font-mono tabular-nums text-base-content/75">
       Showing {{ pg.start }}–{{ pg.end }} of {{ pg.total }} compute challenge {{ 'policy' if pg.total == 1 else 'policies' }}
     </span>
-    <span class="text-[11px] text-base-content/60 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
+    <span class="text-xs text-base-content/60 hidden sm:inline">Matched by host specificity: exact &rarr; wildcard &rarr; catch-all</span>
   </div>
   <div class="overflow-x-auto max-h-[calc(100vh-18rem)] overflow-y-auto">
     <table class="table table-sm table-pin-rows w-full">
@@ -104,8 +104,8 @@
           <td>
             <div class="font-semibold text-xs">{{ p.name }}</div>
             <div class="flex items-center gap-1.5 mt-1">
-              <span class="font-mono text-[10px] text-base-content/60">{{ p.id }}</span>
-              <span class="badge badge-xs badge-ghost font-mono text-[10px]">
+              <span class="font-mono text-xs text-base-content/60">{{ p.id }}</span>
+              <span class="badge badge-xs badge-ghost font-mono">
                 {{ 'exact' if p.specificity == 'exact' else ('wildcard' if p.specificity == 'wildcard' else 'catch-all') }}
               </span>
             </div>
@@ -192,16 +192,19 @@
                 class="btn btn-xs btn-ghost btn-square text-base-content/65 hover:text-primary"
                 aria-label="Edit policy {{ p.name }}"
                 title="Edit policy"
-              >{{ icon('edit', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              >{{ icon('edit', 'w-4 h-4 stroke-[1.5]') }}</button>
               <button
                 type="button"
                 hx-delete="{{ url_for('ui.delete_pow_policy', policy_id=p.id, p=pg.page, per_page=pg.per_page) }}"
                 hx-target="#pow-policies-wrap"
                 hx-confirm="Delete compute challenge policy '{{ p.name }}'?"
+                data-confirm-title="Delete challenge policy"
+                data-confirm-text="Delete policy"
+                data-confirm-variant="error"
                 class="btn btn-xs btn-ghost btn-square text-base-content/60 hover:text-error"
                 aria-label="Delete policy {{ p.name }}"
                 title="Delete policy"
-              >{{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}</button>
+              >{{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}</button>
             </div>
           </td>
         </tr>

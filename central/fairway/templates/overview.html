@@ -5,26 +5,27 @@
 <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
 {% endblock %}
 
+{% block page_header_actions %}
+<div class="flex items-center gap-2">
+  <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-sm">
+    {% for rk in ('1h', '24h', '7d') %}
+    <a
+      role="tab"
+      aria-selected="{{ 'true' if range_key == rk else 'false' }}"
+      href="?range={{ rk }}"
+      class="tab font-mono tabular-nums text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/70 hover:text-base-content' }}"
+    >{{ rk }}</a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+
 {% block content %}
 <div class="space-y-5">
-  <!-- Mobile Time Range Selector (topbar hides switcher below sm) -->
-  <div class="sm:hidden flex items-center justify-between gap-2">
-    <span class="text-xs text-base-content/70 font-medium">Time window</span>
-    <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-100 p-0.5">
-      {% for rk in ('1h', '24h', '7d') %}
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if range_key == rk else 'false' }}"
-        href="?range={{ rk }}"
-        class="tab font-mono tabular-nums text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/70' }}"
-      >{{ rk }}</a>
-      {% endfor %}
-    </div>
-  </div>
-
   <!-- Single Consolidated Fleet Attention Banner (Primer max-1 page banner rule) -->
   {% if pending_nodes > 0 or offline_nodes > 0 or config_pending_nodes > 0 or feed_errors_count > 0 %}
   <div
+    x-show="!systemError"
     role="status"
     class="alert alert-soft {{ 'alert-error' if (offline_nodes > 0 or feed_errors_count > 0) else 'alert-warning' }} border border-base-300 text-xs flex flex-wrap items-center justify-between gap-3 py-2.5"
   >
@@ -71,40 +72,94 @@
     {% include 'partials/overview_kpis.html' %}
   </div>
 
-  <!-- Dominant Bento Tile: Traffic & Threat Timeline -->
-  <section class="card card-border bg-base-100 border-base-300 sg-accent-top">
-    <div class="card-body p-5 gap-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
-          <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
+  <!-- Asymmetric 12-Col Bento Row: Dominant Timeline (8 cols) + Triggered Scenarios & Firing Rules (4 cols) -->
+  <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+    <div class="lg:col-span-8 card card-border bg-base-100 border-base-300 sg-accent-top flex flex-col">
+      <div class="card-body p-5 gap-4 flex-1 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
+            <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
+            <span id="fairway-timeline-updated" class="font-mono tabular-nums text-xs text-base-content/60"></span>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
-          <span id="fairway-timeline-updated" class="font-mono tabular-nums text-[11px] text-base-content/55"></span>
+        <div class="min-h-64 flex-1 w-full relative rounded-box bg-base-200 border border-base-300 p-3">
+          <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-field absolute inset-0"></div>
+          <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
+            <span>Unable to load traffic timeline telemetry.</span>
+            <button type="button" id="fairway-timeline-retry" class="btn btn-xs bg-base-100 border-base-300">Retry</button>
+          </div>
+          <canvas id="fairway-timeline-chart"></canvas>
         </div>
       </div>
-      <div class="h-64 w-full relative rounded-box bg-base-100 border border-base-300 p-3">
-        <div id="fairway-timeline-skeleton" class="skeleton h-full w-full rounded-field absolute inset-0"></div>
-        <div id="fairway-timeline-error" role="alert" class="hidden alert alert-error alert-soft text-xs items-center justify-between">
-          <span>Unable to load traffic timeline telemetry.</span>
-          <button type="button" id="fairway-timeline-retry" class="btn btn-xs border-base-300 bg-base-100">Retry</button>
+    </div>
+
+    <div class="lg:col-span-4 flex flex-col gap-4">
+      <!-- Top Triggered Scenarios -->
+      <div class="card card-border card-sm bg-base-100 border-base-300 flex-1">
+        <div class="card-body gap-3">
+          <div class="flex items-center justify-between">
+            <h3 class="sg-heading text-sm font-bold text-base-content">Top triggered scenarios</h3>
+            <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-primary">Alerts</a>
+          </div>
+          {% if top_scenarios %}
+          <div class="space-y-2">
+            {% for sc in top_scenarios %}
+            <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-warning shrink-0">{{ icon('alert', 'w-4 h-4 stroke-[1.5]') }}</span>
+                <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
+              </div>
+              <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
+            </a>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="py-6 text-center text-xs text-base-content/60">No behavioral or rule alerts triggered yet.</div>
+          {% endif %}
         </div>
-        <canvas id="fairway-timeline-chart"></canvas>
+      </div>
+
+      <!-- Top Firing Rules -->
+      <div class="card card-border card-sm bg-base-100 border-base-300 flex-1">
+        <div class="card-body gap-3">
+          <div class="flex items-center justify-between">
+            <h3 class="sg-heading text-sm font-bold text-base-content">Top firing rules ({{ range_key }})</h3>
+            <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-primary">Rules</a>
+          </div>
+          {% if top_firing_rules %}
+          <div class="space-y-2">
+            {% for r in top_firing_rules %}
+            <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+              <div class="min-w-0">
+                <div class="text-xs font-medium truncate">{{ r.name }}</div>
+                <div class="font-mono text-xs text-base-content/60 truncate">{{ r.id }}</div>
+              </div>
+              <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
+            </a>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="py-6 text-center text-xs text-base-content/60">No URL rule matches in this window.</div>
+          {% endif %}
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 4-Column Intelligence Strip -->
-  <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+  <!-- 2-Column Supporting Intelligence Row: Top Attacker IPs & Top Targeted Hosts -->
+  <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <!-- Top Attacker IPs -->
     <div class="card card-border card-sm bg-base-100 border-base-300">
       <div class="card-body gap-3">
         <div class="flex items-center justify-between">
-          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top attacker IPs ({{ range_key }})</h3>
+          <h3 class="sg-heading text-sm font-bold text-base-content">Top attacker IPs ({{ range_key }})</h3>
           <a href="{{ url_for('ui.logs', action='blocked') }}" class="link link-hover text-xs text-primary">View all</a>
         </div>
         {% if top_ips %}
@@ -119,7 +174,7 @@
               <span class="font-mono tabular-nums text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
             </div>
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] text-base-content/60 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
+              <span class="text-xs text-base-content/60 truncate">{{ item.asn_org or 'Unknown ASN' }}</span>
             </div>
             <progress class="progress progress-error h-1.5 w-full" value="{{ item.pct }}" max="100" aria-label="Attack volume share for {{ item.ip }}"></progress>
           </div>
@@ -131,36 +186,11 @@
       </div>
     </div>
 
-    <!-- Top Triggered Scenarios -->
-    <div class="card card-border card-sm bg-base-100 border-base-300">
-      <div class="card-body gap-3">
-        <div class="flex items-center justify-between">
-          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top triggered scenarios</h3>
-          <a href="{{ url_for('ui.alerts') }}" class="link link-hover text-xs text-primary">Alerts</a>
-        </div>
-        {% if top_scenarios %}
-        <div class="space-y-2">
-          {% for sc in top_scenarios %}
-          <a href="{{ url_for('ui.alerts', q=sc.scenario) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="text-warning shrink-0">{{ icon('alert', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
-              <span class="font-mono tabular-nums text-xs truncate">{{ sc.scenario }}</span>
-            </div>
-            <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums shrink-0">{{ sc.count|fmt_num }}</span>
-          </a>
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="py-8 text-center text-xs text-base-content/60">No behavioral or rule alerts triggered yet.</div>
-        {% endif %}
-      </div>
-    </div>
-
     <!-- Top Targeted Hosts -->
     <div class="card card-border card-sm bg-base-100 border-base-300">
       <div class="card-body gap-3">
         <div class="flex items-center justify-between">
-          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top targeted hosts</h3>
+          <h3 class="sg-heading text-sm font-bold text-base-content">Top targeted hosts</h3>
           <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-primary">Explorer</a>
         </div>
         {% if top_hosts %}
@@ -181,31 +211,6 @@
         {% endif %}
       </div>
     </div>
-
-    <!-- Top Firing Rules -->
-    <div class="card card-border card-sm bg-base-100 border-base-300">
-      <div class="card-body gap-3">
-        <div class="flex items-center justify-between">
-          <h3 class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Top firing rules ({{ range_key }})</h3>
-          <a href="{{ url_for('ui.rules', tab='url_rules', sort='hits_desc') }}" class="link link-hover text-xs text-primary">Rules</a>
-        </div>
-        {% if top_firing_rules %}
-        <div class="space-y-2">
-          {% for r in top_firing_rules %}
-          <a href="{{ url_for('ui.edit_url_rule_page', rule_id=r.id) if r.is_url_rule else url_for('ui.logs', q=r.id) }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
-            <div class="min-w-0">
-              <div class="text-xs font-medium truncate">{{ r.name }}</div>
-              <div class="font-mono text-[10px] text-base-content/55 truncate">{{ r.id }}</div>
-            </div>
-            <span class="badge badge-xs badge-soft badge-error font-mono tabular-nums shrink-0">{{ r.hits|fmt_num }}</span>
-          </a>
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="py-8 text-center text-xs text-base-content/60">No URL rule matches in this window.</div>
-        {% endif %}
-      </div>
-    </div>
   </section>
 </div>
 {% endblock %}
@@ -222,9 +227,8 @@
     var retryBtn = document.getElementById('fairway-timeline-retry');
     var updatedEl = document.getElementById('fairway-timeline-updated');
 
-    function cssToken(name, fallback) {
-      var val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-      return val || fallback;
+    function cssToken(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     }
 
     function colorWithAlpha(cssColor, alpha) {
@@ -234,18 +238,19 @@
     function getThemePalette() {
       var t = document.documentElement.getAttribute('data-theme') || 'sigaint-dark';
       var isLight = t === 'sigaint-light' || t === 'sigaint-light-hc';
-      var primary = cssToken('--color-info', isLight ? '#0B63CE' : '#58A6FF');
-      var error = cssToken('--color-error', isLight ? '#C81E32' : '#F85149');
-      var accent = cssToken('--color-accent', isLight ? '#0E7490' : '#22D3EE');
-      var warning = cssToken('--color-warning', isLight ? '#9A5B00' : '#E3B341');
-      var base100 = cssToken('--color-base-100', isLight ? '#FFFFFF' : '#131920');
-      var base300 = cssToken('--color-base-300', isLight ? '#D0D9E2' : '#27313E');
-      var baseContent = cssToken('--color-base-content', isLight ? '#0D131A' : '#E6EDF3');
+      var primary = cssToken('--color-info');
+      var error = cssToken('--color-error');
+      var accent = cssToken('--color-accent');
+      var warning = cssToken('--color-warning');
+      var base100 = cssToken('--color-base-100');
+      var base300 = cssToken('--color-base-300');
+      var baseContent = cssToken('--color-base-content');
+      var fillAlpha = isLight ? 0.10 : 0.12;
       return {
         primary: primary,
-        primaryFill: isLight ? 'rgba(11, 99, 206, 0.10)' : 'rgba(88, 166, 255, 0.12)',
+        primaryFill: colorWithAlpha(primary, fillAlpha),
         error: error,
-        errorFill: isLight ? 'rgba(200, 30, 50, 0.10)' : 'rgba(248, 81, 73, 0.12)',
+        errorFill: colorWithAlpha(error, fillAlpha),
         accent: accent,
         warning: warning,
         tooltipBg: base100,
@@ -260,7 +265,7 @@
     function makeGrad(topColor) {
       var g = ctx.createLinearGradient(0, 0, 0, 260);
       g.addColorStop(0, topColor);
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      g.addColorStop(1, 'transparent');
       return g;
     }
 
@@ -349,7 +354,7 @@
       }
     });
 
-    window.addEventListener('fairway-theme-changed', function () {
+    function applyChartTheme() {
       var p = getThemePalette();
       chart.data.datasets[0].borderColor = p.primary;
       chart.data.datasets[0].backgroundColor = makeGrad(p.primaryFill);
@@ -365,7 +370,15 @@
       chart.options.scales.y.ticks.color = p.ticks;
       chart.options.scales.y.grid.color = p.grid;
       chart.update('none');
-    });
+    }
+
+    window.addEventListener('fairway-theme-changed', applyChartTheme);
+    if (typeof MutationObserver !== 'undefined') {
+      new MutationObserver(applyChartTheme).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme']
+      });
+    }
 
     function refreshChart() {
       fetch("{{ url_for('ui.ui_timeline', range=range_key) }}")

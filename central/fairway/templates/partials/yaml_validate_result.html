@@ -4,7 +4,7 @@
     {{ 'YAML applied and synced to fleet cache.' if applied else 'YAML is valid and ready to apply.' }}
   </div>
   {% if diff %}
-  <div class="flex flex-wrap gap-3 font-mono tabular-nums text-[11px] text-base-content/85">
+  <div class="flex flex-wrap gap-3 font-mono tabular-nums text-xs text-base-content/85">
     {% for sec, d in diff.items() %}
     <span>
       {{ sec }}: {{ d.total }}
@@ -26,6 +26,8 @@
     >Jump to line {{ error_line }}</button>
     {% endif %}
   </div>
-  <pre class="p-2.5 rounded-field bg-neutral text-neutral-content border border-base-300 font-mono text-[11px] break-all whitespace-pre-wrap">{{ error }}</pre>
+  <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-2.5">
+    <pre data-prefix="!"><code class="break-all whitespace-pre-wrap">{{ error }}</code></pre>
+  </div>
 </div>
 {% endif %}

@@ -17,7 +17,7 @@
       title="Filter by {{ label }} nodes (click again to clear)"
     >
       <div class="flex items-center justify-between">
-        <span class="font-mono text-[11px] uppercase tracking-wider text-base-content/60">{{ label }}</span>
+        <span class="font-mono text-xs text-base-content/65">{{ label }}</span>
         {% if health_filter == key %}
         <span class="badge badge-xs badge-soft badge-primary font-mono">filtered</span>
         {% endif %}
@@ -29,7 +29,7 @@
 
   <!-- Pending Approval Callout Banner -->
   {% if counts.pending > 0 %}
-  <div role="status" class="alert alert-soft alert-info border border-base-300 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+  <div x-show="!systemError" role="status" class="alert alert-soft alert-info border border-base-300 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
     <div class="flex items-center gap-2">
       <span>
         <strong class="font-semibold">{{ counts.pending }} security engine{{ 's' if counts.pending != 1 else '' }}</strong> awaiting manual approval before receiving edge policies.
@@ -59,7 +59,7 @@
       <span>Policy convergence: <strong class="text-warning font-mono tabular-nums">{{ synced_active }}/{{ active_total }}</strong> active synced to <code class="font-mono text-accent">{{ fleet_etag }}</code></span>
       {% endif %}
     </div>
-    <span class="font-mono tabular-nums text-[11px] text-base-content/60">Showing {{ pg.start }}–{{ pg.end }} of {{ filtered_total }}{{ ' (' ~ total_nodes ~ ' total)' if filtered_total != total_nodes else '' }} · Click row for details &amp; settings</span>
+    <span class="font-mono tabular-nums text-xs text-base-content/60">Showing {{ pg.start }}–{{ pg.end }} of {{ filtered_total }}{{ ' (' ~ total_nodes ~ ' total)' if filtered_total != total_nodes else '' }} · Click row for details &amp; settings</span>
   </div>
   {% endif %}
 
@@ -93,13 +93,13 @@
           >
             <td class="whitespace-nowrap">
               {% if n.health == 'online' %}
-                <span class="badge badge-xs badge-soft badge-success font-medium">Online</span>
+                <span class="badge badge-xs badge-soft badge-success font-medium gap-1.5"><span class="status status-success status-xs"></span>Online</span>
               {% elif n.health == 'stale' %}
-                <span class="badge badge-xs badge-soft badge-warning font-medium">Stale</span>
+                <span class="badge badge-xs badge-soft badge-warning font-medium gap-1.5"><span class="status status-warning status-xs"></span>Stale</span>
               {% elif n.health == 'offline' %}
-                <span class="badge badge-xs badge-soft badge-error font-medium">Offline</span>
+                <span class="badge badge-xs badge-soft badge-error font-medium gap-1.5"><span class="status status-error status-xs"></span>Offline</span>
               {% elif n.health == 'pending' %}
-                <span class="badge badge-xs badge-soft badge-info">Pending</span>
+                <span class="badge badge-xs badge-soft badge-info gap-1.5"><span class="status status-info status-xs"></span>Pending</span>
               {% else %}
                 <span class="badge badge-xs badge-ghost text-base-content/65">Revoked</span>
               {% endif %}
@@ -111,10 +111,10 @@
                 <span class="badge badge-xs badge-soft badge-accent font-mono" title="Has per-engine config overrides">Custom</span>
                 {% endif %}
               </div>
-              <div class="font-mono tabular-nums text-[10px] text-base-content/55">{{ n.description or n.id }}</div>
+              <div class="font-mono tabular-nums text-xs text-base-content/60">{{ n.description or n.id }}</div>
             </td>
             <td class="whitespace-nowrap">
-              <div class="flex flex-col items-start gap-1 font-mono tabular-nums text-[11px]">
+              <div class="flex flex-col items-start gap-1 font-mono tabular-nums text-xs">
                 <span class="badge badge-xs badge-ghost font-mono tabular-nums">caddy {{ n.caddy_version or '?' }}</span>
                 <span class="badge badge-xs badge-ghost font-mono tabular-nums">fairway {{ n.plugin_version or '?' }}</span>
               </div>
@@ -148,7 +148,7 @@
                 <span class="text-base-content/40">/</span>
                 <span>{{ n.total_requests|fmt_num }}</span>
                 {% if n.total_requests > 0 %}
-                <span class="text-[10px] text-base-content/60 ml-1">({{ n.block_rate }}%)</span>
+                <span class="text-xs text-base-content/60 ml-1">({{ n.block_rate }}%)</span>
                 {% endif %}
               </div>
               <div class="flex flex-wrap gap-1 mt-0.5">

@@ -1,61 +1,70 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
 
-{% block content %}
-<div class="space-y-5" x-data="{ showToken: false }">
-  <!-- Flush Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300">
-    <div role="tablist" class="tabs tabs-border -mb-px overflow-x-auto flex-nowrap">
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if active_tab == 'general' else 'false' }}"
-        href="{{ url_for('ui.settings', tab='general') }}"
-        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'general' else 'text-base-content/70' }}"
-      >General</a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if active_tab == 'allowlists' else 'false' }}"
-        href="{{ url_for('ui.settings', tab='allowlists') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'allowlists' else 'text-base-content/70' }}"
-      >
-        Allowlists
-        {% if allowlists_total %}
-        <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ allowlists_total }}</span>
-        {% endif %}
-      </a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if active_tab == 'engines' else 'false' }}"
-        href="{{ url_for('ui.settings', tab='engines') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'engines' else 'text-base-content/70' }}"
-      >
-        Engine defaults
-        {% if has_fleet_engine_defaults %}
-        <span class="badge badge-xs badge-soft badge-accent font-mono">Custom</span>
-        {% endif %}
-      </a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}"
-        href="{{ url_for('ui.settings', tab='notifications') }}"
-        class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'notifications' else 'text-base-content/70' }}"
-      >Notifications</a>
-      <a
-        role="tab"
-        aria-selected="{{ 'true' if active_tab == 'tokens' else 'false' }}"
-        href="{{ url_for('ui.settings', tab='tokens') }}"
-        class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active text-primary' if active_tab == 'tokens' else 'text-base-content/70' }}"
-      >
-        API tokens
-        {% if active_tokens_count %}
-        <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_tokens_count }}</span>
-        {% endif %}
-      </a>
-    </div>
-  </div>
+{% block workspace_attrs %}x-data="{ showToken: false }"{% endblock %}
 
-  {% if saved_notice %}
-  <div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
+{% block page_header_pad %}pb-0{% endblock %}
+
+{% block page_header_tabs %}
+<div role="tablist" class="tabs tabs-border -mb-px overflow-x-auto flex-nowrap">
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if active_tab == 'general' else 'false' }}"
+    href="{{ url_for('ui.settings', tab='general') }}"
+    class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active' if active_tab == 'general' else 'text-base-content/70' }}"
+  >General</a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if active_tab == 'allowlists' else 'false' }}"
+    href="{{ url_for('ui.settings', tab='allowlists') }}"
+    class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active' if active_tab == 'allowlists' else 'text-base-content/70' }}"
+  >
+    Allowlists
+    {% if allowlists_total %}
+    <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ allowlists_total }}</span>
+    {% endif %}
+  </a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if active_tab == 'engines' else 'false' }}"
+    href="{{ url_for('ui.settings', tab='engines') }}"
+    class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active' if active_tab == 'engines' else 'text-base-content/70' }}"
+  >
+    Engine defaults
+    {% if has_fleet_engine_defaults %}
+    <span class="badge badge-xs badge-soft badge-accent font-mono">Custom</span>
+    {% endif %}
+  </a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}"
+    href="{{ url_for('ui.settings', tab='notifications') }}"
+    class="tab text-xs font-medium whitespace-nowrap {{ 'tab-active' if active_tab == 'notifications' else 'text-base-content/70' }}"
+  >Notifications</a>
+  <a
+    role="tab"
+    aria-selected="{{ 'true' if active_tab == 'tokens' else 'false' }}"
+    href="{{ url_for('ui.settings', tab='tokens') }}"
+    class="tab text-xs font-medium gap-1.5 whitespace-nowrap {{ 'tab-active' if active_tab == 'tokens' else 'text-base-content/70' }}"
+  >
+    API tokens
+    {% if active_tokens_count %}
+    <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ active_tokens_count }}</span>
+    {% endif %}
+  </a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+  {% if active_tab == 'engines' and engine_defaults_error %}
+  <div x-show="!systemError" role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5">{{ engine_defaults_error }}</div>
+  {% elif active_tab == 'engines' and engine_defaults_saved %}
+  <div x-show="!systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
+    {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security engine fleet defaults saved. Engines will sync automatically.' }}
+  </div>
+  {% elif saved_notice %}
+  <div x-show="!systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
     <span>
       {% if saved_notice == 'token_rotated' %}Enrollment token rotated. New engines must use the updated token.
       {% elif saved_notice == 'enrollment' %}Auto-approve enrollment setting updated.
@@ -80,7 +89,7 @@
             {% endif %}
           </div>
           <fieldset class="fieldset">
-            <label for="enroll-token-field" class="label text-xs font-medium font-mono text-base-content/80">FAIRWAY_ENROLL_TOKEN</label>
+            <label for="enroll-token-field" class="label text-xs font-medium text-base-content/80">Enrollment token</label>
             <div class="flex items-center gap-2">
               <input
                 id="enroll-token-field"
@@ -92,6 +101,7 @@
               <button type="button" @click="showToken = !showToken" class="btn btn-sm bg-base-100 border-base-300 shrink-0" x-text="showToken ? 'Hide' : 'Reveal'"></button>
               <button type="button" data-copy="{{ s.enroll_token }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-sm bg-base-100 border-base-300 shrink-0">Copy</button>
             </div>
+            <p class="label text-xs font-mono text-base-content/65">FAIRWAY_ENROLL_TOKEN</p>
           </fieldset>
           <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-300">
             <form action="{{ url_for('ui.update_enrollment_settings') }}" method="post" class="inline-flex items-center gap-2">
@@ -110,16 +120,16 @@
                   onchange="this.form.submit()"
                 >
                 <span class="text-xs font-medium text-base-content">Auto-approve new nodes</span>
-                <span class="text-[11px] font-mono {{ 'text-success' if s.auto_approve_nodes == 'true' else 'text-base-content/60' }}">
+                <span class="text-xs font-mono {{ 'text-success' if s.auto_approve_nodes == 'true' else 'text-base-content/60' }}">
                   {{ 'ON' if s.auto_approve_nodes == 'true' else 'Manual' }}
                 </span>
               </label>
               {% if 'auto_approve_nodes' in managed_keys %}
-              <span class="text-[11px] text-base-content/60">Managed via ConfigMap/Secret</span>
+              <span class="text-xs text-base-content/60">Managed via ConfigMap/Secret</span>
               {% endif %}
             </form>
             {% if 'enroll_token' in managed_keys %}
-            <span class="text-[11px] text-base-content/60">Rotate in Secret / Doppler</span>
+            <span class="text-xs text-base-content/60">Rotate in Secret / Doppler</span>
             {% else %}
             <form
               action="{{ url_for('ui.update_enrollment_settings') }}"
@@ -164,13 +174,57 @@
       </section>
     </div>
 
+    <!-- 4-Theme Accessibility Selector -->
+    <section class="card card-border bg-base-100 border-base-300">
+      <div class="card-body p-5 flex-row flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="sg-heading text-sm font-bold">Appearance &amp; contrast</h2>
+          <p class="text-xs text-base-content/65">Choose standard or WCAG AAA high-contrast palettes. Stored locally in your browser.</p>
+        </div>
+        <div role="tablist" aria-label="Console theme" class="tabs tabs-box tabs-sm">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="theme === 'sigaint-dark'"
+            @click="setTheme('sigaint-dark')"
+            class="tab text-xs"
+            :class="theme === 'sigaint-dark' ? 'tab-active' : 'text-base-content/70'"
+          >Dark</button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="theme === 'sigaint-light'"
+            @click="setTheme('sigaint-light')"
+            class="tab text-xs"
+            :class="theme === 'sigaint-light' ? 'tab-active' : 'text-base-content/70'"
+          >Light</button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="theme === 'sigaint-dark-hc'"
+            @click="setTheme('sigaint-dark-hc')"
+            class="tab text-xs"
+            :class="theme === 'sigaint-dark-hc' ? 'tab-active' : 'text-base-content/70'"
+          >Dark HC</button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="theme === 'sigaint-light-hc'"
+            @click="setTheme('sigaint-light-hc')"
+            class="tab text-xs"
+            :class="theme === 'sigaint-light-hc' ? 'tab-active' : 'text-base-content/70'"
+          >Light HC</button>
+        </div>
+      </div>
+    </section>
+
     <section class="card card-border bg-base-100 border-base-300">
       <div class="card-body p-5 flex-row flex-wrap items-center justify-between gap-4">
         <div>
           <h2 class="sg-heading text-sm font-bold">Backup &amp; configuration</h2>
           <p class="text-xs text-base-content/65">Running on <code class="font-mono">{{ db_backend }}</code>. Use <code class="font-mono">pg_dump</code> or CloudNativePG backups for full database snapshots, or export declarative YAML config below.</p>
           {% if managed_keys %}
-          <p class="text-[11px] text-base-content/60 mt-1">
+          <p class="text-xs text-base-content/60 mt-1">
             Managed via ConfigMap/Secret:
             <code class="font-mono">{{ managed_keys|sort|join(', ') }}</code>
           </p>
@@ -178,7 +232,7 @@
         </div>
         <div class="flex flex-wrap gap-2">
           <a href="{{ url_for('ui.export_rules_yaml') }}" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">
-            {{ icon('download', 'w-3.5 h-3.5 stroke-[1.5]') }} Export YAML config
+            {{ icon('download', 'w-4 h-4 stroke-[1.5]') }} Export YAML config
           </a>
         </div>
       </div>
@@ -186,45 +240,47 @@
   </div>
 
   {% elif active_tab == 'allowlists' %}
-  <!-- ALLOWLISTS TAB -->
-  <section class="card card-border bg-base-100 border-base-300">
-    <div class="card-body p-5 gap-4">
-      <div>
-        <h2 class="sg-heading text-sm font-bold">Allowlists &amp; trusted proxies</h2>
-        <p class="text-xs text-base-content/65">Allowlisted CIDRs never get banned; trusted proxies resolve <code class="font-mono">CF-Connecting-IP</code> and <code class="font-mono">X-Forwarded-For</code>.</p>
-      </div>
+  <!-- ALLOWLISTS TAB (Flat: Add Card + Flush Primer Box Table) -->
+  <div class="space-y-5">
+    <section class="card card-border bg-base-100 border-base-300">
+      <div class="card-body p-5 gap-4">
+        <div>
+          <h2 class="sg-heading text-sm font-bold">Add allowlist or trusted proxy</h2>
+          <p class="text-xs text-base-content/65">Allowlisted CIDRs never get banned; trusted proxies resolve <code class="font-mono">CF-Connecting-IP</code> and <code class="font-mono">X-Forwarded-For</code>.</p>
+        </div>
 
-      <form
-        id="allowlists-add-form"
-        hx-post="{{ url_for('ui.add_allowlist') }}"
-        hx-target="#allowlists-table-wrap"
-        class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
-      >
-        <input type="hidden" name="p" value="{{ pg.page }}">
-        <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-        <fieldset class="fieldset">
-          <label for="allow-cidr" class="label text-xs font-medium text-base-content/80">IP / CIDR</label>
-          <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
-        </fieldset>
-        <fieldset class="fieldset">
-          <label for="allow-kind" class="label text-xs font-medium text-base-content/80">Kind</label>
-          <select id="allow-kind" name="kind" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
-            <option value="allow">allow</option>
-            <option value="trusted_proxy">trusted_proxy</option>
-          </select>
-        </fieldset>
-        <fieldset class="fieldset">
-          <label for="allow-note" class="label text-xs font-medium text-base-content/80">Note</label>
-          <input id="allow-note" type="text" name="note" placeholder="Office VPN" class="input input-sm w-full bg-base-100 border-base-300">
-        </fieldset>
-        <button type="submit" class="btn btn-sm btn-primary mb-0.5">Add entry</button>
-      </form>
-
-      <div id="allowlists-table-wrap">
-        {% include 'partials/allowlists_table.html' %}
+        <form
+          id="allowlists-add-form"
+          hx-post="{{ url_for('ui.add_allowlist') }}"
+          hx-target="#allowlists-table-wrap"
+          class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end text-xs"
+        >
+          <input type="hidden" name="p" value="{{ pg.page }}">
+          <input type="hidden" name="per_page" value="{{ pg.per_page }}">
+          <fieldset class="fieldset">
+            <label for="allow-cidr" class="label text-xs font-medium text-base-content/80">IP / CIDR</label>
+            <input id="allow-cidr" type="text" name="cidr" required placeholder="198.51.100.0/24" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="allow-kind" class="label text-xs font-medium text-base-content/80">Kind</label>
+            <select id="allow-kind" name="kind" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
+              <option value="allow">allow</option>
+              <option value="trusted_proxy">trusted_proxy</option>
+            </select>
+          </fieldset>
+          <fieldset class="fieldset">
+            <label for="allow-note" class="label text-xs font-medium text-base-content/80">Note</label>
+            <input id="allow-note" type="text" name="note" placeholder="Office VPN" class="input input-sm w-full bg-base-100 border-base-300">
+          </fieldset>
+          <button type="submit" class="btn btn-sm btn-primary mb-0.5">Add entry</button>
+        </form>
       </div>
+    </section>
+
+    <div id="allowlists-table-wrap">
+      {% include 'partials/allowlists_table.html' %}
     </div>
-  </section>
+  </div>
 
   {% elif active_tab == 'engines' %}
   <!-- ENGINE DEFAULTS TAB -->
@@ -240,14 +296,6 @@
         <span class="badge badge-xs badge-soft badge-info font-mono">Managed via ConfigMap/Secret</span>
         {% endif %}
       </div>
-
-      {% if engine_defaults_error %}
-      <div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2">{{ engine_defaults_error }}</div>
-      {% elif engine_defaults_saved %}
-      <div role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2">
-        {{ 'Fleet defaults cleared. Engines will use their local env vars.' if engine_defaults_saved == 'reset' else 'Security engine fleet defaults saved. Engines will sync automatically.' }}
-      </div>
-      {% endif %}
 
       <form method="post" action="{{ url_for('ui.update_fleet_engine_defaults') }}" class="space-y-4 text-xs">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -367,31 +415,31 @@
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <fieldset class="fieldset sm:col-span-2">
-                <label for="smtp-host" class="label text-[11px] text-base-content/70 py-0">SMTP host</label>
+                <label for="smtp-host" class="label text-xs text-base-content/75 py-0">SMTP host</label>
                 <input id="smtp-host" type="text" name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.example.com" {{ 'readonly' if 'smtp_host' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
               <fieldset class="fieldset">
-                <label for="smtp-port" class="label text-[11px] text-base-content/70 py-0">Port</label>
+                <label for="smtp-port" class="label text-xs text-base-content/75 py-0">Port</label>
                 <input id="smtp-port" type="number" name="smtp_port" value="{{ s.smtp_port }}" placeholder="587" {{ 'readonly' if 'smtp_port' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono tabular-nums">
               </fieldset>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <fieldset class="fieldset">
-                <label for="smtp-username" class="label text-[11px] text-base-content/70 py-0">Username</label>
+                <label for="smtp-username" class="label text-xs text-base-content/75 py-0">Username</label>
                 <input id="smtp-username" type="text" name="smtp_username" value="{{ s.smtp_username }}" placeholder="Username" {{ 'readonly' if 'smtp_username' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
               <fieldset class="fieldset">
-                <label for="smtp-password" class="label text-[11px] text-base-content/70 py-0">Password</label>
+                <label for="smtp-password" class="label text-xs text-base-content/75 py-0">Password</label>
                 <input id="smtp-password" type="password" name="smtp_password" placeholder="{{ 'Managed via ConfigMap/Secret' if 'smtp_password' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'smtp_password' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300">
               </fieldset>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <fieldset class="fieldset">
-                <label for="smtp-from" class="label text-[11px] text-base-content/70 py-0">From address</label>
+                <label for="smtp-from" class="label text-xs text-base-content/75 py-0">From address</label>
                 <input id="smtp-from" type="text" name="smtp_from_addr" value="{{ s.smtp_from_addr }}" placeholder="fairway@example.com" {{ 'readonly' if 'smtp_from_addr' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
               <fieldset class="fieldset">
-                <label for="smtp-to" class="label text-[11px] text-base-content/70 py-0">Recipient addresses</label>
+                <label for="smtp-to" class="label text-xs text-base-content/75 py-0">Recipient addresses</label>
                 <input id="smtp-to" type="text" name="smtp_to_addrs" value="{{ s.smtp_to_addrs }}" placeholder="secops@example.com" {{ 'readonly' if 'smtp_to_addrs' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
             </div>
@@ -407,11 +455,11 @@
               <button type="submit" name="test_channel" value="telegram" class="btn btn-xs">Send test</button>
             </div>
             <fieldset class="fieldset">
-              <label for="telegram-bot-token" class="label text-[11px] text-base-content/70 py-0">Bot token</label>
+              <label for="telegram-bot-token" class="label text-xs text-base-content/75 py-0">Bot token</label>
               <input id="telegram-bot-token" type="password" name="telegram_bot_token" placeholder="{{ 'Managed via ConfigMap/Secret' if 'telegram_bot_token' in managed_keys else 'Leave blank to keep' }}" {{ 'disabled' if 'telegram_bot_token' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
             </fieldset>
             <fieldset class="fieldset">
-              <label for="telegram-chat-id" class="label text-[11px] text-base-content/70 py-0">Chat ID</label>
+              <label for="telegram-chat-id" class="label text-xs text-base-content/75 py-0">Chat ID</label>
               <input id="telegram-chat-id" type="text" name="telegram_chat_id" value="{{ s.telegram_chat_id }}" placeholder="e.g. -1001234567890" {{ 'readonly' if 'telegram_chat_id' in managed_keys }} class="input input-xs w-full bg-base-100 border-base-300 font-mono">
             </fieldset>
           </div>
@@ -425,63 +473,65 @@
   </section>
 
   {% elif active_tab == 'tokens' %}
-  <!-- API TOKENS TAB -->
-  <section class="card card-border bg-base-100 border-base-300" x-data="{ scopePreset: 'full' }">
-    <div class="card-body p-5 gap-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="sg-heading text-sm font-bold">Automation API tokens</h2>
-          <p class="text-xs text-base-content/65">
-            Issue Bearer tokens (<code class="font-mono">fwt_*</code>) for headless access to <code class="font-mono">/api/v1/*</code> across all Fairway components (OpenAPI spec at <code class="font-mono">/api/v1/openapi.json</code>).
-          </p>
+  <!-- API TOKENS TAB (Flat: Create Card + Flush Primer Box Table) -->
+  <div class="space-y-5">
+    <section class="card card-border bg-base-100 border-base-300" x-data="{ scopePreset: 'full' }">
+      <div class="card-body p-5 gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="sg-heading text-sm font-bold">Issue automation API token</h2>
+            <p class="text-xs text-base-content/65">
+              Issue Bearer tokens (<code class="font-mono">fwt_*</code>) for headless access to <code class="font-mono">/api/v1/*</code> across all Fairway components (OpenAPI spec at <code class="font-mono">/api/v1/openapi.json</code>).
+            </p>
+          </div>
         </div>
+
+        <form
+          hx-post="{{ url_for('ui.create_api_token_ui') }}"
+          hx-target="#api-tokens-table-wrap"
+          class="space-y-3 text-xs"
+        >
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+            <fieldset class="fieldset">
+              <label for="api-token-name" class="label text-xs font-medium text-base-content/80">Token name</label>
+              <input id="api-token-name" type="text" name="name" required placeholder="ansible-prod" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset">
+              <label for="api-token-preset" class="label text-xs font-medium text-base-content/80">Access level</label>
+              <select id="api-token-preset" name="scope_preset" x-model="scopePreset" class="select select-sm w-full bg-base-100 border-base-300">
+                <option value="full">Full access (*) - all components</option>
+                <option value="read">Read-only (read)</option>
+                <option value="custom">Custom scopes</option>
+              </select>
+            </fieldset>
+            <fieldset class="fieldset">
+              <label for="api-token-exp" class="label text-xs font-medium text-base-content/80">Expiration</label>
+              <select id="api-token-exp" name="expires_in_days" class="select select-sm w-full bg-base-100 border-base-300">
+                <option value="0">Never</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">365 days</option>
+              </select>
+            </fieldset>
+            <button type="submit" class="btn btn-sm btn-primary mb-0.5">Create token</button>
+          </div>
+
+          <div x-show="scopePreset === 'custom'" x-cloak class="p-3 rounded-box bg-base-200 border border-base-300 flex flex-wrap gap-3">
+            {% for sc in all_api_scopes if sc != '*' %}
+            <label class="label cursor-pointer gap-1.5 py-0">
+              <input type="checkbox" name="scopes" value="{{ sc }}" class="checkbox checkbox-xs" {{ 'checked' if sc == 'read' }}>
+              <span class="font-mono text-xs">{{ sc }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </form>
       </div>
+    </section>
 
-      <form
-        hx-post="{{ url_for('ui.create_api_token_ui') }}"
-        hx-target="#api-tokens-table-wrap"
-        class="space-y-3 text-xs"
-      >
-        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
-          <fieldset class="fieldset">
-            <label for="api-token-name" class="label text-xs font-medium text-base-content/80">Token name</label>
-            <input id="api-token-name" type="text" name="name" required placeholder="ansible-prod" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
-          </fieldset>
-          <fieldset class="fieldset">
-            <label for="api-token-preset" class="label text-xs font-medium text-base-content/80">Access level</label>
-            <select id="api-token-preset" name="scope_preset" x-model="scopePreset" class="select select-sm w-full bg-base-100 border-base-300">
-              <option value="full">Full access (*) - all components</option>
-              <option value="read">Read-only (read)</option>
-              <option value="custom">Custom scopes</option>
-            </select>
-          </fieldset>
-          <fieldset class="fieldset">
-            <label for="api-token-exp" class="label text-xs font-medium text-base-content/80">Expiration</label>
-            <select id="api-token-exp" name="expires_in_days" class="select select-sm w-full bg-base-100 border-base-300">
-              <option value="0">Never</option>
-              <option value="30">30 days</option>
-              <option value="90">90 days</option>
-              <option value="365">365 days</option>
-            </select>
-          </fieldset>
-          <button type="submit" class="btn btn-sm btn-primary mb-0.5">Create token</button>
-        </div>
-
-        <div x-show="scopePreset === 'custom'" x-cloak class="p-3 rounded-box bg-base-100 border border-base-300 flex flex-wrap gap-3">
-          {% for sc in all_api_scopes if sc != '*' %}
-          <label class="label cursor-pointer gap-1.5 py-0">
-            <input type="checkbox" name="scopes" value="{{ sc }}" class="checkbox checkbox-xs" {{ 'checked' if sc == 'read' }}>
-            <span class="font-mono text-[11px]">{{ sc }}</span>
-          </label>
-          {% endfor %}
-        </div>
-      </form>
-
-      <div id="api-tokens-table-wrap">
-        {% include 'partials/api_tokens_table.html' %}
-      </div>
+    <div id="api-tokens-table-wrap">
+      {% include 'partials/api_tokens_table.html' %}
     </div>
-  </section>
+  </div>
   {% endif %}
 </div>
 {% endblock %}

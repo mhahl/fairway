@@ -353,7 +353,7 @@ def fmt_ts(ts: int | float | None) -> str:
 def fmt_utc(ts: int | float | None) -> str:
     if not ts:
         return "-"
-    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @ui_bp.app_template_filter("fmt_ttl")
@@ -400,6 +400,19 @@ def fmt_dur(sec: int | None) -> str:
 @ui_bp.app_template_filter("fmt_num")
 def fmt_num(val: int | float | None) -> str:
     return f"{int(val or 0):,}"
+
+
+@ui_bp.app_template_filter("fmt_compact")
+def fmt_compact(val: int | float | None) -> str:
+    n = int(val or 0)
+    abs_n = abs(n)
+    if abs_n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.2f}".rstrip("0").rstrip(".") + "B"
+    if abs_n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}".rstrip("0").rstrip(".") + "M"
+    if abs_n >= 10_000:
+        return f"{n / 1_000:.1f}".rstrip("0").rstrip(".") + "K"
+    return f"{n:,}"
 
 
 @ui_bp.app_template_filter("fmt_bytes")
@@ -6143,6 +6156,7 @@ def settings():
         page="settings",
         page_title="Settings",
         page_subtitle="Global allowlists, fleet engine defaults, notification webhooks, and automation API tokens.",
+        page_max_width="max-w-5xl",
         **_settings_context(active_tab=active_tab),
     )
 

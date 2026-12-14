@@ -1,4 +1,4 @@
-{% from 'partials/_icons.html' import icon %}
+{% from 'partials/_icons.html' import icon, fairway_mark %}
 <!doctype html>
 <html lang="en" data-theme="sigaint-dark">
 <head>
@@ -32,6 +32,7 @@
   x-data="fairwayShell()"
   @keydown.window="handleShortcut($event)"
   @showtoast.window="addToast($event.detail)"
+  @showsystemerror.window="setSystemError($event.detail)"
 >
   <div class="drawer lg:drawer-open min-h-screen bg-base-200">
     <input id="fairway-drawer" type="checkbox" class="drawer-toggle" x-model="mobileOpen">
@@ -47,7 +48,7 @@
             <span class="text-base-content/55 hidden sm:inline shrink-0">Fairway</span>
             <span class="text-base-content/35 hidden sm:inline shrink-0" aria-hidden="true">/</span>
             {% block topbar_title %}
-            <h1 class="sg-heading font-bold text-base text-base-content tracking-tight truncate">{{ page_title }}</h1>
+            <span class="font-medium text-sm text-base-content/85 truncate">{{ page_title }}</span>
             {% endblock %}
           </nav>
         </div>
@@ -63,7 +64,7 @@
             aria-label="Search IPs, rules, engines, or jump"
           >
             <span class="flex items-center gap-2 min-w-0">
-              <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+              <span class="text-base-content/45 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
               <span class="truncate">Search IPs, rules, engines, or jump…</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
@@ -85,35 +86,68 @@
             {{ icon('search', 'w-4 h-4 stroke-[1.5]') }}
           </button>
 
-          {% if page == 'overview' %}
-          <div role="tablist" aria-label="Overview time range" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 hidden sm:inline-flex">
-            {% for rk in ('1h', '24h', '7d') %}
-            <a
-              role="tab"
-              aria-selected="{{ 'true' if range_key == rk else 'false' }}"
-              href="?range={{ rk }}"
-              class="tab font-mono tabular-nums text-xs {{ 'tab-active font-semibold' if range_key == rk else 'text-base-content/70 hover:text-base-content' }}"
-            >{{ rk }}</a>
-            {% endfor %}
-          </div>
-          {% endif %}
-
           <div
-            class="badge badge-sm badge-soft font-medium {{ 'badge-warning' if fleet_has_stale else 'badge-success' }}"
+            class="badge badge-sm badge-soft font-medium gap-1.5 {{ 'badge-warning' if fleet_has_stale else 'badge-success' }}"
             title="Active Fleet Sync ETag: {{ fleet_etag }}"
           >
-            {{ 'Node stale' if fleet_has_stale else 'Fleet synced' }}
+            <span class="status status-xs {{ 'status-warning' if fleet_has_stale else 'status-success' }}"></span>
+            <span>{{ 'Node stale' if fleet_has_stale else 'Fleet synced' }}</span>
           </div>
         </div>
       </header>
 
-      <!-- Main Workspace -->
-      <main class="flex-1 p-4 lg:p-6 w-full">
-        {% if page_subtitle %}
-        <p class="text-xs text-base-content/70 mb-4 -mt-1">{{ page_subtitle }}</p>
-        {% endif %}
-        {% block content %}{% endblock %}
-      </main>
+      <!-- Workspace Wrapper (PageHeader + Constrained Main Content) -->
+      <div class="flex-1 flex flex-col min-w-0" {% block workspace_attrs %}{% endblock %}>
+        <!-- Primer PageHeader (1 per view, bg-base-100, border-b border-base-300) -->
+        {% block page_header %}
+        <div class="border-b border-base-300 bg-base-100 px-4 lg:px-6 pt-5 {% block page_header_pad %}pb-4{% endblock %}">
+          <div class="{{ page_max_width|default('max-w-7xl') }} mx-auto space-y-2.5">
+            {% block page_header_breadcrumbs %}{% endblock %}
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="space-y-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h1 class="sg-heading text-2xl font-bold tracking-tight text-base-content">{% block page_heading %}{{ page_title }}{% endblock %}</h1>
+                  {% block page_header_badges %}{% endblock %}
+                </div>
+                {% block page_header_subtitle %}
+                {% if page_subtitle %}
+                <p class="text-sm text-base-content/70">{{ page_subtitle }}</p>
+                {% endif %}
+                {% endblock %}
+              </div>
+              {% block page_header_actions %}{% endblock %}
+            </div>
+            {% block page_header_tabs %}{% endblock %}
+          </div>
+        </div>
+        {% endblock %}
+
+        <!-- Main Workspace -->
+        <main class="flex-1 w-full">
+          <div class="{{ page_max_width|default('max-w-7xl') }} mx-auto p-4 lg:p-6 space-y-5">
+            <!-- Single Global System Error Banner (HTTP 5xx/403 & network errors — never ephemeral toasts) -->
+            <div
+              id="fairway-system-error-banner"
+              x-show="systemError"
+              x-cloak
+              role="alert"
+              class="alert alert-error alert-soft border border-base-300 text-xs flex items-center justify-between gap-3 py-2.5"
+            >
+              <div class="flex items-center gap-2 min-w-0">
+                {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
+                <span class="truncate" x-text="systemError"></span>
+              </div>
+              <button
+                type="button"
+                @click="systemError = ''"
+                aria-label="Dismiss error banner"
+                class="btn btn-ghost btn-xs btn-square shrink-0"
+              >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
+            </div>
+            {% block content %}{% endblock %}
+          </div>
+        </main>
+      </div>
     </div>
 
     <!-- Left Sidebar Navigation (SplitPageLayout) -->
@@ -126,8 +160,9 @@
         <div>
           <!-- Brand Header -->
           <div class="h-14 px-3.5 flex items-center justify-between border-b border-base-300">
-            <a href="{{ url_for('ui.overview') }}" class="sg-subbrand min-w-0" aria-label="Fairway overview">
-              <img src="{{ url_for('static', filename='fairway.svg', v=4) }}" alt="Fairway" width="28" height="28" class="w-7 h-7 shrink-0 object-contain">
+            <a href="{{ url_for('ui.overview') }}" class="sg-subbrand min-w-0 text-base-content" aria-label="Fairway overview">
+              {{ fairway_mark('w-6 h-6') }}
+              <span x-show="!collapsed" class="sg-subbrand-divider" aria-hidden="true"></span>
               <div x-show="!collapsed" class="flex items-center gap-2 truncate">
                 <span class="sg-heading font-bold tracking-tight text-base text-base-content">Fairway</span>
                 <span class="badge badge-xs badge-soft badge-accent font-mono tabular-nums">v{{ fairway_version }}</span>
@@ -148,7 +183,7 @@
           <!-- Grouped Navigation (px-3 >= 12px gutter so detached left: -8px Primer pill is never clipped) -->
           <nav aria-label="Primary navigation" class="px-3 py-3 space-y-4 overflow-visible">
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Monitoring</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-xs font-semibold uppercase tracking-wider text-base-content/50">Monitoring</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
@@ -193,7 +228,7 @@
             </div>
 
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Protection</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-xs font-semibold uppercase tracking-wider text-base-content/50">Protection</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
@@ -251,7 +286,7 @@
             </div>
 
             <div>
-              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/50">Infrastructure</div>
+              <div x-show="!collapsed" class="px-3 mb-1 font-mono text-xs font-semibold uppercase tracking-wider text-base-content/50">Infrastructure</div>
               <ul class="menu menu-sm w-full p-0 gap-0.5">
                 <li>
                   <a
@@ -311,8 +346,8 @@
               :aria-label="isDark() ? 'Switch to light theme' : 'Switch to dark theme'"
               title="Switch theme"
             >
-              <span x-show="isDark()">{{ icon('sun', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
-              <span x-show="!isDark()" x-cloak>{{ icon('moon', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+              <span x-show="isDark()">{{ icon('sun', 'w-4 h-4 stroke-[1.5]') }}</span>
+              <span x-show="!isDark()" x-cloak>{{ icon('moon', 'w-4 h-4 stroke-[1.5]') }}</span>
               <span x-show="!collapsed" x-text="isDark() ? 'Light' : 'Dark'"></span>
             </button>
             {% if not dev_no_auth %}
@@ -324,7 +359,7 @@
               aria-label="Sign out"
               title="Sign out"
             >
-              {{ icon('logout', 'w-3.5 h-3.5 stroke-[1.5]') }}
+              {{ icon('logout', 'w-4 h-4 stroke-[1.5]') }}
               <span x-show="!collapsed">Sign out</span>
             </a>
             {% endif %}
@@ -423,7 +458,7 @@
           aria-label="Dismiss notification"
           class="btn btn-ghost btn-xs btn-square shrink-0"
         >
-          <svg class="w-3.5 h-3.5 stroke-[1.5] fill-none stroke-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          <svg class="w-4 h-4 stroke-[1.5] fill-none stroke-current" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
     </template>
@@ -446,18 +481,18 @@
       }
     });
 
-    // Surface unexpected 5xx or network failures via toast instead of failing silently
+    // Surface unexpected 5xx/403 or network failures via top system banner (never ephemeral toasts)
     document.body.addEventListener('htmx:responseError', function (evt) {
       var status = evt.detail && evt.detail.xhr ? evt.detail.xhr.status : 0;
       if (status >= 500 || status === 403) {
-        window.dispatchEvent(new CustomEvent('showtoast', {
-          detail: { message: 'Request failed (HTTP ' + status + '). Please retry.', level: 'error' }
+        window.dispatchEvent(new CustomEvent('showsystemerror', {
+          detail: { message: 'Request failed (HTTP ' + status + '). Reload the page or retry the operation.' }
         }));
       }
     });
     document.body.addEventListener('htmx:sendError', function () {
-      window.dispatchEvent(new CustomEvent('showtoast', {
-        detail: { message: 'Network error communicating with Fairway Central.', level: 'error' }
+      window.dispatchEvent(new CustomEvent('showsystemerror', {
+        detail: { message: 'Network error communicating with Fairway Central. Check connectivity and retry.' }
       }));
     });
 
@@ -523,18 +558,32 @@
       });
     })();
 
-    // Upgrade hx-confirm attributes to styled DaisyUI confirmation modal
+    // Upgrade hx-confirm attributes to styled DaisyUI confirmation modal with specific titles/verbs
     document.body.addEventListener('htmx:confirm', function (evt) {
       if (!evt.detail || !evt.detail.question) return;
       evt.preventDefault();
       var q = evt.detail.question;
+      var elt = evt.detail.elt || evt.target;
+      var customTitle = elt && elt.getAttribute ? elt.getAttribute('data-confirm-title') : null;
+      var customText = elt && elt.getAttribute ? elt.getAttribute('data-confirm-text') : null;
+      var customVariant = elt && elt.getAttribute ? elt.getAttribute('data-confirm-variant') : null;
       var destructive = /\b(delete|revoke|remove|disable|purge|reset|unban|clear|rotate|bypass)\b/i.test(q);
+      var inferredTitle = 'Confirm action';
+      var inferredText = destructive ? 'Confirm' : 'Continue';
+      if (/\bdelete\b/i.test(q)) { inferredTitle = 'Delete item'; inferredText = 'Delete'; }
+      else if (/\brevoke\b/i.test(q)) { inferredTitle = 'Revoke access'; inferredText = 'Revoke'; }
+      else if (/\bunban\b/i.test(q)) { inferredTitle = 'Unban target'; inferredText = 'Unban'; }
+      else if (/\bremove\b/i.test(q)) { inferredTitle = 'Remove entry'; inferredText = 'Remove'; }
+      else if (/\bdisable\b/i.test(q)) { inferredTitle = 'Disable rules'; inferredText = 'Disable'; }
+      else if (/\breset\b/i.test(q)) { inferredTitle = 'Reset to default'; inferredText = 'Reset'; }
+      else if (/\bbypass\b/i.test(q)) { inferredTitle = 'Bypass check'; inferredText = 'Bypass'; }
+      else if (/\brotate\b/i.test(q)) { inferredTitle = 'Rotate secret'; inferredText = 'Rotate'; }
       if (typeof window.fairwayConfirm === 'function') {
         window.fairwayConfirm({
-          title: destructive ? 'Confirm action' : 'Please confirm',
+          title: customTitle || inferredTitle,
           message: q,
-          confirmText: destructive ? 'Confirm' : 'Continue',
-          variant: destructive ? 'error' : 'primary',
+          confirmText: customText || inferredText,
+          variant: customVariant || (destructive ? 'error' : 'primary'),
           onConfirm: function () {
             evt.detail.issueRequest(true);
           }
@@ -606,6 +655,7 @@
           onConfirm: null
         },
         toasts: [],
+        systemError: '',
         init() {
           window.fairwayConfirm = (opts) => {
             this._confirmLastFocus = document.activeElement;
@@ -698,11 +748,24 @@
           this.collapsed = !this.collapsed;
           try { localStorage.setItem('fairway-sidebar-collapsed', this.collapsed ? '1' : '0'); } catch (e) {}
         },
-        toggleTheme() {
-          this.theme = this.isDark() ? 'sigaint-light' : 'sigaint-dark';
+        setTheme(nextTheme) {
+          var valid = ['sigaint-dark', 'sigaint-light', 'sigaint-dark-hc', 'sigaint-light-hc'];
+          if (valid.indexOf(nextTheme) === -1) return;
+          this.theme = nextTheme;
           document.documentElement.setAttribute('data-theme', this.theme);
           try { localStorage.setItem('fairway-theme', this.theme); } catch (e) {}
           window.dispatchEvent(new CustomEvent('fairway-theme-changed', { detail: { theme: this.theme } }));
+        },
+        toggleTheme() {
+          var isHc = this.theme === 'sigaint-dark-hc' || this.theme === 'sigaint-light-hc';
+          var next = this.isDark()
+            ? (isHc ? 'sigaint-light-hc' : 'sigaint-light')
+            : (isHc ? 'sigaint-dark-hc' : 'sigaint-dark');
+          this.setTheme(next);
+        },
+        setSystemError(detail) {
+          if (!detail || !detail.message) return;
+          this.systemError = detail.message;
         },
         handleShortcut(e) {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

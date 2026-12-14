@@ -1,43 +1,33 @@
-<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-  <a href="{{ url_for('ui.decisions') }}" class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors">
-    <div class="card-body gap-1">
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Active decisions</div>
-      <div class="mt-1 text-2xl font-bold font-mono tabular-nums text-error">{{ active_bans|fmt_num }}</div>
-      <div class="text-xs text-base-content/65 font-mono tabular-nums">{{ active_challenges|fmt_num }} challenged &middot; {{ blocklist_cidrs|fmt_num }} feed CIDRs</div>
-    </div>
+<div class="stats stats-vertical xl:stats-horizontal w-full border border-base-300 bg-base-100">
+  <a href="{{ url_for('ui.decisions') }}" class="stat hover:bg-base-200/50 transition-colors">
+    <div class="stat-title font-mono text-xs">Active decisions</div>
+    <div class="stat-value text-2xl font-mono tabular-nums text-error" title="{{ active_bans|fmt_num }}">{{ active_bans|fmt_compact }}</div>
+    <div class="stat-desc font-mono tabular-nums">{{ active_challenges|fmt_num }} challenged &middot; {{ blocklist_cidrs|fmt_num }} feed CIDRs</div>
   </a>
 
-  <a href="{{ url_for('ui.compute_challenge') }}" class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors">
-    <div class="card-body gap-1">
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Compute challenges ({{ range_key }})</div>
-      <div class="mt-1 text-2xl font-bold font-mono tabular-nums text-accent">{{ challenged_reqs|fmt_num }}</div>
-      <div class="text-xs text-base-content/65 font-mono tabular-nums">{{ challenged_passed|fmt_num }} passed &middot; {{ alerts_count|fmt_num }} alerts</div>
-    </div>
+  <a href="{{ url_for('ui.compute_challenge') }}" class="stat hover:bg-base-200/50 transition-colors">
+    <div class="stat-title font-mono text-xs">Compute challenges ({{ range_key }})</div>
+    <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="{{ challenged_reqs|fmt_num }}">{{ challenged_reqs|fmt_compact }}</div>
+    <div class="stat-desc font-mono tabular-nums">{{ challenged_passed|fmt_num }} passed &middot; {{ alerts_count|fmt_num }} alerts</div>
   </a>
 
-  <a href="{{ url_for('ui.logs', action='blocked') }}" class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors">
-    <div class="card-body gap-1">
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Blocked ({{ range_key }})</div>
-      <div class="mt-1 text-2xl font-bold font-mono tabular-nums text-base-content">{{ blocked_reqs|fmt_num }}</div>
-      <div class="text-xs text-base-content/65 font-mono tabular-nums">{{ block_rate }}% block rate</div>
-    </div>
+  <a href="{{ url_for('ui.logs', action='blocked') }}" class="stat hover:bg-base-200/50 transition-colors">
+    <div class="stat-title font-mono text-xs">Blocked ({{ range_key }})</div>
+    <div class="stat-value text-2xl font-mono tabular-nums text-base-content" title="{{ blocked_reqs|fmt_num }}">{{ blocked_reqs|fmt_compact }}</div>
+    <div class="stat-desc font-mono tabular-nums">{{ block_rate }}% block rate</div>
   </a>
 
-  <a href="{{ url_for('ui.logs') }}" class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors">
-    <div class="card-body gap-1">
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Requests ({{ range_key }})</div>
-      <div class="mt-1 text-2xl font-bold font-mono tabular-nums text-base-content">{{ total_reqs|fmt_num }}</div>
-      <div class="text-xs text-base-content/65">Total inspected HTTP hits</div>
-    </div>
+  <a href="{{ url_for('ui.logs') }}" class="stat hover:bg-base-200/50 transition-colors">
+    <div class="stat-title font-mono text-xs">Requests ({{ range_key }})</div>
+    <div class="stat-value text-2xl font-mono tabular-nums text-base-content" title="{{ total_reqs|fmt_num }}">{{ total_reqs|fmt_compact }}</div>
+    <div class="stat-desc">Total inspected HTTP hits</div>
   </a>
 
-  <a href="{{ url_for('ui.nodes') }}" class="card card-border card-sm bg-base-100 border-base-300 hover:border-primary/60 transition-colors">
-    <div class="card-body gap-1">
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/60">Security engines</div>
-      <div class="mt-1 text-2xl font-bold font-mono tabular-nums {{ 'text-success' if active_nodes > 0 and online_nodes == active_nodes else 'text-warning' }}">
-        {{ online_nodes }}/{{ active_nodes }}
-      </div>
-      <div class="text-xs text-base-content/65">Online Caddy edge nodes</div>
+  <a href="{{ url_for('ui.nodes') }}" class="stat hover:bg-base-200/50 transition-colors">
+    <div class="stat-title font-mono text-xs">Security engines</div>
+    <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-success' if active_nodes > 0 and online_nodes == active_nodes else 'text-warning' }}">
+      {{ online_nodes }}/{{ active_nodes }}
     </div>
+    <div class="stat-desc">Online Caddy edge nodes</div>
   </a>
 </div>

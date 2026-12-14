@@ -1,76 +1,81 @@
 {% extends 'base.html' %}
 {% from 'partials/_icons.html' import icon %}
+{% from 'partials/_skeleton.html' import table_skeleton %}
 
-{% block content %}
-<div
-  class="space-y-5"
+{% block workspace_attrs %}
   x-data="rulesConsole()"
   @htmx:after-swap.window="if ($event.detail.target && $event.detail.target.id === 'rules-content-wrap') onRulesSwap()"
   @keydown.escape.window="handleEscape()"
   @resize.window="closeRuleMenu()"
->
-  <!-- Header Actions & Unified 3-Tab Bar -->
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300">
-    <div role="tablist" class="tabs tabs-border -mb-px">
-      <a role="tab" aria-selected="{{ 'true' if tab == 'url_rules' else 'false' }}" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'url_rules' else 'text-base-content/70' }}">
-        URL rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
-      </a>
-      <a role="tab" aria-selected="{{ 'true' if tab == 'scenarios' else 'false' }}" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active text-primary' if tab == 'scenarios' else 'text-base-content/70' }}">
-        Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
-      </a>
-      <a role="tab" aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active text-primary' if tab == 'yaml' else 'text-base-content/70' }}">
-        YAML editor
-      </a>
-    </div>
+{% endblock %}
 
-    <div class="flex flex-wrap items-center gap-2 pb-2">
-      {% if tab == 'url_rules' %}
-      <button
-        type="button"
-        @click="toggleTester()"
-        class="btn btn-sm gap-1.5"
-        :class="testerOpen ? 'btn-primary btn-soft border-primary/40' : ''"
-        title="Test a sample request against active URL & header rules"
-      >
-        {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
-        <span>Test request</span>
-      </button>
-      {% endif %}
+{% block page_header_pad %}pb-0{% endblock %}
 
-      <button
-        type="button"
-        hx-get="{{ url_for('ui.partial_presets_modal') }}"
-        hx-target="#rules-modal-slot"
-        class="btn btn-sm gap-1.5"
-      >
-        {{ icon('package', 'w-3.5 h-3.5 stroke-[1.5]') }} Preset packs
-      </button>
-      {% if tab == 'scenarios' %}
-      <a
-        href="{{ url_for('ui.new_scenario_page') }}"
-        class="btn btn-sm btn-primary gap-1.5"
-      >
-        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add scenario
-      </a>
-      {% elif tab == 'url_rules' %}
-      <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary gap-1.5">
-        {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add URL rule
-      </a>
-      {% endif %}
-    </div>
-  </div>
+{% block page_header_actions %}
+<div class="flex flex-wrap items-center gap-2">
+  {% if tab == 'url_rules' %}
+  <button
+    type="button"
+    @click="toggleTester()"
+    class="btn btn-sm gap-1.5"
+    :class="testerOpen ? 'btn-primary btn-soft border-primary/40' : ''"
+    title="Test a sample request against active URL & header rules"
+  >
+    {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
+    <span>Test request</span>
+  </button>
+  {% endif %}
 
+  <button
+    type="button"
+    hx-get="{{ url_for('ui.partial_presets_modal') }}"
+    hx-target="#rules-modal-slot"
+    class="btn btn-sm gap-1.5"
+  >
+    {{ icon('package', 'w-4 h-4 stroke-[1.5]') }} Preset packs
+  </button>
+  {% if tab == 'scenarios' %}
+  <a
+    href="{{ url_for('ui.new_scenario_page') }}"
+    class="btn btn-sm btn-primary gap-1.5"
+  >
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add scenario
+  </a>
+  {% elif tab == 'url_rules' %}
+  <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary gap-1.5">
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add URL rule
+  </a>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block page_header_tabs %}
+<div role="tablist" class="tabs tabs-border -mb-px">
+  <a role="tab" aria-selected="{{ 'true' if tab == 'url_rules' else 'false' }}" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'url_rules' else 'text-base-content/70' }}">
+    URL rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
+  </a>
+  <a role="tab" aria-selected="{{ 'true' if tab == 'scenarios' else 'false' }}" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'scenarios' else 'text-base-content/70' }}">
+    Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
+  </a>
+  <a role="tab" aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active' if tab == 'yaml' else 'text-base-content/70' }}">
+    YAML editor
+  </a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
   <!-- On-Demand Live URL Rule Tester -->
   {% if tab == 'url_rules' %}
-  <div x-show="testerOpen" x-cloak x-transition.opacity.duration.150ms class="card card-border bg-base-100 border-base-300 sg-accent-top">
-    <div class="px-5 py-3 flex items-center justify-between border-b border-base-300">
+  <div x-show="testerOpen" x-cloak x-transition.opacity.duration.150ms class="card card-border bg-base-100 border-base-300 sg-accent-top overflow-hidden">
+    <div class="sg-box-bar px-5 py-3 flex items-center justify-between border-b border-base-300">
       <div class="flex items-center gap-2">
         <span class="text-primary">{{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}</span>
         <span class="sg-heading text-sm font-bold">Live URL &amp; header rule tester</span>
         <span class="text-xs text-base-content/60 hidden sm:inline">Preview 2-pass decoding, method/host scoping, and matching rules</span>
       </div>
       <button type="button" @click="toggleTester()" class="btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-base-content" aria-label="Close rule tester">
-        {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
+        {{ icon('x', 'w-4 h-4 stroke-[1.5]') }}
       </button>
     </div>
     <div class="p-5 space-y-4">
@@ -108,8 +113,14 @@
         </div>
 
         <div class="flex items-center justify-between">
-          <button type="button" @click="showHeaderTest = !showHeaderTest" class="text-xs text-primary hover:underline cursor-pointer">
-            <span x-text="showHeaderTest ? 'Hide advanced request inputs' : '+ Test header, client IP (Geo/ASN/CIDR), HTTP version, Content-Length & Cookie'"></span>
+          <button
+            type="button"
+            @click="showHeaderTest = !showHeaderTest"
+            :aria-expanded="showHeaderTest"
+            class="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline cursor-pointer"
+          >
+            <span class="transition-transform inline-flex" :class="showHeaderTest ? 'rotate-90' : ''">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+            <span x-text="showHeaderTest ? 'Hide advanced request inputs' : 'Test header, client IP (Geo/ASN/CIDR), HTTP version, Content-Length & Cookie'"></span>
           </button>
         </div>
 
@@ -185,7 +196,7 @@
         :class="originFilter === '{{ o_val }}' ? 'tab-active' : 'text-base-content/70'"
       >
         <span>{{ o_lbl }}</span>
-        <span class="font-mono tabular-nums text-[10px] opacity-80">{{ origin_counts[o_val] }}</span>
+        <span class="font-mono tabular-nums text-xs opacity-80">{{ origin_counts[o_val] }}</span>
       </button>
       {% endif %}
       {% endfor %}
@@ -193,7 +204,7 @@
 
     <!-- Search Input -->
     <label class="input input-sm flex-1 min-w-[200px] bg-base-100 border-base-300 font-mono text-xs gap-2">
-      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-3.5 h-3.5 stroke-[1.5]') }}</span>
+      <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
@@ -209,7 +220,7 @@
         @click="q = ''; triggerFilter(true)"
         class="btn btn-ghost btn-xs btn-circle h-5 w-5 min-h-0 text-base-content/55 hover:text-base-content"
         aria-label="Clear search query"
-      >{{ icon('x', 'w-3 h-3 stroke-[1.5]') }}</button>
+      >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
 
     <!-- Secondary Filters Popover (Category, Action, Status, Sort) -->
@@ -222,7 +233,7 @@
         aria-haspopup="true"
         :aria-expanded="filtersOpen"
       >
-        {{ icon('sliders', 'w-3.5 h-3.5 stroke-[1.5]') }}
+        {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
         <span>Filters</span>
         <span
           x-show="secondaryFilterCount > 0"
@@ -230,6 +241,7 @@
           class="badge badge-xs badge-soft badge-info font-mono tabular-nums"
           x-text="secondaryFilterCount"
         ></span>
+        {{ icon('chevron-down', 'w-4 h-4 stroke-[1.5] text-base-content/60') }}
       </button>
 
       <div
@@ -245,7 +257,7 @@
             x-show="hasActiveFilters"
             x-cloak
             @click="clearFilters()"
-            class="text-[11px] text-primary hover:underline cursor-pointer"
+            class="text-xs text-primary hover:underline cursor-pointer"
           >Reset all</button>
         </div>
 
@@ -303,7 +315,7 @@
           role="tab"
           :aria-selected="viewMode === 'grouped'"
           @click="setView('grouped')"
-          class="tab text-[11px] font-medium"
+          class="tab text-xs font-medium"
           :class="viewMode === 'grouped' ? 'tab-active' : 'text-base-content/70'"
         >Grouped</button>
         <button
@@ -311,13 +323,13 @@
           role="tab"
           :aria-selected="viewMode === 'flat'"
           @click="setView('flat')"
-          class="tab text-[11px] font-medium"
+          class="tab text-xs font-medium"
           :class="viewMode === 'flat' ? 'tab-active' : 'text-base-content/70'"
         >Flat</button>
       </div>
-      <div x-show="viewMode === 'grouped'" class="hidden xl:flex items-center gap-0.5 text-[11px]">
-        <button type="button" @click="toggleAllGroups(true)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content px-1.5">Expand</button>
-        <button type="button" @click="toggleAllGroups(false)" class="btn btn-ghost btn-xs text-[11px] text-base-content/65 hover:text-base-content px-1.5">Collapse</button>
+      <div x-show="viewMode === 'grouped'" class="hidden xl:flex items-center gap-0.5 text-xs">
+        <button type="button" @click="toggleAllGroups(true)" class="btn btn-ghost btn-xs text-xs text-base-content/65 hover:text-base-content px-1.5">Expand</button>
+        <button type="button" @click="toggleAllGroups(false)" class="btn btn-ghost btn-xs text-xs text-base-content/65 hover:text-base-content px-1.5">Collapse</button>
       </div>
     </div>
 
@@ -329,17 +341,18 @@
       class="btn btn-ghost btn-sm text-xs text-base-content/75 hover:text-base-content gap-1"
       title="Reset all filters"
     >
-      {{ icon('x', 'w-3.5 h-3.5 stroke-[1.5]') }}
+      {{ icon('x', 'w-4 h-4 stroke-[1.5]') }}
       <span class="hidden sm:inline">Clear</span>
     </button>
-
-    <span id="rules-loading" class="htmx-indicator loading loading-spinner loading-xs text-primary"></span>
   </form>
   {% endif %}
 
-  <!-- Rules / Scenarios Content -->
-  <div id="rules-content-wrap">
-    {% include 'partials/rules_content.html' %}
+  <!-- Rules / Scenarios Content with Skeleton Loader -->
+  <div class="relative">
+    {{ table_skeleton('rules-loading', 'Loading rules and scenarios') }}
+    <div id="rules-content-wrap">
+      {% include 'partials/rules_content.html' %}
+    </div>
   </div>
 
   <!-- Single Shared Floating URL Rule Action Menu -->
@@ -356,36 +369,36 @@
   >
     <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1">
-        <span class="font-mono text-[11px] text-base-content/75 truncate" x-text="ruleMenu.id"></span>
+        <span class="font-mono text-xs text-base-content/75 truncate" x-text="ruleMenu.id"></span>
       </li>
       <li>
         <button type="button" @click="editMenuRule()" class="gap-2">
-          {{ icon('edit', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('edit', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>Edit rule (form / YAML)</span>
         </button>
       </li>
       <li x-show="ruleMenu.resetUrl">
         <button type="button" @click="resetMenuRule()" class="gap-2 text-warning hover:bg-warning/15">
-          {{ icon('refresh', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }}
           <span>Reset to default</span>
         </button>
       </li>
       <li>
         <button type="button" @click="cloneMenuRule()" class="gap-2">
-          {{ icon('copy', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('copy', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>Clone (dry-run)</span>
         </button>
       </li>
       <li>
         <a :href="alertsUrlFor(ruleMenu.id)" @click="closeRuleMenu()" class="gap-2">
-          {{ icon('alert', 'w-3.5 h-3.5 stroke-[1.5] text-base-content/65') }}
+          {{ icon('alert', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
           <span>View triggered alerts</span>
         </a>
       </li>
       <li class="my-1 border-t border-base-300 pointer-events-none"></li>
       <li>
         <button type="button" @click="deleteMenuRule()" class="gap-2 text-error hover:bg-error/15">
-          {{ icon('trash', 'w-3.5 h-3.5 stroke-[1.5]') }}
+          {{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}
           <span>Delete rule</span>
         </button>
       </li>
@@ -431,7 +444,7 @@
       </div>
 
       <button type="button" :disabled="bulkBusy" @click="runBulk('delete')" class="btn btn-xs btn-error btn-soft gap-1">
-        {{ icon('trash', 'w-3 h-3 stroke-[1.5]') }}
+        {{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}
         <span class="hidden sm:inline">Delete</span>
       </button>
 

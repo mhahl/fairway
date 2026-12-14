@@ -1,6 +1,6 @@
 {% from 'partials/_icons.html' import icon %}
 <div
-  class="fixed inset-0 z-50 flex justify-end bg-neutral/70"
+  class="drawer drawer-end fixed inset-0 z-50"
   role="dialog"
   aria-modal="true"
   aria-labelledby="alert-drawer-title"
@@ -25,140 +25,154 @@
   x-show="open"
   @keydown.escape.window="closeDrawer()"
 >
-  <div class="flex-1" @click="closeDrawer()"></div>
+  <input id="alert-inspect-drawer" type="checkbox" class="drawer-toggle" checked readonly>
+  <div class="drawer-side z-50">
+    <label for="alert-inspect-drawer" aria-label="Close incident inspector" class="drawer-overlay" @click.prevent="closeDrawer()"></label>
 
-  <aside class="w-full max-w-xl bg-base-100 border-l border-base-300 h-full overflow-y-auto p-6 space-y-6 shadow-lg">
-    <div class="flex items-start justify-between gap-4 border-b border-base-300 pb-4">
-      <div>
-        <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Incident inspector</div>
-        <div class="mt-1 flex items-center gap-2">
-          <span class="text-lg" aria-hidden="true">{{ alert.country|country_flag }}</span>
-          <h2 id="alert-drawer-title" class="sg-heading text-lg font-bold font-mono tabular-nums">{{ alert.ip }}</h2>
-          <button type="button" data-copy="{{ alert.ip }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
+    <aside class="w-full max-w-xl min-h-full h-full bg-base-100 border-l border-base-300 flex flex-col">
+      <!-- Drawer Header -->
+      <div class="flex items-start justify-between gap-4 px-5 py-4 border-b border-base-300">
+        <div class="min-w-0">
+          <div class="font-mono text-xs font-semibold text-base-content/60">Incident inspector</div>
+          <div class="mt-1 flex items-center gap-2">
+            <span class="text-lg" aria-hidden="true">{{ alert.country|country_flag }}</span>
+            <h2 id="alert-drawer-title" class="sg-heading text-lg font-bold font-mono tabular-nums truncate">{{ alert.ip }}</h2>
+            <button type="button" data-copy="{{ alert.ip }}" onclick="copyText(this.dataset.copy, this)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
+          </div>
+          <div class="text-xs text-base-content/65 mt-0.5 truncate">{{ alert.asn_org or 'ASN unknown' }}</div>
         </div>
-        <div class="text-xs text-base-content/65 mt-0.5">{{ alert.asn_org or 'ASN unknown' }}</div>
+        <button
+          type="button"
+          x-ref="closeBtn"
+          @click="closeDrawer()"
+          aria-label="Close incident inspector"
+          class="btn btn-ghost btn-sm btn-square shrink-0"
+        >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
       </div>
-      <button
-        type="button"
-        x-ref="closeBtn"
-        @click="closeDrawer()"
-        aria-label="Close incident inspector"
-        class="btn btn-ghost btn-sm btn-square"
-      >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
-    </div>
 
-    <!-- Quick Action Toolbar -->
-    <div class="flex flex-wrap items-center gap-2">
-      <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
-        <input type="hidden" name="target" value="{{ alert.ip }}">
-        <input type="hidden" name="duration_sec" value="86400">
-        <input type="hidden" name="reason" value="Escalated from alert #{{ alert.id }}">
-        <button type="submit" class="btn btn-sm btn-error btn-soft">Ban / extend 24h</button>
-      </form>
+      <!-- Scrollable Body -->
+      <div class="p-5 flex-1 overflow-y-auto space-y-5">
+        <!-- Quick Action Toolbar -->
+        <div class="flex flex-wrap items-center gap-2">
+          <form hx-post="{{ url_for('ui.create_decision') }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
+            <input type="hidden" name="target" value="{{ alert.ip }}">
+            <input type="hidden" name="duration_sec" value="86400">
+            <input type="hidden" name="reason" value="Escalated from alert #{{ alert.id }}">
+            <button type="submit" class="btn btn-sm btn-error btn-soft">Ban / extend 24h</button>
+          </form>
 
-      {% if alert.decision_id %}
-      <button
-        type="button"
-        hx-delete="{{ url_for('ui.delete_decision', decision_id=alert.decision_id, **{'from': 'drawer'}) }}"
-        hx-confirm="Unban {{ alert.ip }} and revoke active decision?"
-        hx-swap="none"
-        @htmx:after-request="if($event.detail.successful) refreshAlertsList()"
-        class="btn btn-sm bg-base-100 border-base-300"
-      >Unban</button>
-      {% endif %}
+          {% if alert.decision_id %}
+          <button
+            type="button"
+            hx-delete="{{ url_for('ui.delete_decision', decision_id=alert.decision_id, **{'from': 'drawer'}) }}"
+            hx-confirm="Unban {{ alert.ip }} and revoke the active enforcement decision across all edge nodes?"
+            data-confirm-title="Unban {{ alert.ip }}"
+            data-confirm-text="Revoke decision"
+            data-confirm-variant="warning"
+            hx-swap="none"
+            @htmx:after-request="if($event.detail.successful) refreshAlertsList()"
+            class="btn btn-sm bg-base-100 border-base-300"
+          >Unban</button>
+          {% endif %}
 
-      <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
-        <input type="hidden" name="cidr" value="{{ alert.ip }}">
-        <input type="hidden" name="kind" value="allow">
-        <input type="hidden" name="note" value="Allowlisted from alert #{{ alert.id }}">
-        <button type="submit" class="btn btn-sm btn-success btn-soft">Allowlist IP</button>
-      </form>
+          <form hx-post="{{ url_for('ui.add_allowlist', quick=1) }}" hx-swap="none" @htmx:after-request="if($event.detail.successful) refreshAlertsList()" class="inline">
+            <input type="hidden" name="cidr" value="{{ alert.ip }}">
+            <input type="hidden" name="kind" value="allow">
+            <input type="hidden" name="note" value="Allowlisted from alert #{{ alert.id }}">
+            <button type="submit" class="btn btn-sm btn-success btn-soft">Allowlist IP</button>
+          </form>
+        </div>
 
-      <a href="{{ url_for('ui.logs', q=alert.ip) }}" class="btn btn-sm bg-base-100 border-base-300">View logs for IP</a>
-    </div>
+        <!-- Metadata Grid (recessed bg-base-200 wells) -->
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <div class="p-3 rounded-box bg-base-200 border border-base-300">
+            <div class="font-mono text-xs text-base-content/60">Scenario</div>
+            <div class="mt-1 font-mono tabular-nums font-medium text-primary truncate">
+              {% if alert.scenario_url %}
+              <a
+                href="{{ alert.scenario_url }}"
+                title="{{ alert.scenario_title or alert.scenario }}"
+                class="hover:underline inline-flex items-center gap-1 max-w-full"
+              ><span class="truncate">{{ alert.scenario }}</span></a>
+              {% else %}
+              {{ alert.scenario }}
+              {% endif %}
+            </div>
+          </div>
+          <div class="p-3 rounded-box bg-base-200 border border-base-300">
+            <div class="font-mono text-xs text-base-content/60">Security engine</div>
+            <div class="mt-1 font-mono tabular-nums truncate">
+              {% if alert.node_name and alert.node_url %}
+              <a
+                href="{{ alert.node_url }}"
+                title="Inspect security engine {{ alert.node_name }}"
+                class="text-primary hover:underline inline-flex items-center gap-1 max-w-full"
+              ><span class="truncate">{{ alert.node_name }}</span></a>
+              {% else %}
+              {{ alert.node_name or '-' }}
+              {% endif %}
+            </div>
+          </div>
+          <div class="p-3 rounded-box bg-base-200 border border-base-300">
+            <div class="font-mono text-xs text-base-content/60">Target host</div>
+            <div class="mt-1 font-mono tabular-nums truncate">{{ alert.host or '-' }}</div>
+          </div>
+          <div class="p-3 rounded-box bg-base-200 border border-base-300">
+            <div class="font-mono text-xs text-base-content/60">Triggered at</div>
+            <div class="mt-1 font-mono tabular-nums">{{ alert.created_at|fmt_utc }}</div>
+          </div>
+        </div>
 
-    <!-- Metadata Grid -->
-    <div class="grid grid-cols-2 gap-3 text-xs">
-      <div class="p-3 rounded-box bg-base-200 border border-base-300">
-        <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Scenario</div>
-        <div class="mt-1 font-mono tabular-nums font-medium text-primary truncate">
-          {% if alert.scenario_url %}
-          <a
-            href="{{ alert.scenario_url }}"
-            title="{{ alert.scenario_title or alert.scenario }}"
-            class="hover:underline inline-flex items-center gap-1 max-w-full"
-          ><span class="truncate">{{ alert.scenario }}</span></a>
+        <!-- User-Agent (always-dark Obsidian terminal block) -->
+        <div>
+          <div class="font-mono text-xs font-semibold text-base-content/65 mb-1.5">User-Agent</div>
+          <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3">
+            <pre data-prefix=">"><code class="break-all whitespace-pre-wrap">{{ alert.user_agent or '(empty)' }}</code></pre>
+          </div>
+        </div>
+
+        <!-- Reference IDs -->
+        <div>
+          <div class="font-mono text-xs font-semibold text-base-content/65 mb-1.5">Reference IDs</div>
+          {% if alert.ref_ids %}
+          <div class="flex flex-wrap gap-2">
+            {% for rid in alert.ref_ids %}
+            <button type="button" data-copy="{{ rid }}" onclick="copyText(this.dataset.copy, this)" class="badge badge-soft badge-accent badge-sm font-mono tabular-nums cursor-pointer hover:opacity-80">
+              {{ rid }}
+            </button>
+            {% endfor %}
+          </div>
           {% else %}
-          {{ alert.scenario }}
+          <div class="text-xs text-base-content/60">No block reference IDs recorded on this alert.</div>
+          {% endif %}
+        </div>
+
+        <!-- Offending URLs (always-dark Obsidian terminal block) -->
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="font-mono text-xs font-semibold text-base-content/65">Captured offending URLs ({{ alert.sample_urls|length }})</div>
+            <a
+              href="{{ url_for('ui.new_url_rule_page', path=(alert.sample_urls[0].split('?')[0] if alert.sample_urls else ''), host=(alert.host or ''), ua=(alert.user_agent or '')) }}"
+              class="btn btn-xs bg-base-100 border-base-300 gap-1"
+            >Create rule from alert</a>
+          </div>
+          {% if alert.sample_urls %}
+          <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono max-h-60 overflow-y-auto py-3">
+            {% for u in alert.sample_urls %}
+            <pre data-prefix="{{ loop.index }}"><code class="break-all whitespace-pre-wrap">{{ u }}</code></pre>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="text-xs text-base-content/60">No sample URLs captured.</div>
           {% endif %}
         </div>
       </div>
-      <div class="p-3 rounded-box bg-base-200 border border-base-300">
-        <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Security engine</div>
-        <div class="mt-1 font-mono tabular-nums truncate">
-          {% if alert.node_name and alert.node_url %}
-          <a
-            href="{{ alert.node_url }}"
-            title="Inspect security engine {{ alert.node_name }}"
-            class="text-primary hover:underline inline-flex items-center gap-1 max-w-full"
-          ><span class="truncate">{{ alert.node_name }}</span></a>
-          {% else %}
-          {{ alert.node_name or '-' }}
-          {% endif %}
-        </div>
-      </div>
-      <div class="p-3 rounded-box bg-base-200 border border-base-300">
-        <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Target host</div>
-        <div class="mt-1 font-mono tabular-nums truncate">{{ alert.host or '-' }}</div>
-      </div>
-      <div class="p-3 rounded-box bg-base-200 border border-base-300">
-        <div class="font-mono text-[11px] uppercase tracking-wider text-base-content/55">Triggered at</div>
-        <div class="mt-1 font-mono tabular-nums">{{ alert.created_at|fmt_utc }}</div>
-      </div>
-    </div>
 
-    <!-- User-Agent (always-dark Obsidian terminal well) -->
-    <div>
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/55 mb-1.5">User-Agent</div>
-      <div class="p-3 rounded-box bg-neutral text-neutral-content border border-base-300 font-mono text-xs break-all">
-        {{ alert.user_agent or '(empty)' }}
+      <!-- Drawer Footer (.sg-box-bar) -->
+      <div class="sg-box-bar px-5 py-3 border-t border-base-300 flex items-center justify-end gap-2">
+        <button type="button" @click="closeDrawer()" class="btn btn-sm bg-base-100 border-base-300">Close</button>
+        <a href="{{ url_for('ui.logs', q=alert.ip) }}" class="btn btn-primary btn-sm">View logs for IP</a>
       </div>
-    </div>
-
-    <!-- Reference IDs -->
-    <div>
-      <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/55 mb-1.5">Reference IDs</div>
-      {% if alert.ref_ids %}
-      <div class="flex flex-wrap gap-2">
-        {% for rid in alert.ref_ids %}
-        <button type="button" data-copy="{{ rid }}" onclick="copyText(this.dataset.copy, this)" class="badge badge-soft badge-accent badge-sm font-mono tabular-nums cursor-pointer hover:opacity-80">
-          {{ rid }}
-        </button>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="text-xs text-base-content/60">No block reference IDs recorded on this alert.</div>
-      {% endif %}
-    </div>
-
-    <!-- Offending URLs (always-dark Obsidian terminal well) -->
-    <div>
-      <div class="flex items-center justify-between gap-2 mb-1.5">
-        <div class="font-mono text-[11px] font-semibold uppercase tracking-wider text-base-content/55">Captured offending URLs ({{ alert.sample_urls|length }})</div>
-        <a
-          href="{{ url_for('ui.new_url_rule_page', path=(alert.sample_urls[0].split('?')[0] if alert.sample_urls else ''), host=(alert.host or ''), ua=(alert.user_agent or '')) }}"
-          class="btn btn-xs bg-base-100 border-base-300 gap-1 text-[11px]"
-        >Create rule from alert</a>
-      </div>
-      {% if alert.sample_urls %}
-      <div class="rounded-box bg-neutral text-neutral-content border border-base-300 divide-y divide-base-300/40 max-h-60 overflow-y-auto">
-        {% for u in alert.sample_urls %}
-        <div class="px-3 py-2 font-mono text-xs break-all">{{ u }}</div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="text-xs text-base-content/60">No sample URLs captured.</div>
-      {% endif %}
-    </div>
-  </aside>
+    </aside>
+  </div>
 </div>
