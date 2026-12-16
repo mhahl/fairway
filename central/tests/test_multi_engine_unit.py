@@ -383,7 +383,7 @@ def test_engine_roles_and_capability_resolution():
     )
 
     assert normalize_node_role(None, engine_type="caddy") == "hybrid"
-    assert normalize_node_role("BOUNCER", engine_type="cloudflare") == "bouncer"
+    assert normalize_node_role("ENFORCER", engine_type="cloudflare") == "enforcer"
     assert normalize_node_role("sensor", engine_type="host") == "sensor"
     assert normalize_node_role("invalid", engine_type="caddy") == "hybrid"
 
@@ -399,11 +399,11 @@ def test_engine_roles_and_capability_resolution():
     )
     assert sensor_caps["can_collect"] is True
     assert sensor_caps["can_enforce"] is False
-    assert not sensor_caps["bouncer"]
+    assert not sensor_caps["enforcer"]
     assert capability_chips(sensor_caps) == ["mail", "ssh"]
 
     cf_caps = resolve_node_capabilities(
-        {"surface": "http", "sync_mode": "stream"}, engine_type="cloudflare", role="bouncer"
+        {"surface": "http", "sync_mode": "stream"}, engine_type="cloudflare", role="enforcer"
     )
     assert cf_caps["can_collect"] is False
     assert cf_caps["can_enforce"] is True

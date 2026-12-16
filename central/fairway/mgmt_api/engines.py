@@ -164,10 +164,10 @@ def api_list_nodes():
     )
 
 
-@mgmt_api_bp.post("/bouncers")
+@mgmt_api_bp.post("/enforcers")
 @require_api_token("nodes:write")
-def api_create_bouncer():
-    """Pre-provision a standalone bouncer engine and mint a one-time Bearer API key."""
+def api_create_enforcer():
+    """Pre-provision a standalone enforcer engine and mint a one-time Bearer API key."""
     body = _json_body()
     if body is None:
         return _err("invalid_json", "JSON object body required", 400)
@@ -175,12 +175,12 @@ def api_create_bouncer():
     if not NODE_NAME_RE.match(name):
         return _err(
             "invalid_name",
-            "Bouncer name must be 1-64 characters matching [a-zA-Z0-9._-]",
+            "Enforcer name must be 1-64 characters matching [a-zA-Z0-9._-]",
             400,
         )
-    engine_type = str(body.get("engine_type") or body.get("bouncer_type") or "bouncer").strip().lower()
+    engine_type = str(body.get("engine_type") or body.get("enforcer_type") or "enforcer").strip().lower()
     if not ENGINE_TYPE_RE.match(engine_type):
-        return _err("invalid_engine_type", "Invalid bouncer engine_type", 400)
+        return _err("invalid_engine_type", "Invalid enforcer engine_type", 400)
     surface = str(body.get("surface") or "host").strip().lower()
     if surface not in ("http", "host"):
         return _err("invalid_surface", "surface must be 'host' or 'http'", 400)
@@ -198,10 +198,10 @@ def api_create_bouncer():
         "surface": surface,
         "enforces": enforces,
         "sync_mode": sync_mode,
-        "bouncer": engine_type,
+        "enforcer": engine_type,
         "enforce_blocklists": bool(body.get("enforce_blocklists", sync_mode == "snapshot")),
     }
-    caps = sanitize_capabilities_input(raw_caps, engine_type=engine_type, role="bouncer")
+    caps = sanitize_capabilities_input(raw_caps, engine_type=engine_type, role="enforcer")
 
     node_id = "nd_" + secrets.token_hex(12)
     api_key = "sk_node_" + secrets.token_hex(24)
@@ -217,7 +217,7 @@ def api_create_bouncer():
                     name=name,
                     api_key_hash=api_key_hash,
                     status="active",
-                    role="bouncer",
+                    role="enforcer",
                     engine_type=engine_type,
                     capabilities_json=json.dumps(caps, sort_keys=True, separators=(",", ":")),
                     tags_json=json.dumps(tags),

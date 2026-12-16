@@ -1,4 +1,4 @@
-"""Main Fairway host agent daemon loop (collectors, syncer, event flusher, bouncer)."""
+"""Main Fairway host agent daemon loop (collectors, syncer, event flusher, enforcer)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from . import __version__
-from .bouncers import BaseBouncer, compile_bouncer_entries, create_bouncer
+from .enforcers import BaseEnforcer, compile_enforcer_entries, create_enforcer
 from .client import AuthError, CentralClient, RevokedError, WireAPIError
 from .collectors import BaseCollector, create_collectors
 from .config import AgentConfig
@@ -28,15 +28,15 @@ class FairwayAgentDaemon:
         *,
         client: CentralClient | None = None,
         store: StateStore | None = None,
-        bouncer: BaseBouncer | None = None,
+        enforcer: BaseEnforcer | None = None,
         collectors: list[BaseCollector] | None = None,
     ):
         self.cfg = cfg
         self.client = client or CentralClient(cfg.central)
         self.store = store or StateStore(cfg.node.state_dir)
         self.role = cfg.node.role
-        self.bouncer_enabled = bool(cfg.bouncer.enabled and self.role != "sensor")
-        self.bouncer = bouncer or (create_bouncer(cfg.bouncer) if self.bouncer_enabled else None)
+        self.enforcer_enabled = bool(cfg.enforcer.enabled and self.role != "sensor")
+        self.enforcer = enforcer or (create_enforcer(cfg.enforcer) if self.enforcer_enabled else None)
         if collectors is not None:
             self.collectors = list(collectors)
         else:
@@ -56,7 +56,7 @@ class FairwayAgentDaemon:
         self._remote_cfg: dict[str, Any] = {}
         self._last_payload: dict[str, Any] | None = None
         self._last_effective_dry_run: bool = cfg.node.dry_run
-        self._last_effective_enforce_blocklists: bool = cfg.bouncer.enforce_blocklists
+        self._last_effective_enforce_blocklists: bool = cfg.enforcer.enforce_blocklists
 
     # ---- Effective config helpers (Central overrides config.toml; local_allowlist stays local) ----
 
@@ -72,7 +72,7 @@ class FairwayAgentDaemon:
             self._remote_cfg["enforce_blocklists"], bool
         ):
             return self._remote_cfg["enforce_blocklists"]
-        return self.cfg.bouncer.enforce_blocklists
+        return self.cfg.enforcer.enforce_blocklists
 
     @property
     def effective_sync_interval(self) -> int:
@@ -97,19 +97,19 @@ class FairwayAgentDaemon:
 
     def build_capabilities(self) -> dict[str, Any]:
         collects = sorted({getattr(c, "service", "ssh") for c in self.collectors})
-        enforces = ["ban"] if self.bouncer_enabled else []
+        enforces = ["ban"] if self.enforcer_enabled else []
         caps: dict[str, Any] = {
             "collectors": [c.name for c in self.collectors],
             "collects": collects,
             "enforces": enforces,
             "surface": "host",
-            "sync_mode": "snapshot" if self.bouncer_enabled else "none",
-            "bouncer": self.bouncer.name if self.bouncer is not None else "",
-            "enforce_blocklists": self.cfg.bouncer.enforce_blocklists if self.bouncer_enabled else False,
+            "sync_mode": "snapshot" if self.enforcer_enabled else "none",
+            "enforcer": self.enforcer.name if self.enforcer is not None else "",
+            "enforce_blocklists": self.cfg.enforcer.enforce_blocklists if self.enforcer_enabled else False,
             "dry_run": self.cfg.node.dry_run,
         }
-        if self.bouncer_enabled and self.cfg.bouncer.backend == "firewalld":
-            caps["zone"] = self.cfg.bouncer.zone
+        if self.enforcer_enabled and self.cfg.enforcer.backend == "firewalld":
+            caps["zone"] = self.cfg.enforcer.zone
         return caps
 
     # ---- Event queueing & batch flushing ----
@@ -195,15 +195,15 @@ class FairwayAgentDaemon:
                     self.cfg.central.url,
                 )
 
-        if self.bouncer_enabled:
+        if self.enforcer_enabled:
             cached = self.store.load_snapshot()
             if cached is not None:
                 self._etag = cached.etag
                 self._last_payload = cached.payload
                 log.info("Loaded cached decision snapshot (etag=%s) from %s", cached.etag, self.store.snapshot_path)
                 self._apply_current_policy()
-            elif self.effective_dry_run and self.bouncer is not None:
-                self.bouncer.clear_runtime()
+            elif self.effective_dry_run and self.enforcer is not None:
+                self.enforcer.clear_runtime()
 
     def ensure_enrolled(self) -> bool:
         """Ensure credentials exist, using static api_key or enrolling with Central. Returns True if ready."""
@@ -225,8 +225,8 @@ class FairwayAgentDaemon:
             )
             return False
         engine_type = (
-            self.cfg.bouncer.backend
-            if self.role == "bouncer"
+            self.cfg.enforcer.backend
+            if self.role == "enforcer"
             else ("sensor" if self.role == "sensor" else "host")
         )
         resp = self.client.enroll(
@@ -249,19 +249,19 @@ class FairwayAgentDaemon:
         return True
 
     def _apply_current_policy(self) -> None:
-        if not self.bouncer_enabled or self.bouncer is None:
+        if not self.enforcer_enabled or self.enforcer is None:
             return
         if self.effective_dry_run:
-            self.bouncer.clear_runtime()
+            self.enforcer.clear_runtime()
             return
         if self._last_payload is None:
             return
-        v4, v6 = compile_bouncer_entries(
+        v4, v6 = compile_enforcer_entries(
             self._last_payload,
-            local_allowlist=self.cfg.bouncer.local_allowlist,
-            maxelem=self.cfg.bouncer.maxelem,
+            local_allowlist=self.cfg.enforcer.local_allowlist,
+            maxelem=self.cfg.enforcer.maxelem,
         )
-        self.bouncer.apply(v4, v6)
+        self.enforcer.apply(v4, v6)
 
     def _refresh_remote_config(self, expected_etag: str) -> bool:
         """Fetch /api/v1/nodes/me/config when server advertises a new X-Fairway-Config-ETag.
@@ -289,9 +289,9 @@ class FairwayAgentDaemon:
         if new_dry_run != self._last_effective_dry_run:
             log.info("Effective dry_run changed: %s -> %s", self._last_effective_dry_run, new_dry_run)
             self._last_effective_dry_run = new_dry_run
-            if self.bouncer_enabled and self.bouncer is not None:
+            if self.enforcer_enabled and self.enforcer is not None:
                 if new_dry_run:
-                    self.bouncer.clear_runtime()
+                    self.enforcer.clear_runtime()
                 else:
                     self._apply_current_policy()
 
@@ -314,7 +314,7 @@ class FairwayAgentDaemon:
         assert self._creds is not None
 
         # Pure sensors skip /api/v1/sync and only poll /api/v1/nodes/me/config for heartbeat + overrides
-        if not self.bouncer_enabled:
+        if not self.enforcer_enabled:
             self._refresh_remote_config("")
             return
 
@@ -376,16 +376,16 @@ class FairwayAgentDaemon:
                     self._apply_current_policy()
 
     def run(self, *, once: bool = False, install_signals: bool = True) -> int:
-        """Start bouncer, collectors, flusher, and sync loop."""
+        """Start enforcer, collectors, flusher, and sync loop."""
         log.info(
             "Starting fairway-agent %s (node=%s, role=%s, backend=%s, collectors=%s, dry_run=%s, enforce_blocklists=%s)",
             __version__,
             self.cfg.node.name,
             self.role,
-            self.bouncer.name if self.bouncer is not None else "disabled",
+            self.enforcer.name if self.enforcer is not None else "disabled",
             [c.name for c in self.collectors],
             self.cfg.node.dry_run,
-            self.cfg.bouncer.enforce_blocklists if self.bouncer_enabled else False,
+            self.cfg.enforcer.enforce_blocklists if self.enforcer_enabled else False,
         )
 
         if install_signals:
@@ -396,22 +396,22 @@ class FairwayAgentDaemon:
             signal.signal(signal.SIGTERM, _handle_signal)
             signal.signal(signal.SIGINT, _handle_signal)
 
-        if self.bouncer_enabled and self.bouncer is not None:
-            self.bouncer.setup()
+        if self.enforcer_enabled and self.enforcer is not None:
+            self.enforcer.setup()
         self._load_startup_state()
 
         if once:
             try:
                 self.sync_once()
-                if self.role != "bouncer":
+                if self.role != "enforcer":
                     self.flush_events_once()
                 return 0
             finally:
-                if self.bouncer is not None:
-                    self.bouncer.close()
+                if self.enforcer is not None:
+                    self.enforcer.close()
 
         threads: list[threading.Thread] = []
-        if self.role != "bouncer" and self.collectors:
+        if self.role != "enforcer" and self.collectors:
             flusher = threading.Thread(target=self._flusher_loop, name="fairway-flusher", daemon=True)
             flusher.start()
             threads.append(flusher)
@@ -463,7 +463,7 @@ class FairwayAgentDaemon:
                 pass
             for t in threads:
                 t.join(timeout=3.0)
-            if self.bouncer is not None:
-                self.bouncer.close()
+            if self.enforcer is not None:
+                self.enforcer.close()
             log.info("fairway-agent stopped cleanly")
         return 0

@@ -1,4 +1,4 @@
-"""Append-only Decision Changelog helpers for incremental standalone bouncer streaming."""
+"""Append-only Decision Changelog helpers for incremental standalone enforcer streaming."""
 
 from __future__ import annotations
 

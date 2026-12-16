@@ -42,7 +42,7 @@ NODE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
 EVENT_TYPE_RE = re.compile(r"^[a-z0-9._-]{1,64}$")
 # Legacy aliases retained for backwards compatibility; open regex validation is enforced via engines.py
-VALID_NODE_ENGINE_TYPES = frozenset({"caddy", "host", "bouncer", "sensor"})
+VALID_NODE_ENGINE_TYPES = frozenset({"caddy", "host", "enforcer", "sensor"})
 VALID_EVENT_ENGINES = frozenset({"http", "ssh"})
 MAX_EVENT_ATTRIBUTES = 20
 MAX_EVENT_ATTRIBUTES_BYTES = 2048
@@ -827,18 +827,18 @@ def sync_state():
     return resp
 
 
-@api_bp.get("/bouncer/decisions")
-def bouncer_decisions_stream():
-    """Incremental delta-stream endpoint for standalone bouncers (active decisions only).
+@api_bp.get("/enforcer/decisions")
+def enforcer_decisions_stream():
+    """Incremental delta-stream endpoint for standalone enforcers (active decisions only).
 
-    High-volume kernel/proxy bouncers wanting 20k+ blocklist CIDRs should use
+    High-volume kernel/proxy enforcers wanting 20k+ blocklist CIDRs should use
     GET /api/v1/sync?scope=decisions&include_blocklists=1.
     """
     node, err = _authenticate_node()
     if err is not None:
         return err
 
-    node_engine_type = str(node.get("engine_type") or "bouncer").strip().lower()
+    node_engine_type = str(node.get("engine_type") or "enforcer").strip().lower()
     node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
     if node_role == "sensor":
         return jsonify({"error": "forbidden_for_role", "role": node_role}), 403
@@ -984,7 +984,7 @@ def bouncer_decisions_stream():
                             )
                         )
                     else:
-                        # Decision was re-scoped away from this bouncer or allowlisted -> tell bouncer to drop it
+                        # Decision was re-scoped away from this enforcer or allowlisted -> tell enforcer to drop it
                         deleted_items.append(
                             {
                                 "id": int(row.decision_id) if row.decision_id is not None else None,
@@ -1070,7 +1070,7 @@ def ingest_events():
 
     node_engine_type = str(node.get("engine_type") or "caddy").strip().lower()
     node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
-    if node_role == "bouncer":
+    if node_role == "enforcer":
         return jsonify({"error": "forbidden_for_role", "role": node_role}), 403
 
     if request.content_length is not None and request.content_length > MAX_EVENTS_BYTES:

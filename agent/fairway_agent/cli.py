@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import __version__
-from .bouncers import create_bouncer
+from .enforcers import create_enforcer
 from .client import CentralClient, WireAPIError
 from .collectors.sshd import parse_sshd_line
 from .config import DEFAULT_CONFIG_PATH, ConfigError, load_config, parse_config_dict
@@ -86,13 +86,13 @@ def _render_config_toml(
             f"tags = [{', '.join(_toml_quote(t) for t in (tags or []))}]",
             "",
             "[collectors.sshd]",
-            f"enabled = {'false' if role == 'bouncer' else 'true'}",
+            f"enabled = {'false' if role == 'enforcer' else 'true'}",
             f"source = {_toml_quote(sshd_source)}",
             'units = ["sshd.service", "ssh.service"]',
             'identifiers = ["sshd", "sshd-session"]',
             'log_path = "/var/log/secure"',
             "",
-            "[bouncer]",
+            "[enforcer]",
             f"enabled = {'false' if role == 'sensor' else 'true'}",
             f"backend = {_toml_quote(backend)}",
             f"enforce_blocklists = {'true' if enforce_blocklists else 'false'}",
@@ -108,7 +108,7 @@ def _render_config_toml(
         lines.extend(
             [
                 "",
-                "[bouncer.nftables]",
+                "[enforcer.nftables]",
                 'table = "fairway"',
                 'chain = "input"',
                 "priority = -10",
@@ -166,7 +166,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             pass
     os.replace(tmp, target)
     print(f"Wrote {target} (0640) for host engine {cfg.node.name!r}")
-    if cfg.bouncer.enabled and cfg.bouncer.backend == "nftables":
+    if cfg.enforcer.enabled and cfg.enforcer.backend == "nftables":
         print(
             "Note: for systemd with backend='nftables', install the CAP_NET_ADMIN / AF_NETLINK drop-in:\n"
             "  sudo install -D -m 0644 /usr/share/doc/fairway-agent/10-nftables.conf \\\n"
@@ -186,9 +186,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
                 enroll_token=token,
                 capabilities={
                     "collectors": ["sshd"] if cfg.sshd.enabled else [],
-                    "bouncer": cfg.bouncer.backend,
-                    "enforce_blocklists": cfg.bouncer.enforce_blocklists,
-                    "zone": cfg.bouncer.zone,
+                    "enforcer": cfg.enforcer.backend,
+                    "enforce_blocklists": cfg.enforcer.enforce_blocklists,
+                    "zone": cfg.enforcer.zone,
                     "dry_run": cfg.node.dry_run,
                 },
                 tags=cfg.node.tags,
@@ -230,13 +230,13 @@ def _cmd_check_config(args: argparse.Namespace) -> int:
         "sshd_enabled": cfg.sshd.enabled,
         "sshd_source": cfg.sshd.source,
         "regex_collectors": [rc.name for rc in cfg.regex_collectors if rc.enabled],
-        "bouncer_enabled": cfg.bouncer.enabled,
-        "bouncer_backend": cfg.bouncer.backend,
-        "enforce_blocklists": cfg.bouncer.enforce_blocklists,
-        "zone": cfg.bouncer.zone,
-        "ipsets": [cfg.bouncer.ipset_v4, cfg.bouncer.ipset_v6],
-        "maxelem": cfg.bouncer.maxelem,
-        "local_allowlist": cfg.bouncer.local_allowlist,
+        "enforcer_enabled": cfg.enforcer.enabled,
+        "enforcer_backend": cfg.enforcer.backend,
+        "enforce_blocklists": cfg.enforcer.enforce_blocklists,
+        "zone": cfg.enforcer.zone,
+        "ipsets": [cfg.enforcer.ipset_v4, cfg.enforcer.ipset_v6],
+        "maxelem": cfg.enforcer.maxelem,
+        "local_allowlist": cfg.enforcer.local_allowlist,
         "has_enroll_token": bool(cfg.central.resolve_enroll_token()),
     }
     print(json.dumps(info, indent=2))
@@ -275,22 +275,22 @@ def _cmd_test_log(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_flush_bouncer(args: argparse.Namespace) -> int:
+def _cmd_flush_enforcer(args: argparse.Namespace) -> int:
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
     _configure_logging(cfg.node.log_level)
-    bouncer = create_bouncer(cfg.bouncer)
+    enforcer = create_enforcer(cfg.enforcer)
     try:
-        bouncer.flush()
+        enforcer.flush()
     except Exception as exc:
-        print(f"Failed to flush bouncer ({cfg.bouncer.backend}): {exc}", file=sys.stderr)
+        print(f"Failed to flush enforcer ({cfg.enforcer.backend}): {exc}", file=sys.stderr)
         return 1
     finally:
-        bouncer.close()
-    print(f"Flushed {cfg.bouncer.backend} bouncer ({cfg.bouncer.ipset_v4}, {cfg.bouncer.ipset_v6})")
+        enforcer.close()
+    print(f"Flushed {cfg.enforcer.backend} enforcer ({cfg.enforcer.ipset_v4}, {cfg.enforcer.ipset_v6})")
     return 0
 
 
@@ -308,7 +308,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fairway-agent",
-        description="Fairway Linux host security engine (telemetry & firewalld/nftables bouncer)",
+        description="Fairway Linux host security engine (telemetry & firewalld/nftables enforcer)",
     )
     parser.add_argument("--version", action="version", version=f"fairway-agent {__version__}")
 
@@ -318,13 +318,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--url", required=True, help="Fairway Central URL (e.g. https://fairway.example.com)")
     p_init.add_argument("--token", default="", help="Enrollment token from Fairway Console")
     p_init.add_argument("--token-file", default="", help="Path to file containing enrollment token")
-    p_init.add_argument("--api-key", default="", help="Pre-provisioned static bouncer API key (sk_node_...)")
+    p_init.add_argument("--api-key", default="", help="Pre-provisioned static enforcer API key (sk_node_...)")
     p_init.add_argument("--api-key-file", default="", help="Path to file containing pre-provisioned static API key")
     p_init.add_argument("--name", default="", help="Host node name (defaults to system hostname)")
-    p_init.add_argument("--role", choices=["hybrid", "bouncer", "sensor"], default="hybrid", help="Engine role (hybrid, bouncer-only, or sensor-only)")
+    p_init.add_argument("--role", choices=["hybrid", "enforcer", "sensor"], default="hybrid", help="Engine role (hybrid, enforcer-only, or sensor-only)")
     p_init.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Config output path")
     p_init.add_argument("--state-dir", default="/var/lib/fairway", help="Persistent state directory")
-    p_init.add_argument("--backend", choices=["firewalld", "nftables", "noop"], default="firewalld", help="Bouncer backend")
+    p_init.add_argument("--backend", choices=["firewalld", "nftables", "noop"], default="firewalld", help="Firewall enforcer backend")
     p_init.add_argument("--sshd-source", choices=["journald", "file"], default="journald", help="SSHD log source")
     p_init.add_argument("--dry-run", action="store_true", help="Start in dry-run mode (empty firewall sets)")
     p_init.add_argument("--no-blocklists", action="store_true", help="Enforce behavioral/manual decisions only")
@@ -351,9 +351,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--json", action="store_true", help="Output parsed events as JSON")
     p_test.set_defaults(func=_cmd_test_log)
 
-    p_flush = sub.add_parser("flush-bouncer", help="Remove Fairway firewalld ipsets or nftables table")
+    p_flush = sub.add_parser("flush-enforcer", help="Remove Fairway firewalld ipsets or nftables table")
     p_flush.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.toml")
-    p_flush.set_defaults(func=_cmd_flush_bouncer)
+    p_flush.set_defaults(func=_cmd_flush_enforcer)
 
     return parser
 

@@ -1,12 +1,12 @@
-"""Tests for CIDR interval subtraction and direct firewalld D-Bus bouncer (mocked client)."""
+"""Tests for CIDR interval subtraction and direct firewalld D-Bus enforcer (mocked client)."""
 
 from __future__ import annotations
 
 import ipaddress
 
-from fairway_agent.bouncers import compile_bouncer_entries
-from fairway_agent.bouncers.firewalld import FirewalldBouncer
-from fairway_agent.config import BouncerConfig
+from fairway_agent.enforcers import compile_enforcer_entries
+from fairway_agent.enforcers.firewalld import FirewalldEnforcer
+from fairway_agent.config import EnforcerConfig
 
 
 class FakeIPSetSettings:
@@ -123,7 +123,7 @@ class FakeFirewallClient:
             cb()
 
 
-def test_compile_bouncer_entries_subtracts_local_and_central_allowlist():
+def test_compile_enforcer_entries_subtracts_local_and_central_allowlist():
     payload = {
         "allowlist": ["198.51.100.10"],
         "decisions": {
@@ -131,7 +131,7 @@ def test_compile_bouncer_entries_subtracts_local_and_central_allowlist():
             "cidrs": ["198.51.100.0/24", "10.0.0.0/24"],
         },
     }
-    v4, v6 = compile_bouncer_entries(
+    v4, v6 = compile_enforcer_entries(
         payload,
         local_allowlist=["127.0.0.0/8", "::1/128", "10.0.0.0/24"],
     )
@@ -149,10 +149,10 @@ def test_compile_bouncer_entries_subtracts_local_and_central_allowlist():
     assert any(ipaddress.ip_address("2001:db8::9") in n for n in v6_nets)
 
 
-def test_firewalld_bouncer_setup_apply_reload_recovery_clear_and_flush():
+def test_firewalld_enforcer_setup_apply_reload_recovery_clear_and_flush():
     fake_fw = FakeFirewallClient()
-    cfg = BouncerConfig(backend="firewalld", ipset_v4="fairway_v4", ipset_v6="fairway_v6", zone="drop", maxelem=250000)
-    bouncer = FirewalldBouncer(
+    cfg = EnforcerConfig(backend="firewalld", ipset_v4="fairway_v4", ipset_v6="fairway_v6", zone="drop", maxelem=250000)
+    enforcer = FirewalldEnforcer(
         cfg,
         client_factory=lambda: fake_fw,
         ipset_settings_factory=FakeIPSetSettings,
@@ -160,7 +160,7 @@ def test_firewalld_bouncer_setup_apply_reload_recovery_clear_and_flush():
     )
 
     # First setup creates permanent sets, binds drop zone sources, and reloads once
-    bouncer.setup()
+    enforcer.setup()
     assert set(fake_fw.config().perm_ipsets.keys()) == {"fairway_v4", "fairway_v6"}
     assert fake_fw.config().perm_ipsets["fairway_v4"].options == {"family": "inet", "maxelem": "250000"}
     assert fake_fw.config().perm_ipsets["fairway_v6"].options == {"family": "inet6", "maxelem": "250000"}
@@ -168,30 +168,30 @@ def test_firewalld_bouncer_setup_apply_reload_recovery_clear_and_flush():
     assert fake_fw.reload_count == 1
 
     # Second setup is idempotent (no unnecessary reload!)
-    bouncer.setup()
+    enforcer.setup()
     assert fake_fw.reload_count == 1
 
     # Apply entries
-    bouncer.apply(["203.0.113.5", "198.51.100.0/24"], ["2001:db8::1"])
+    enforcer.apply(["203.0.113.5", "198.51.100.0/24"], ["2001:db8::1"])
     assert fake_fw.runtime_ipsets["fairway_v4"] == ["203.0.113.5", "198.51.100.0/24"]
     assert fake_fw.runtime_ipsets["fairway_v6"] == ["2001:db8::1"]
 
     # Simulate external `firewall-cmd --reload` wiping runtime ipsets + emitting signal
     fake_fw.reload()
     assert fake_fw.runtime_ipsets["fairway_v4"] == []
-    bouncer._on_firewalld_reloaded()
+    enforcer._on_firewalld_reloaded()
     assert fake_fw.runtime_ipsets["fairway_v4"] == ["203.0.113.5", "198.51.100.0/24"]
     assert fake_fw.runtime_ipsets["fairway_v6"] == ["2001:db8::1"]
 
     # Dry-run kill-switch empties runtime sets immediately & stays empty across reload
-    bouncer.clear_runtime()
+    enforcer.clear_runtime()
     assert fake_fw.runtime_ipsets["fairway_v4"] == []
     assert fake_fw.runtime_ipsets["fairway_v6"] == []
     fake_fw.reload()
-    bouncer._on_firewalld_reloaded()
+    enforcer._on_firewalld_reloaded()
     assert fake_fw.runtime_ipsets["fairway_v4"] == []
 
-    # Full flush (RPM uninstall / flush-bouncer) removes permanent zone sources and ipsets
-    bouncer.flush()
+    # Full flush (RPM uninstall / flush-enforcer) removes permanent zone sources and ipsets
+    enforcer.flush()
     assert fake_fw.config().perm_ipsets == {}
     assert fake_fw.config().zones["drop"].settings.getSources() == []

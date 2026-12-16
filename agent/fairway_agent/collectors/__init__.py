@@ -79,8 +79,8 @@ def list_collector_plugins() -> list[str]:
 
 
 def create_collectors(cfg: Any) -> list[BaseCollector]:
-    """Instantiate all enabled collectors for an AgentConfig (skipped for pure bouncers)."""
-    if getattr(getattr(cfg, "node", None), "role", "hybrid") == "bouncer":
+    """Instantiate all enabled collectors for an AgentConfig (skipped for pure enforcers)."""
+    if getattr(getattr(cfg, "node", None), "role", "hybrid") == "enforcer":
         return []
     _ensure_builtin_collectors()
     out: list[BaseCollector] = []

@@ -146,7 +146,7 @@ Unauthenticated by API key; authenticates using the shared fleet `enroll_token`.
   "engine_type": "caddy",
   "engine_version": "0.1.0",
   "caddy_version": "v2.9.1",
-  "capabilities": {"collectors": ["sshd"], "bouncer": "firewalld", "enforce_blocklists": true}
+  "capabilities": {"collectors": ["sshd"], "enforcer": "firewalld", "enforce_blocklists": true}
 }
 ```
 (`engine_type` defaults to `"caddy"` for backward compatibility; `fairway-agent` enrolls with `engine_type: "host"`.)

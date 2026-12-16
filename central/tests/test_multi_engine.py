@@ -65,7 +65,7 @@ def test_host_enrollment_sync_profiles_and_allow_only_subtraction(app, client):
         client,
         name="rhel10-ssh-1",
         engine_type="host",
-        capabilities={"collectors": ["sshd"], "bouncer": "firewalld", "enforce_blocklists": True},
+        capabilities={"collectors": ["sshd"], "enforcer": "firewalld", "enforce_blocklists": True},
     )
 
     now = int(time.time())
@@ -306,7 +306,7 @@ def test_engine_tags_central_authoritative_and_sync_scoping(app, client):
     assert "198.51.100.77" not in set(_sync_json(r_edge)["decisions"]["ips"])
 
 
-def test_role_isolation_bouncer_and_sensor_enforcement(app, client):
+def test_role_isolation_enforcer_and_sensor_enforcement(app, client):
     sensor = _enroll_node(
         client,
         name="log-sensor-01",
@@ -316,16 +316,16 @@ def test_role_isolation_bouncer_and_sensor_enforcement(app, client):
     )
     assert sensor["role"] == "sensor"
 
-    bouncer = _enroll_node(
+    enforcer = _enroll_node(
         client,
-        name="nft-bouncer-01",
+        name="nft-enforcer-01",
         engine_type="nftables",
-        role="bouncer",
+        role="enforcer",
         capabilities={"surface": "host", "sync_mode": "stream"},
     )
-    assert bouncer["role"] == "bouncer"
+    assert enforcer["role"] == "enforcer"
 
-    # Sensor cannot pull enforcement sync or bouncer stream
+    # Sensor cannot pull enforcement sync or enforcer stream
     r_s_sync = client.get(
         "/api/v1/sync?scope=decisions",
         headers={"Authorization": f"Bearer {sensor['api_key']}"},
@@ -334,7 +334,7 @@ def test_role_isolation_bouncer_and_sensor_enforcement(app, client):
     assert r_s_sync.get_json()["error"] == "forbidden_for_role"
 
     r_s_stream = client.get(
-        "/api/v1/bouncer/decisions?startup=1",
+        "/api/v1/enforcer/decisions?startup=1",
         headers={"Authorization": f"Bearer {sensor['api_key']}"},
     )
     assert r_s_stream.status_code == 403
@@ -347,34 +347,34 @@ def test_role_isolation_bouncer_and_sensor_enforcement(app, client):
     )
     assert r_s_cfg.status_code == 200
 
-    # Bouncer cannot upload telemetry events
+    # Enforcer cannot upload telemetry events
     r_b_ev = client.post(
         "/api/v1/events",
-        headers={"Authorization": f"Bearer {bouncer['api_key']}"},
+        headers={"Authorization": f"Bearer {enforcer['api_key']}"},
         json={"events": [{"engine": "ssh", "event_type": "ssh.auth_failed", "ip": "203.0.113.10"}]},
     )
     assert r_b_ev.status_code == 403
     assert r_b_ev.get_json()["error"] == "forbidden_for_role"
 
-    # Bouncer CAN poll the delta stream
+    # Enforcer CAN poll the delta stream
     r_b_stream = client.get(
-        "/api/v1/bouncer/decisions?startup=1",
-        headers={"Authorization": f"Bearer {bouncer['api_key']}"},
+        "/api/v1/enforcer/decisions?startup=1",
+        headers={"Authorization": f"Bearer {enforcer['api_key']}"},
     )
     assert r_b_stream.status_code == 200
     assert r_b_stream.get_json()["full_sync"] is True
 
 
-def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client):
+def test_standalone_enforcer_provisioning_and_delta_stream_lifecycle(app, client):
     db = app.extensions["fairway"]["db"]
     hdrs = _admin_headers(db)
 
-    # 1. Provision static standalone bouncer via Management API
+    # 1. Provision static standalone enforcer via Management API
     r_create = client.post(
-        "/api/v1/bouncers",
+        "/api/v1/enforcers",
         headers=hdrs,
         json={
-            "name": "cf-bouncer-01",
+            "name": "cf-enforcer-01",
             "engine_type": "cloudflare",
             "surface": "host",
             "sync_mode": "stream",
@@ -382,14 +382,14 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
         },
     )
     assert r_create.status_code == 201, r_create.get_data(as_text=True)
-    b_doc = r_create.get_json()
-    b_key = b_doc["api_key"]
-    assert b_key.startswith("sk_node_")
-    assert b_doc["node"]["role"] == "bouncer"
-    assert b_doc["node"]["tags"] == ["edge-cf"]
-    b_hdrs = {"Authorization": f"Bearer {b_key}"}
+    e_doc = r_create.get_json()
+    e_key = e_doc["api_key"]
+    assert e_key.startswith("sk_node_")
+    assert e_doc["node"]["role"] == "enforcer"
+    assert e_doc["node"]["tags"] == ["edge-cf"]
+    e_hdrs = {"Authorization": f"Bearer {e_key}"}
 
-    # Also test Console UI unified 2-tab Enroll modal & bouncer key provisioning (nftables & firewalld only)
+    # Also test Console UI unified 2-tab Enroll modal & enforcer key provisioning (nftables & firewalld only)
     nodes_html = client.get("/nodes").get_data(as_text=True)
     csrf_m = re.search(r'<meta name="csrf-token" content="([^"]+)"', nodes_html)
     assert csrf_m is not None
@@ -399,7 +399,7 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     assert "Dedicated API key" in nodes_html
     assert "mikrotik" not in nodes_html.lower()
     r_ui = client.post(
-        "/nodes/bouncers",
+        "/nodes/enforcers",
         data={
             "csrf_token": csrf,
             "name": "gw-nft-01",
@@ -416,11 +416,11 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     assert b'--backend "nftables"' in r_ui.data
     assert b'--allow "10.0.0.0/8"' in r_ui.data
     assert b"10-nftables.conf" in r_ui.data
-    assert b"[bouncer.nftables]" in r_ui.data
+    assert b"[enforcer.nftables]" in r_ui.data
 
-    # Non-existent bouncer types are rejected on the Console UI form
+    # Non-existent enforcer types are rejected on the Console UI form
     r_ui_bad = client.post(
-        "/nodes/bouncers",
+        "/nodes/enforcers",
         data={
             "csrf_token": csrf,
             "name": "bad-cf-01",
@@ -431,7 +431,7 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     assert r_ui_bad.status_code == 400
 
     # 2. Initial startup sync
-    r_start = client.get("/api/v1/bouncer/decisions?startup=1", headers=b_hdrs)
+    r_start = client.get("/api/v1/enforcer/decisions?startup=1", headers=e_hdrs)
     assert r_start.status_code == 200
     d_start = r_start.get_json()
     assert d_start["full_sync"] is True
@@ -460,7 +460,7 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     assert r_d2.status_code == 201
 
     # 4. Incremental delta poll sees only the matching ban
-    r_delta1 = client.get(f"/api/v1/bouncer/decisions?since={cursor}", headers=b_hdrs)
+    r_delta1 = client.get(f"/api/v1/enforcer/decisions?since={cursor}", headers=e_hdrs)
     assert r_delta1.status_code == 200
     d1 = r_delta1.get_json()
     assert d1["full_sync"] is False
@@ -475,7 +475,7 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     r_del = client.delete(f"/api/v1/decisions/{dec_id}", headers=hdrs)
     assert r_del.status_code == 200
 
-    r_delta2 = client.get(f"/api/v1/bouncer/decisions?since={cursor2}", headers=b_hdrs)
+    r_delta2 = client.get(f"/api/v1/enforcer/decisions?since={cursor2}", headers=e_hdrs)
     assert r_delta2.status_code == 200
     d2 = r_delta2.get_json()
     assert d2["full_sync"] is False
@@ -485,14 +485,14 @@ def test_standalone_bouncer_provisioning_and_delta_stream_lifecycle(app, client)
     # 6. Pruned/stale cursor forces full_sync fallback
     with db.fairway_tx() as s:
         s.execute(delete(DecisionChangelog).where(DecisionChangelog.id <= cursor2))
-    r_stale = client.get(f"/api/v1/bouncer/decisions?since={cursor}", headers=b_hdrs)
+    r_stale = client.get(f"/api/v1/enforcer/decisions?since={cursor}", headers=e_hdrs)
     assert r_stale.status_code == 200
     assert r_stale.get_json()["full_sync"] is True
 
-    # Console nodes & detail pages render cleanly for bouncers
-    assert client.get("/nodes?role=bouncer").status_code == 200
-    assert client.get(f"/nodes/{b_doc['node']['id']}").status_code == 200
-    assert client.get(f"/nodes/{b_doc['node']['id']}?tab=config").status_code == 200
+    # Console nodes & detail pages render cleanly for enforcers
+    assert client.get("/nodes?role=enforcer").status_code == 200
+    assert client.get(f"/nodes/{e_doc['node']['id']}").status_code == 200
+    assert client.get(f"/nodes/{e_doc['node']['id']}?tab=config").status_code == 200
 
 
 def test_custom_service_mail_distinct_attr_e2e_and_services_discovery(app, client):

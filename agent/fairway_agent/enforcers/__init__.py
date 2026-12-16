@@ -1,4 +1,4 @@
-"""Host firewall bouncers and fast IPv4/IPv6 CIDR interval subtraction."""
+"""Host firewall enforcers and fast IPv4/IPv6 CIDR interval subtraction."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from collections.abc import Callable
 from importlib.metadata import entry_points
 from typing import Any
 
-from ..config import BouncerConfig
+from ..config import EnforcerConfig
 
-log = logging.getLogger("fairway_agent.bouncer")
+log = logging.getLogger("fairway_agent.enforcer")
 
 
 def _parse_interval(raw: str) -> tuple[int, int, int] | None:
@@ -89,7 +89,7 @@ def _intervals_to_entries(intervals: list[tuple[int, int]], version: int) -> lis
     return entries
 
 
-def compile_bouncer_entries(
+def compile_enforcer_entries(
     payload: dict[str, Any],
     *,
     local_allowlist: list[str],
@@ -160,8 +160,8 @@ def compile_bouncer_entries(
     return v4_entries, v6_entries
 
 
-class BaseBouncer(ABC):
-    """Abstract host firewall bouncer interface."""
+class BaseEnforcer(ABC):
+    """Abstract host firewall enforcer interface."""
 
     name: str = "base"
 
@@ -179,74 +179,74 @@ class BaseBouncer(ABC):
 
     @abstractmethod
     def flush(self) -> None:
-        """Remove all Fairway-managed firewalld ipsets and zone bindings permanently."""
+        """Remove all Fairway-managed firewall sets and bindings permanently."""
 
     def close(self) -> None:
         """Release resources / stop signal listener threads."""
 
 
-BouncerFactory = Callable[[BouncerConfig], BaseBouncer]
-BOUNCER_REGISTRY: dict[str, BouncerFactory] = {}
-_BOUNCER_ENTRY_POINTS_LOADED = False
+EnforcerFactory = Callable[[EnforcerConfig], BaseEnforcer]
+ENFORCER_REGISTRY: dict[str, EnforcerFactory] = {}
+_ENFORCER_ENTRY_POINTS_LOADED = False
 
 
-def register_bouncer(name: str, factory: BouncerFactory) -> None:
-    """Register a bouncer backend factory by name."""
-    BOUNCER_REGISTRY[str(name).strip().lower()] = factory
+def register_enforcer(name: str, factory: EnforcerFactory) -> None:
+    """Register an enforcer backend factory by name."""
+    ENFORCER_REGISTRY[str(name).strip().lower()] = factory
 
 
-def _ensure_builtin_bouncers() -> None:
-    global _BOUNCER_ENTRY_POINTS_LOADED
-    if "noop" not in BOUNCER_REGISTRY:
-        def _build_noop(cfg: BouncerConfig) -> BaseBouncer:
-            from .noop import NoopBouncer
+def _ensure_builtin_enforcers() -> None:
+    global _ENFORCER_ENTRY_POINTS_LOADED
+    if "noop" not in ENFORCER_REGISTRY:
+        def _build_noop(cfg: EnforcerConfig) -> BaseEnforcer:
+            from .noop import NoopEnforcer
 
-            return NoopBouncer(cfg)
+            return NoopEnforcer(cfg)
 
-        register_bouncer("noop", _build_noop)
+        register_enforcer("noop", _build_noop)
 
-    if "firewalld" not in BOUNCER_REGISTRY:
-        def _build_firewalld(cfg: BouncerConfig) -> BaseBouncer:
-            from .firewalld import FirewalldBouncer
+    if "firewalld" not in ENFORCER_REGISTRY:
+        def _build_firewalld(cfg: EnforcerConfig) -> BaseEnforcer:
+            from .firewalld import FirewalldEnforcer
 
-            return FirewalldBouncer(cfg)
+            return FirewalldEnforcer(cfg)
 
-        register_bouncer("firewalld", _build_firewalld)
+        register_enforcer("firewalld", _build_firewalld)
 
-    if "nftables" not in BOUNCER_REGISTRY:
-        def _build_nftables(cfg: BouncerConfig) -> BaseBouncer:
-            from .nftables import NftablesBouncer
+    if "nftables" not in ENFORCER_REGISTRY:
+        def _build_nftables(cfg: EnforcerConfig) -> BaseEnforcer:
+            from .nftables import NftablesEnforcer
 
-            return NftablesBouncer(cfg)
+            return NftablesEnforcer(cfg)
 
-        register_bouncer("nftables", _build_nftables)
+        register_enforcer("nftables", _build_nftables)
 
-    if not _BOUNCER_ENTRY_POINTS_LOADED:
-        _BOUNCER_ENTRY_POINTS_LOADED = True
+    if not _ENFORCER_ENTRY_POINTS_LOADED:
+        _ENFORCER_ENTRY_POINTS_LOADED = True
         try:
-            for ep in entry_points(group="fairway_agent.bouncers"):
+            for ep in entry_points(group="fairway_agent.enforcers"):
                 try:
                     factory = ep.load()
                     if callable(factory):
-                        register_bouncer(ep.name, factory)
+                        register_enforcer(ep.name, factory)
                 except Exception as exc:
-                    log.warning("Failed to load bouncer plugin %r: %s", ep.name, exc)
+                    log.warning("Failed to load enforcer plugin %r: %s", ep.name, exc)
         except Exception:
             pass
 
 
-def list_bouncer_backends() -> list[str]:
-    _ensure_builtin_bouncers()
-    return sorted(BOUNCER_REGISTRY.keys())
+def list_enforcer_backends() -> list[str]:
+    _ensure_builtin_enforcers()
+    return sorted(ENFORCER_REGISTRY.keys())
 
 
-def create_bouncer(cfg: BouncerConfig) -> BaseBouncer:
-    """Instantiate configured bouncer backend from registry (supports entry_points plugins)."""
-    _ensure_builtin_bouncers()
+def create_enforcer(cfg: EnforcerConfig) -> BaseEnforcer:
+    """Instantiate configured enforcer backend from registry (supports entry_points plugins)."""
+    _ensure_builtin_enforcers()
     key = (cfg.backend or "firewalld").strip().lower()
-    factory = BOUNCER_REGISTRY.get(key)
+    factory = ENFORCER_REGISTRY.get(key)
     if factory is None:
         raise ValueError(
-            f"Unsupported bouncer backend: {cfg.backend!r} (available: {sorted(BOUNCER_REGISTRY.keys())})"
+            f"Unsupported enforcer backend: {cfg.backend!r} (available: {sorted(ENFORCER_REGISTRY.keys())})"
         )
     return factory(cfg)

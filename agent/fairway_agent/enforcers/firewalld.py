@@ -1,4 +1,4 @@
-"""Direct firewalld D-Bus bouncer using RHEL 10 / Fedora system python3-firewall."""
+"""Direct firewalld D-Bus enforcer using RHEL 10 / Fedora system python3-firewall."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from ..config import BouncerConfig
-from . import BaseBouncer
+from ..config import EnforcerConfig
+from . import BaseEnforcer
 
-log = logging.getLogger("fairway_agent.bouncer.firewalld")
+log = logging.getLogger("fairway_agent.enforcer.firewalld")
 
 
-class FirewalldBouncerError(RuntimeError):
+class FirewalldEnforcerError(RuntimeError):
     """Raised when firewalld D-Bus operations fail."""
 
 
@@ -21,9 +21,9 @@ def _default_firewall_imports() -> tuple[Any, Any]:
     try:
         from firewall.client import FirewallClient, FirewallClientIPSetSettings
     except ImportError as exc:
-        raise FirewalldBouncerError(
+        raise FirewalldEnforcerError(
             "python3-firewall is not installed; install the system `python3-firewall` package "
-            "or set `[bouncer] backend = \"noop\"` for dry-run testing"
+            "or set `[enforcer] backend = \"noop\"` for dry-run testing"
         ) from exc
     return FirewallClient, FirewallClientIPSetSettings
 
@@ -36,7 +36,7 @@ def _default_glib_import() -> Any | None:
     return GLib
 
 
-class FirewalldBouncer(BaseBouncer):
+class FirewalldEnforcer(BaseEnforcer):
     """Enforces blocked IPv4/IPv6 sets via firewalld D-Bus (`drop` zone + `hash:net` ipsets).
 
     - Uses `FirewallClient` directly over D-Bus (authorized for the unprivileged `fairway`
@@ -50,7 +50,7 @@ class FirewalldBouncer(BaseBouncer):
 
     def __init__(
         self,
-        cfg: BouncerConfig,
+        cfg: EnforcerConfig,
         *,
         client_factory: Callable[[], Any] | None = None,
         ipset_settings_factory: Callable[[], Any] | None = None,
@@ -227,7 +227,7 @@ class FirewalldBouncer(BaseBouncer):
             )
 
     def flush(self) -> None:
-        """Cleanly remove Fairway zone sources and permanent ipsets (used on uninstall / flush-bouncer)."""
+        """Cleanly remove Fairway zone sources and permanent ipsets (used on uninstall / flush-enforcer)."""
         with self._lock:
             fw = self._get_client()
             fw_cfg = fw.config()

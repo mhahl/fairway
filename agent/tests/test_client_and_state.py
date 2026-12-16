@@ -128,7 +128,7 @@ def test_central_client_enroll_sync_304_config_events_and_errors():
         enroll_res = client.enroll(
             node_name="ssh-01",
             enroll_token="enr_demo",
-            capabilities={"collectors": ["sshd"], "bouncer": "firewalld"},
+            capabilities={"collectors": ["sshd"], "enforcer": "firewalld"},
         )
         assert enroll_res["api_key"] == "sk_host_abc"
         assert received["enroll"][0]["engine_type"] == "host"

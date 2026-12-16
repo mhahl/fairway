@@ -8,7 +8,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from fairway_agent.bouncers.noop import NoopBouncer
+from fairway_agent.enforcers.noop import NoopEnforcer
 from fairway_agent.config import parse_config_dict
 from fairway_agent.daemon import FairwayAgentDaemon
 from fairway_agent.state import StateStore
@@ -98,21 +98,21 @@ def test_daemon_sync_events_and_central_overrides(tmp_path: Path):
                     "dry_run": False,
                 },
                 "collectors": {"sshd": {"enabled": False}},
-                "bouncer": {
+                "enforcer": {
                     "backend": "noop",
                     "enforce_blocklists": True,
                     "local_allowlist": ["10.99.0.0/16"],
                 },
             }
         )
-        bouncer = NoopBouncer(cfg.bouncer)
+        enforcer = NoopEnforcer(cfg.enforcer)
         store = StateStore(cfg.node.state_dir)
-        daemon = FairwayAgentDaemon(cfg, store=store, bouncer=bouncer, collectors=[])
-        bouncer.setup()
+        daemon = FairwayAgentDaemon(cfg, store=store, enforcer=enforcer, collectors=[])
+        enforcer.setup()
 
         # 1. Initial sync enrolls and applies full host profile (blocklists + decisions)
         daemon.sync_once()
-        assert bouncer.last_v4 == ["198.51.100.77", "203.0.113.5"]
+        assert enforcer.last_v4 == ["198.51.100.77", "203.0.113.5"]
         assert store.load_credentials() is not None
         assert store.load_snapshot() is not None
 
@@ -121,7 +121,7 @@ def test_daemon_sync_events_and_central_overrides(tmp_path: Path):
         srv_state["remote_config"] = {"enforce_blocklists": False}
         daemon.sync_once()
         assert daemon.effective_enforce_blocklists is False
-        assert bouncer.last_v4 == ["203.0.113.5"]
+        assert enforcer.last_v4 == ["203.0.113.5"]
         assert any("include_blocklists=0" in p for p in srv_state["sync_requests"])
 
         # 3. Central overrides dry_run=true -> immediately clears runtime sets!
@@ -129,8 +129,8 @@ def test_daemon_sync_events_and_central_overrides(tmp_path: Path):
         srv_state["remote_config"] = {"enforce_blocklists": False, "dry_run": True}
         daemon.sync_once()
         assert daemon.effective_dry_run is True
-        assert bouncer.cleared is True
-        assert bouncer.last_v4 == []
+        assert enforcer.cleared is True
+        assert enforcer.last_v4 == []
 
         # 4. SSH events still flush even while dry_run=true
         daemon.enqueue_event(
@@ -153,10 +153,10 @@ def test_daemon_sync_events_and_central_overrides(tmp_path: Path):
 
         # 5. Fail-open restart: fresh daemon loads state.json.gz before any network sync
         srv_state["remote_config"] = {}
-        bouncer2 = NoopBouncer(cfg.bouncer)
-        daemon2 = FairwayAgentDaemon(cfg, store=store, bouncer=bouncer2, collectors=[])
+        enforcer2 = NoopEnforcer(cfg.enforcer)
+        daemon2 = FairwayAgentDaemon(cfg, store=store, enforcer=enforcer2, collectors=[])
         daemon2._load_startup_state()
-        assert bouncer2.last_v4 == ["203.0.113.5"]
+        assert enforcer2.last_v4 == ["203.0.113.5"]
     finally:
         srv.shutdown()
         srv.server_close()

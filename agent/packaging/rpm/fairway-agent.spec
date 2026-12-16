@@ -3,7 +3,7 @@
 Name:           %{pkg_name}
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
 Release:        %{?pkg_release}%{!?pkg_release:1}%{?dist}
-Summary:        Fairway Linux host security engine (telemetry & firewalld/nftables bouncer)
+Summary:        Fairway Linux host security engine (telemetry & firewalld/nftables enforcer)
 
 License:        Apache-2.0
 URL:            https://github.com/fairway/fairway
@@ -29,7 +29,7 @@ Fairway Host Security Engine (fairway-agent) streams OpenSSH and declarative
 regex-log security telemetry from journald or log files to Fairway Central and
 enforces cross-engine IP/CIDR decisions via firewalld D-Bus ipsets or native
 atomic nftables sets as an unprivileged service user. Supports hybrid,
-bouncer-only, and sensor-only roles.
+enforcer-only, and sensor-only roles.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -90,7 +90,7 @@ exit 0
 %systemd_preun fairway-agent.service
 # On full package removal ($1 == 0), clean up Fairway firewalld ipsets & zone bindings.
 if [ "$1" -eq 0 ] && [ -x %{_bindir}/fairway-agent ] && [ -f %{_sysconfdir}/fairway/config.toml ]; then
-    %{_bindir}/fairway-agent flush-bouncer --config %{_sysconfdir}/fairway/config.toml >/dev/null 2>&1 || :
+    %{_bindir}/fairway-agent flush-enforcer --config %{_sysconfdir}/fairway/config.toml >/dev/null 2>&1 || :
 fi
 
 %postun

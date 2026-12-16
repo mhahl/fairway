@@ -1,4 +1,4 @@
-"""Tests for fairway-agent CLI subcommands (init, check-config, test-log, flush-bouncer)."""
+"""Tests for fairway-agent CLI subcommands (init, check-config, test-log, flush-enforcer)."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def test_cli_init_check_config_and_flush_noop(tmp_path: Path, capsys):
     assert "127.0.0.0/8" in out["local_allowlist"]
     assert out["has_enroll_token"] is True
 
-    rc_flush = main(["flush-bouncer", "--config", str(cfg_path)])
+    rc_flush = main(["flush-enforcer", "--config", str(cfg_path)])
     assert rc_flush == 0
 
 

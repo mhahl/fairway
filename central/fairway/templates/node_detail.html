@@ -33,8 +33,8 @@
   <span class="badge badge-sm badge-ghost text-base-content/65">Revoked</span>
 {% endif %}
 
-{% if node.role == 'bouncer' %}
-  <span class="badge badge-xs badge-soft badge-secondary font-mono">Bouncer</span>
+{% if node.role == 'enforcer' %}
+  <span class="badge badge-xs badge-soft badge-secondary font-mono">Enforcer</span>
 {% elif node.role == 'sensor' %}
   <span class="badge badge-xs badge-soft badge-info font-mono">Sensor</span>
 {% endif %}
@@ -42,7 +42,7 @@
 {% if node.sync_state == 'sensor' %}
   <span class="badge badge-xs badge-ghost font-mono">Collector only</span>
 {% elif node.sync_state == 'streaming' %}
-  <span class="badge badge-xs badge-soft badge-success font-mono" title="Bouncer delta stream cursor {{ node.synced_etag }}">Stream: {{ node.synced_etag|replace('stream:', '#') }}</span>
+  <span class="badge badge-xs badge-soft badge-success font-mono" title="Enforcer delta stream cursor {{ node.synced_etag }}">Stream: {{ node.synced_etag|replace('stream:', '#') }}</span>
 {% elif node.sync_state == 'synced' %}
   <span class="badge badge-xs badge-soft badge-success font-mono" title="Fleet ETag: {{ fleet_etag }}">Rules: synced</span>
 {% elif node.sync_state == 'lagging' %}
@@ -342,7 +342,7 @@
                 {% if node.engine_type == 'caddy' %}
                 caddy {{ node.caddy_version or '?' }} · fairway {{ node.plugin_version or '?' }}
                 {% elif node.engine_type in ('host', 'firewalld', 'nftables', 'sensor') %}
-                fairway-agent{% if node.plugin_version %} {{ node.plugin_version }}{% endif %} · {{ node.role }}{% if node.can_enforce %} · {{ (node.capabilities.bouncer if node.capabilities and node.capabilities.bouncer else node.engine_type) }}{% endif %}
+                fairway-agent{% if node.plugin_version %} {{ node.plugin_version }}{% endif %} · {{ node.role }}{% if node.can_enforce %} · {{ (node.capabilities.enforcer if node.capabilities and node.capabilities.enforcer else node.engine_type) }}{% endif %}
                 {% else %}
                 {{ node.engine_type }} · {{ node.role }}{% if node.plugin_version %} {{ node.plugin_version }}{% endif %}
                 {% endif %}
@@ -379,9 +379,9 @@
       <section class="min-w-0 rounded-box border border-base-300 bg-base-100 overflow-hidden flex flex-col">
         <div class="sg-box-bar flex items-center justify-between px-5 py-3.5 border-b border-base-300">
           <h2 class="sg-heading text-sm font-bold">
-            {% if node.role == 'bouncer' %}Bouncer enforcement &amp; sync
+            {% if node.role == 'enforcer' %}Firewall enforcement &amp; sync
             {% elif node.role == 'sensor' %}Telemetry collectors
-            {% elif node.has_host_cap %}Collectors &amp; firewall bouncer
+            {% elif node.has_host_cap %}Collectors &amp; firewall enforcer
             {% else %}Top targeted hosts (24h){% endif %}
           </h2>
           <a href="{{ url_for('ui.logs', node=node.name) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
@@ -389,10 +389,10 @@
             {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
           </a>
         </div>
-        {% if node.role == 'bouncer' %}
+        {% if node.role == 'enforcer' %}
         <div class="p-5 space-y-3 text-xs">
           <div class="flex flex-wrap gap-1.5">
-            <span class="badge badge-sm badge-soft badge-secondary font-mono">role:bouncer</span>
+            <span class="badge badge-sm badge-soft badge-secondary font-mono">role:enforcer</span>
             <span class="badge badge-sm badge-soft badge-info font-mono">type:{{ node.engine_type }}</span>
             <span class="badge badge-sm badge-ghost font-mono">surface:{{ node.surface }}</span>
             <span class="badge badge-sm badge-ghost font-mono">sync:{{ node.sync_mode }}</span>
@@ -400,7 +400,7 @@
           </div>
           {% if node.sync_mode == 'stream' %}
           <p class="text-base-content/65">
-            Polls active decisions via <code class="font-mono">GET /api/v1/bouncer/decisions</code> using cursor-based deltas. Respects this bouncer's surface (<code class="font-mono">{{ node.surface }}</code>), assigned engine tags, and Central allowlists.
+            Polls active decisions via <code class="font-mono">GET /api/v1/enforcer/decisions</code> using cursor-based deltas. Respects this enforcer's surface (<code class="font-mono">{{ node.surface }}</code>), assigned engine tags, and Central allowlists.
           </p>
           {% else %}
           <p class="text-base-content/65">
@@ -421,17 +421,17 @@
           </p>
         </div>
         {% elif node.has_host_cap %}
-        {% set bouncer_backend = node.capabilities.bouncer if node.capabilities and node.capabilities.bouncer else 'firewalld' %}
+        {% set enforcer_backend = node.capabilities.enforcer if node.capabilities and node.capabilities.enforcer else 'firewalld' %}
         <div class="p-5 space-y-3 text-xs">
           <div class="flex flex-wrap gap-1.5">
             {% for col in (node.capabilities.collectors if node.capabilities and node.capabilities.collectors else ['sshd']) %}
             <span class="badge badge-sm badge-soft badge-accent font-mono">collector:{{ col }}</span>
             {% endfor %}
-            <span class="badge badge-sm badge-soft badge-info font-mono">bouncer:{{ bouncer_backend }}</span>
+            <span class="badge badge-sm badge-soft badge-info font-mono">enforcer:{{ enforcer_backend }}</span>
             <span class="badge badge-sm badge-ghost font-mono">blocklists:{{ 'ON' if node.enforce_blocklists else 'Decisions only' }}</span>
           </div>
           <p class="text-base-content/65">
-            Host firewall bans are synced atomically via <code class="font-mono">{{ bouncer_backend }}</code>. Local anti-lockout CIDRs in <code class="font-mono">/etc/fairway/config.toml</code> always take precedence and cannot be overridden remotely.
+            Host firewall bans are synced atomically via <code class="font-mono">{{ enforcer_backend }}</code>. Local anti-lockout CIDRs in <code class="font-mono">/etc/fairway/config.toml</code> always take precedence and cannot be overridden remotely.
           </p>
         </div>
         {% elif top_hosts %}

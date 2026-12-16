@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-VALID_NODE_ROLES = ("hybrid", "bouncer", "sensor")
+VALID_NODE_ROLES = ("hybrid", "enforcer", "sensor")
 VALID_SURFACES = ("http", "host")
 VALID_SYNC_MODES = ("snapshot", "stream", "none")
 
@@ -75,8 +75,8 @@ def normalize_node_role(raw: Any, *, engine_type: str = "caddy") -> str:
     if s in VALID_NODE_ROLES:
         return s
     et = str(engine_type or "caddy").strip().lower()
-    if et == "bouncer":
-        return "bouncer"
+    if et == "enforcer":
+        return "enforcer"
     if et == "sensor":
         return "sensor"
     return "hybrid"
@@ -143,9 +143,9 @@ def sanitize_capabilities_input(
     if raw_sync_mode in VALID_SYNC_MODES:
         out["sync_mode"] = raw_sync_mode
 
-    bouncer = str(src.get("bouncer") or "").strip().lower()[:32]
-    if bouncer and ENGINE_TYPE_RE.match(bouncer):
-        out["bouncer"] = bouncer
+    enforcer = str(src.get("enforcer") or "").strip().lower()[:32]
+    if enforcer and ENGINE_TYPE_RE.match(enforcer):
+        out["enforcer"] = enforcer
 
     if "enforce_blocklists" in src and isinstance(src["enforce_blocklists"], bool):
         out["enforce_blocklists"] = src["enforce_blocklists"]
@@ -168,7 +168,7 @@ def sanitize_capabilities_input(
     if eff_role == "sensor":
         out["enforces"] = []
         out["sync_mode"] = "none"
-    elif eff_role == "bouncer":
+    elif eff_role == "enforcer":
         out["collects"] = []
         out.pop("collectors", None)
 
@@ -208,7 +208,7 @@ def resolve_node_capabilities(
         enforces = ["ban"]
 
     # 3. Collects
-    if eff_role == "bouncer":
+    if eff_role == "enforcer":
         collects: list[str] = []
     elif isinstance(caps.get("collects"), list) and caps["collects"]:
         collects = [
@@ -232,14 +232,14 @@ def resolve_node_capabilities(
     elif sync_mode not in VALID_SYNC_MODES:
         sync_mode = "snapshot"
 
-    bouncer = str(caps.get("bouncer") or "").strip().lower()
-    if not bouncer and eff_role != "sensor":
+    enforcer = str(caps.get("enforcer") or "").strip().lower()
+    if not enforcer and eff_role != "sensor":
         if et == "caddy":
-            bouncer = "caddy"
+            enforcer = "caddy"
         elif et == "host":
-            bouncer = "firewalld"
-        elif et != "bouncer":
-            bouncer = et
+            enforcer = "firewalld"
+        elif et != "enforcer":
+            enforcer = et
 
     enforce_blocklists = bool(caps.get("enforce_blocklists", True)) if eff_role != "sensor" else False
 
@@ -251,13 +251,13 @@ def resolve_node_capabilities(
         "collectors": list(caps.get("collectors") or []),
         "enforces": sorted(set(enforces)),
         "sync_mode": sync_mode,
-        "bouncer": bouncer,
+        "enforcer": enforcer,
         "enforce_blocklists": enforce_blocklists,
         "os": str(caps.get("os") or ""),
         "has_http_cap": surface == "http" and "url_rules" in enforces,
-        "has_host_cap": surface == "host" or (eff_role == "bouncer" and "url_rules" not in enforces),
+        "has_host_cap": surface == "host" or (eff_role == "enforcer" and "url_rules" not in enforces),
         "can_collect": eff_role in ("hybrid", "sensor"),
-        "can_enforce": eff_role in ("hybrid", "bouncer") and bool(enforces),
+        "can_enforce": eff_role in ("hybrid", "enforcer") and bool(enforces),
         "uses_full_snapshot": eff_role != "sensor" and "url_rules" in enforces,
     }
 
@@ -271,9 +271,9 @@ def capability_chips(resolved: dict[str, Any]) -> list[str]:
     if "pow" in (resolved.get("enforces") or []) or "challenge" in (resolved.get("enforces") or []):
         if "pow" not in chips:
             chips.append("pow")
-    bouncer = resolved.get("bouncer") or ""
-    if bouncer and bouncer not in ("caddy", "noop") and bouncer not in chips:
-        chips.append(bouncer)
+    enforcer = resolved.get("enforcer") or ""
+    if enforcer and enforcer not in ("caddy", "noop") and enforcer not in chips:
+        chips.append(enforcer)
     if resolved.get("sync_mode") == "stream" and "stream" not in chips:
         chips.append("stream")
     if not chips:

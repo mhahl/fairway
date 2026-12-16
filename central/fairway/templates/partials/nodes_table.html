@@ -107,8 +107,8 @@
             <td>
               <div class="flex flex-wrap items-center gap-1.5">
                 <a href="{{ detail_url }}" @click.stop class="font-mono text-xs font-semibold text-base-content hover:text-primary hover:underline transition-colors">{{ n.name }}</a>
-                {% if n.role == 'bouncer' %}
-                <span class="badge badge-xs badge-soft badge-secondary font-mono">Bouncer</span>
+                {% if n.role == 'enforcer' %}
+                <span class="badge badge-xs badge-soft badge-secondary font-mono">Enforcer</span>
                 {% elif n.role == 'sensor' %}
                 <span class="badge badge-xs badge-soft badge-info font-mono">Sensor</span>
                 {% endif %}
@@ -134,7 +134,7 @@
                   {% elif n.engine_type in ('host', 'firewalld', 'nftables', 'sensor') %}
                   fairway-agent{% if n.plugin_version %} {{ n.plugin_version }}{% endif %}
                   {% else %}
-                  {{ n.engine_type }}{% if n.plugin_version %} {{ n.plugin_version }}{% endif %} · {{ n.sync_mode if n.role == 'bouncer' else n.role }}
+                  {{ n.engine_type }}{% if n.plugin_version %} {{ n.plugin_version }}{% endif %} · {{ n.sync_mode if n.role == 'enforcer' else n.role }}
                   {% endif %}
                 </span>
               </div>
@@ -146,7 +146,7 @@
                   Collector only
                 </span>
               {% elif n.sync_state == 'streaming' %}
-                <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums" title="Bouncer delta stream cursor {{ n.synced_etag }}">
+                <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums" title="Enforcer delta stream cursor {{ n.synced_etag }}">
                   Stream · {{ n.synced_etag|replace('stream:', '#') }}
                 </span>
               {% elif n.sync_state == 'synced' %}

@@ -1,4 +1,4 @@
-"""Atomic nftables host firewall bouncer using stdin `nft -f -` transactions (zero third-party deps)."""
+"""Atomic nftables host firewall enforcer using stdin `nft -f -` transactions (zero third-party deps)."""
 
 from __future__ import annotations
 
@@ -6,20 +6,20 @@ import logging
 import subprocess
 from typing import Callable
 
-from ..config import BouncerConfig
-from . import BaseBouncer
+from ..config import EnforcerConfig
+from . import BaseEnforcer
 
-log = logging.getLogger("fairway_agent.bouncer.nftables")
+log = logging.getLogger("fairway_agent.enforcer.nftables")
 
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
-class NftablesBouncer(BaseBouncer):
+class NftablesEnforcer(BaseEnforcer):
     """Manages an isolated `table inet <table_name>` with interval sets for IPv4 & IPv6 drops."""
 
     name = "nftables"
 
-    def __init__(self, cfg: BouncerConfig, *, runner: CommandRunner | None = None):
+    def __init__(self, cfg: EnforcerConfig, *, runner: CommandRunner | None = None):
         self.cfg = cfg
         self._run: CommandRunner = runner or subprocess.run
         self._table = cfg.nft_table or "fairway"
@@ -60,7 +60,7 @@ class NftablesBouncer(BaseBouncer):
     def setup(self) -> None:
         self._exec_nft(self._base_table_script())
         log.info(
-            "nftables bouncer initialized (table=inet %s, chain=%s, sets=%s/%s)",
+            "nftables enforcer initialized (table=inet %s, chain=%s, sets=%s/%s)",
             self._table,
             self._chain,
             self._set_v4,

@@ -207,7 +207,7 @@ def _query_nodes():
     all_nodes: list[dict[str, Any]] = []
     counts = {"online": 0, "stale": 0, "offline": 0, "pending": 0, "revoked": 0}
     engine_counts = {"all": 0, "caddy": 0, "host": 0}
-    role_counts = {"all": 0, "hybrid": 0, "bouncer": 0, "sensor": 0}
+    role_counts = {"all": 0, "hybrid": 0, "enforcer": 0, "sensor": 0}
     tag_counts: dict[str, int] = {}
     active_total = 0
     synced_active = 0
@@ -322,21 +322,21 @@ def nodes():
         "nodes.html",
         page="nodes",
         page_title="Security engines",
-        page_subtitle="Connected Caddy HTTP edges and Linux fairway-agent hosts (hybrid, firewall bouncer, or log sensor).",
+        page_subtitle="Connected Caddy HTTP edges and Linux fairway-agent hosts (hybrid, firewall enforcer, or log sensor).",
         **data,
     )
 
 
-@ui_bp.post("/nodes/bouncers")
-def create_bouncer_ui():
-    """Mint a one-time Bearer API key for a Linux firewall bouncer (nftables/firewalld) from the Enroll modal."""
+@ui_bp.post("/nodes/enforcers")
+def create_enforcer_ui():
+    """Mint a one-time Bearer API key for a Linux firewall enforcer (nftables/firewalld) from the Enroll modal."""
     name = (request.form.get("name") or "").strip()
     if not NODE_NAME_RE.match(name):
         return (
             render_template(
-                "partials/bouncer_created.html",
-                error="Bouncer name must be 1–64 characters: letters, digits, ., _, or -.",
-                bouncer=None,
+                "partials/enforcer_created.html",
+                error="Enforcer name must be 1–64 characters: letters, digits, ., _, or -.",
+                enforcer=None,
             ),
             400,
         )
@@ -344,9 +344,9 @@ def create_bouncer_ui():
     if engine_type not in ("nftables", "firewalld"):
         return (
             render_template(
-                "partials/bouncer_created.html",
-                error="Supported firewall bouncer backends are 'nftables' and 'firewalld'.",
-                bouncer=None,
+                "partials/enforcer_created.html",
+                error="Supported firewall enforcer backends are 'nftables' and 'firewalld'.",
+                enforcer=None,
             ),
             400,
         )
@@ -371,9 +371,9 @@ def create_bouncer_ui():
             except ValueError:
                 return (
                     render_template(
-                        "partials/bouncer_created.html",
+                        "partials/enforcer_created.html",
                         error=f"Invalid local anti-lockout IP/CIDR: {tok}",
-                        bouncer=None,
+                        enforcer=None,
                     ),
                     400,
                 )
@@ -381,7 +381,7 @@ def create_bouncer_ui():
         tags = list(normalize_tags(request.form.get("tags") or "", strict=True))
     except ValueError as exc:
         return (
-            render_template("partials/bouncer_created.html", error=str(exc), bouncer=None),
+            render_template("partials/enforcer_created.html", error=str(exc), enforcer=None),
             400,
         )
 
@@ -390,11 +390,11 @@ def create_bouncer_ui():
             "surface": surface,
             "enforces": ["ban"],
             "sync_mode": sync_mode,
-            "bouncer": engine_type,
+            "enforcer": engine_type,
             "enforce_blocklists": enforce_blocklists,
         },
         engine_type=engine_type,
-        role="bouncer",
+        role="enforcer",
     )
 
     node_id = "nd_" + secrets.token_hex(12)
@@ -411,7 +411,7 @@ def create_bouncer_ui():
                     name=name,
                     api_key_hash=api_key_hash,
                     status="active",
-                    role="bouncer",
+                    role="enforcer",
                     engine_type=engine_type,
                     capabilities_json=json.dumps(caps, sort_keys=True, separators=(",", ":")),
                     tags_json=json.dumps(tags),
@@ -423,18 +423,18 @@ def create_bouncer_ui():
     except IntegrityError:
         return (
             render_template(
-                "partials/bouncer_created.html",
+                "partials/enforcer_created.html",
                 error=f"An engine named '{name}' already exists. Choose a unique name or rotate its key from Engine details.",
-                bouncer=None,
+                enforcer=None,
             ),
             409,
         )
 
     resp = make_response(
         render_template(
-            "partials/bouncer_created.html",
+            "partials/enforcer_created.html",
             error="",
-            bouncer={
+            enforcer={
                 "id": node_id,
                 "name": name,
                 "engine_type": engine_type,
@@ -450,7 +450,7 @@ def create_bouncer_ui():
     resp.headers["HX-Trigger"] = json.dumps(
         {
             "fairwayToast": {
-                "message": f"Provisioned {engine_type} firewall bouncer '{name}'",
+                "message": f"Provisioned {engine_type} firewall enforcer '{name}'",
                 "level": "success",
             },
             "refreshNodes": True,

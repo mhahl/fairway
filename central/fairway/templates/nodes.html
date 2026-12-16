@@ -150,7 +150,7 @@
     >
       <option value="all">All roles ({{ role_counts.all if role_counts is defined else total_nodes }})</option>
       <option value="hybrid">Hybrid ({{ role_counts.hybrid if role_counts is defined else 0 }})</option>
-      <option value="bouncer">Bouncers ({{ role_counts.bouncer if role_counts is defined else 0 }})</option>
+      <option value="enforcer">Enforcers ({{ role_counts.enforcer if role_counts is defined else 0 }})</option>
       <option value="sensor">Sensors ({{ role_counts.sensor if role_counts is defined else 0 }})</option>
     </select>
     <div class="flex items-center gap-2 text-xs">
@@ -265,7 +265,7 @@
               {{ 'Auto-approve ON' if auto_approve else 'Manual approval required' }}
             </span>
           </div>
-          <p class="text-xs text-base-content/65 mt-0.5">Enroll a Caddy HTTP edge proxy (<code class="font-mono">fairway-caddy</code>) or a Linux host engine (<code class="font-mono">fairway-agent</code>: hybrid, firewall bouncer, or log sensor).</p>
+          <p class="text-xs text-base-content/65 mt-0.5">Enroll a Caddy HTTP edge proxy (<code class="font-mono">fairway-caddy</code>) or a Linux host engine (<code class="font-mono">fairway-agent</code>: hybrid, firewall enforcer, or log sensor).</p>
         </div>
         <button type="button" @click="enrollModal = false" aria-label="Close enrollment modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
       </div>
@@ -302,11 +302,11 @@
               <select
                 id="enroll-host-role"
                 x-model="hostRole"
-                @change="if (hostRole !== 'bouncer') hostAuthMode = 'enroll_token'"
+                @change="if (hostRole !== 'enforcer') hostAuthMode = 'enroll_token'"
                 class="select select-sm w-full bg-base-100 border-base-300"
               >
                 <option value="hybrid">Hybrid (collect logs + block)</option>
-                <option value="bouncer">Bouncer only (firewall)</option>
+                <option value="enforcer">Enforcer only (firewall)</option>
                 <option value="sensor">Sensor only (logs only)</option>
               </select>
             </fieldset>
@@ -321,7 +321,7 @@
 
           <div class="rounded-box bg-base-200 border border-base-300 px-3 py-2 text-xs text-base-content/75">
             <span x-show="hostRole === 'hybrid'"><strong>Hybrid:</strong> collects local SSH/service logs and enforces Central bans &amp; blocklists via <code class="font-mono" x-text="hostBackend"></code>.</span>
-            <span x-show="hostRole === 'bouncer'" x-cloak><strong>Bouncer only:</strong> enforces Central bans &amp; blocklists via <code class="font-mono" x-text="hostBackend"></code> without reading or uploading local logs.</span>
+            <span x-show="hostRole === 'enforcer'" x-cloak><strong>Enforcer only:</strong> enforces Central bans &amp; blocklists via <code class="font-mono" x-text="hostBackend"></code> without reading or uploading local logs.</span>
             <span x-show="hostRole === 'sensor'" x-cloak><strong>Sensor only:</strong> streams local SSH/service logs to Central for behavioral detection without touching the local firewall.</span>
           </div>
 
@@ -343,10 +343,10 @@
             </fieldset>
           </div>
 
-          <!-- Authentication switcher (Dedicated one-time API key scoped to Bouncer-only role) -->
-          <div x-show="hostRole === 'bouncer'" x-cloak class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <!-- Authentication switcher (Dedicated one-time API key scoped to Enforcer-only role) -->
+          <div x-show="hostRole === 'enforcer'" x-cloak class="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span class="font-medium text-base-content/80">Authentication</span>
-            <div role="tablist" aria-label="Bouncer authentication method" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+            <div role="tablist" aria-label="Enforcer authentication method" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
               <button
                 type="button"
                 role="tab"
@@ -366,11 +366,11 @@
             </div>
           </div>
 
-          <!-- Dedicated one-time API key provisioning (Bouncer-only) -->
-          <div x-show="hostRole === 'bouncer' && hostAuthMode === 'api_key'" x-cloak class="space-y-3">
+          <!-- Dedicated one-time API key provisioning (Enforcer-only) -->
+          <div x-show="hostRole === 'enforcer' && hostAuthMode === 'api_key'" x-cloak class="space-y-3">
             <form
-              hx-post="{{ url_for('ui.create_bouncer_ui') }}"
-              hx-target="#bouncer-provision-result"
+              hx-post="{{ url_for('ui.create_enforcer_ui') }}"
+              hx-target="#enforcer-provision-result"
               hx-swap="innerHTML"
               hx-disabled-elt="find button[type='submit']"
               class="space-y-3 rounded-box bg-base-200 border border-base-300 p-3.5"
@@ -382,23 +382,23 @@
               <input type="hidden" name="tags" :value="hostTags">
               <input type="hidden" name="local_allowlist" :value="hostLocalAllow">
               <fieldset class="fieldset">
-                <label for="bouncer-desc" class="label text-xs font-medium text-base-content/80">Description (optional)</label>
-                <input id="bouncer-desc" type="text" name="description" maxlength="255" placeholder="e.g. Border gateway firewall bouncer" class="input input-sm w-full bg-base-100 border-base-300">
+                <label for="enforcer-desc" class="label text-xs font-medium text-base-content/80">Description (optional)</label>
+                <input id="enforcer-desc" type="text" name="description" maxlength="255" placeholder="e.g. Border gateway firewall enforcer" class="input input-sm w-full bg-base-100 border-base-300">
               </fieldset>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-base-content/65">Mints a one-time Bearer key locked to enforce-only (<code class="font-mono">POST /events</code> denied).</span>
                 <button type="submit" :disabled="!validNodeName()" class="btn btn-sm btn-primary gap-1.5 shrink-0">
                   <span class="htmx-indicator loading loading-spinner loading-xs"></span>
                   {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }}
-                  <span>Mint bouncer API key</span>
+                  <span>Mint enforcer API key</span>
                 </button>
               </div>
             </form>
-            <div id="bouncer-provision-result"></div>
+            <div id="enforcer-provision-result"></div>
           </div>
 
           <!-- Fleet enroll_token live snippets -->
-          <div x-show="!(hostRole === 'bouncer' && hostAuthMode === 'api_key')" class="space-y-4">
+          <div x-show="!(hostRole === 'enforcer' && hostAuthMode === 'api_key')" class="space-y-4">
             <div class="flex items-center justify-between gap-2">
               <span class="text-base-content/70">Requires Python &ge; 3.12 (zero PyPI deps) + <code class="font-mono" x-text="hostRole === 'sensor' ? 'journald / log file' : hostBackend"></code>. Runs unprivileged as <code class="font-mono">fairway</code>.</span>
               <label class="label cursor-pointer gap-2 py-0 shrink-0">
@@ -661,16 +661,16 @@ function fairwayNodesPage(el) {
       const allowExtra = (this.hostLocalAllow || '').trim()
         ? `,\n  "${this.hostLocalAllow.trim()}"`
         : '';
-      const collectorBlock = role === 'bouncer'
+      const collectorBlock = role === 'enforcer'
         ? ''
         : `\n\n[collectors.sshd]\nenabled = true\nsource = "journald"`;
-      const bouncerBlock = role === 'sensor'
-        ? `\n\n[bouncer]\nenabled = false`
-        : `\n\n[bouncer]\nenabled = true\nbackend = "${backend}"\nenforce_blocklists = ${enfBl ? 'true' : 'false'}\nlocal_allowlist = [\n  "127.0.0.0/8",\n  "::1/128"${allowExtra}\n]`;
+      const enforcerBlock = role === 'sensor'
+        ? `\n\n[enforcer]\nenabled = false`
+        : `\n\n[enforcer]\nenabled = true\nbackend = "${backend}"\nenforce_blocklists = ${enfBl ? 'true' : 'false'}\nlocal_allowlist = [\n  "127.0.0.0/8",\n  "::1/128"${allowExtra}\n]`;
       const nftSection = (role !== 'sensor' && backend === 'nftables')
-        ? `\n\n[bouncer.nftables]\ntable = "fairway"\nchain = "input"\npriority = -10`
+        ? `\n\n[enforcer.nftables]\ntable = "fairway"\nchain = "input"\npriority = -10`
         : '';
-      return `[central]\nurl = "${url}"\nenroll_token = "${tok}"\n\n[node]\nname = "${name}"\nrole = "${role}"${tagsLine}${collectorBlock}${bouncerBlock}${nftSection}`;
+      return `[central]\nurl = "${url}"\nenroll_token = "${tok}"\n\n[node]\nname = "${name}"\nrole = "${role}"${tagsLine}${collectorBlock}${enforcerBlock}${nftSection}`;
     },
     openNodeMenu(evt, btn) {
       var id = btn.dataset.nodeId || '';

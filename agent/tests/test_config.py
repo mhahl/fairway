@@ -15,7 +15,7 @@ def test_parse_valid_https_config_merges_mandatory_loopback():
         {
             "central": {"url": "https://fairway.example.com/"},
             "node": {"name": "bastion-01"},
-            "bouncer": {
+            "enforcer": {
                 "backend": "firewalld",
                 "local_allowlist": ["10.20.0.0/16", "2001:db8::1"],
             },
@@ -23,11 +23,11 @@ def test_parse_valid_https_config_merges_mandatory_loopback():
     )
     assert cfg.central.url == "https://fairway.example.com"
     assert cfg.node.name == "bastion-01"
-    assert cfg.bouncer.enforce_blocklists is True
-    assert "127.0.0.0/8" in cfg.bouncer.local_allowlist
-    assert "::1/128" in cfg.bouncer.local_allowlist
-    assert "10.20.0.0/16" in cfg.bouncer.local_allowlist
-    assert "2001:db8::1/128" in cfg.bouncer.local_allowlist
+    assert cfg.enforcer.enforce_blocklists is True
+    assert "127.0.0.0/8" in cfg.enforcer.local_allowlist
+    assert "::1/128" in cfg.enforcer.local_allowlist
+    assert "10.20.0.0/16" in cfg.enforcer.local_allowlist
+    assert "2001:db8::1/128" in cfg.enforcer.local_allowlist
 
 
 def test_rejects_plain_http_for_public_host_unless_allowed():
@@ -63,14 +63,14 @@ def test_rejects_unsafe_ipset_and_zone_names():
         parse_config_dict(
             {
                 "central": {"url": "https://fairway.example.com"},
-                "bouncer": {"ipset_v4": "bad;rm -rf /"},
+                "enforcer": {"ipset_v4": "bad;rm -rf /"},
             }
         )
     with pytest.raises(ConfigError, match="distinct"):
         parse_config_dict(
             {
                 "central": {"url": "https://fairway.example.com"},
-                "bouncer": {"ipset_v4": "same_set", "ipset_v6": "same_set"},
+                "enforcer": {"ipset_v4": "same_set", "ipset_v6": "same_set"},
             }
         )
 
@@ -108,10 +108,10 @@ def test_enroll_token_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_load_example_config_is_valid():
     example = Path(__file__).resolve().parents[1] / "config.example.toml"
     cfg = load_config(example)
-    assert cfg.bouncer.backend == "firewalld"
-    assert cfg.bouncer.zone == "drop"
-    assert cfg.bouncer.ipset_v4 == "fairway_v4"
-    assert cfg.bouncer.ipset_v6 == "fairway_v6"
+    assert cfg.enforcer.backend == "firewalld"
+    assert cfg.enforcer.zone == "drop"
+    assert cfg.enforcer.ipset_v4 == "fairway_v4"
+    assert cfg.enforcer.ipset_v6 == "fairway_v6"
     assert cfg.sshd.source == "journald"
     assert "sshd-session" in cfg.sshd.identifiers
     assert cfg.node.tags == []

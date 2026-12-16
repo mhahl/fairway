@@ -21,7 +21,7 @@ MAX_NODE_TAGS = 16
 MANDATORY_LOOPBACK_ALLOWLIST = ("127.0.0.0/8", "::1/128")
 PRIVATE_HOST_SUFFIXES = (".svc", ".svc.cluster.local", ".local", ".internal")
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
-VALID_ROLES = {"hybrid", "bouncer", "sensor"}
+VALID_ROLES = {"hybrid", "enforcer", "sensor"}
 VALID_BACKENDS = {"firewalld", "nftables", "noop"}
 VALID_SSHD_SOURCES = {"journald", "file"}
 
@@ -98,7 +98,7 @@ class CentralConfig:
         return os.environ.get("FAIRWAY_ENROLL_TOKEN", "").strip()
 
     def resolve_api_key(self) -> str:
-        """Resolve pre-provisioned static bouncer/node API key: inline -> file -> env var."""
+        """Resolve pre-provisioned static enforcer/node API key: inline -> file -> env var."""
         if self.api_key.strip():
             return self.api_key.strip()
         if self.api_key_file.strip():
@@ -154,7 +154,7 @@ class SSHDCollectorConfig:
 
 
 @dataclass(slots=True)
-class BouncerConfig:
+class EnforcerConfig:
     enabled: bool = True
     backend: str = "firewalld"
     enforce_blocklists: bool = True
@@ -174,7 +174,7 @@ class AgentConfig:
     central: CentralConfig
     node: NodeConfig
     sshd: SSHDCollectorConfig
-    bouncer: BouncerConfig
+    enforcer: EnforcerConfig
     regex_collectors: list[RegexCollectorConfig] = field(default_factory=list)
     config_path: str = DEFAULT_CONFIG_PATH
 
@@ -294,9 +294,9 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
         str(i).strip() for i in (sshd_raw.get("identifiers") or ["sshd", "sshd-session"]) if str(i).strip()
     ]
     ignore_users = [str(u).strip().lower() for u in (sshd_raw.get("ignore_users") or []) if str(u).strip()]
-    sshd_enabled_default = role != "bouncer"
+    sshd_enabled_default = role != "enforcer"
     sshd = SSHDCollectorConfig(
-        enabled=bool(sshd_raw.get("enabled", sshd_enabled_default)) if role != "bouncer" else False,
+        enabled=bool(sshd_raw.get("enabled", sshd_enabled_default)) if role != "enforcer" else False,
         source=sshd_source,
         units=units,
         identifiers=identifiers,
@@ -350,7 +350,7 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
                 name=col_name,
                 engine=c_engine,
                 service=c_service,
-                enabled=bool(col_tbl.get("enabled", True)) and role != "bouncer",
+                enabled=bool(col_tbl.get("enabled", True)) and role != "enforcer",
                 source=c_source,
                 units=[str(u).strip() for u in (col_tbl.get("units") or []) if str(u).strip()],
                 identifiers=[str(i).strip() for i in (col_tbl.get("identifiers") or []) if str(i).strip()],
@@ -360,27 +360,27 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
             )
         )
 
-    b_raw = raw.get("bouncer") or {}
-    if not isinstance(b_raw, dict):
-        raise ConfigError("[bouncer] must be a table")
-    bouncer_enabled = bool(b_raw.get("enabled", role != "sensor")) and role != "sensor"
-    backend = str(b_raw.get("backend") or "firewalld").strip().lower()
+    e_raw = raw.get("enforcer") or {}
+    if not isinstance(e_raw, dict):
+        raise ConfigError("[enforcer] must be a table")
+    enforcer_enabled = bool(e_raw.get("enabled", role != "sensor")) and role != "sensor"
+    backend = str(e_raw.get("backend") or "firewalld").strip().lower()
     if backend not in VALID_BACKENDS:
-        raise ConfigError(f"[bouncer].backend must be one of {sorted(VALID_BACKENDS)}")
-    ipset_v4 = str(b_raw.get("ipset_v4") or "fairway_v4").strip()
-    ipset_v6 = str(b_raw.get("ipset_v6") or "fairway_v6").strip()
-    zone = str(b_raw.get("zone") or "drop").strip()
-    nft_raw = b_raw.get("nftables") if isinstance(b_raw.get("nftables"), dict) else {}
-    nft_table = str(nft_raw.get("table") or b_raw.get("nft_table") or "fairway").strip()
-    nft_chain = str(nft_raw.get("chain") or b_raw.get("nft_chain") or "input").strip()
+        raise ConfigError(f"[enforcer].backend must be one of {sorted(VALID_BACKENDS)}")
+    ipset_v4 = str(e_raw.get("ipset_v4") or "fairway_v4").strip()
+    ipset_v6 = str(e_raw.get("ipset_v6") or "fairway_v6").strip()
+    zone = str(e_raw.get("zone") or "drop").strip()
+    nft_raw = e_raw.get("nftables") if isinstance(e_raw.get("nftables"), dict) else {}
+    nft_table = str(nft_raw.get("table") or e_raw.get("nft_table") or "fairway").strip()
+    nft_chain = str(nft_raw.get("chain") or e_raw.get("nft_chain") or "input").strip()
     nft_priority = _clamp_int(
-        nft_raw.get("priority") if "priority" in nft_raw else b_raw.get("nft_priority"),
-        name="[bouncer.nftables].priority",
+        nft_raw.get("priority") if "priority" in nft_raw else e_raw.get("nft_priority"),
+        name="[enforcer.nftables].priority",
         lo=-300,
         hi=300,
         default=-10,
     )
-    nft_path = str(nft_raw.get("nft_path") or b_raw.get("nft_path") or "nft").strip() or "nft"
+    nft_path = str(nft_raw.get("nft_path") or e_raw.get("nft_path") or "nft").strip() or "nft"
     for field_name, field_val in (
         ("ipset_v4", ipset_v4),
         ("ipset_v6", ipset_v6),
@@ -389,19 +389,19 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
         ("nft_chain", nft_chain),
     ):
         if not SAFE_IDENT_RE.match(field_val):
-            raise ConfigError(f"[bouncer].{field_name} contains invalid characters: {field_val!r}")
+            raise ConfigError(f"[enforcer].{field_name} contains invalid characters: {field_val!r}")
     if ipset_v4 == ipset_v6:
-        raise ConfigError("[bouncer].ipset_v4 and ipset_v6 must be distinct")
+        raise ConfigError("[enforcer].ipset_v4 and ipset_v6 must be distinct")
 
     maxelem = _clamp_int(
-        b_raw.get("maxelem"), name="[bouncer].maxelem", lo=1000, hi=2_000_000, default=500000
+        e_raw.get("maxelem"), name="[enforcer].maxelem", lo=1000, hi=2_000_000, default=500000
     )
 
-    raw_allow = b_raw.get("local_allowlist")
+    raw_allow = e_raw.get("local_allowlist")
     if raw_allow is None:
         raw_allow = []
     if not isinstance(raw_allow, list):
-        raise ConfigError("[bouncer].local_allowlist must be a list of IP/CIDR strings")
+        raise ConfigError("[enforcer].local_allowlist must be a list of IP/CIDR strings")
     allow_seen: set[str] = set()
     normalized_allow: list[str] = []
     for item in [*MANDATORY_LOOPBACK_ALLOWLIST, *[str(x) for x in raw_allow]]:
@@ -410,10 +410,10 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
             allow_seen.add(cidr)
             normalized_allow.append(cidr)
 
-    bouncer = BouncerConfig(
-        enabled=bouncer_enabled,
+    enforcer = EnforcerConfig(
+        enabled=enforcer_enabled,
         backend=backend,
-        enforce_blocklists=bool(b_raw.get("enforce_blocklists", True)),
+        enforce_blocklists=bool(e_raw.get("enforce_blocklists", True)),
         ipset_v4=ipset_v4,
         ipset_v6=ipset_v6,
         zone=zone,
@@ -429,7 +429,7 @@ def parse_config_dict(raw: dict[str, Any], *, config_path: str = DEFAULT_CONFIG_
         central=central,
         node=node,
         sshd=sshd,
-        bouncer=bouncer,
+        enforcer=enforcer,
         regex_collectors=regex_collectors,
         config_path=config_path,
     )

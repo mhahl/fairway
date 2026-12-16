@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fairway-agent"
 version = "0.1.0"
-description = "Fairway Linux host security engine (OpenSSH telemetry & firewalld D-Bus bouncer)"
+description = "Fairway Linux host security engine (telemetry collectors & firewalld/nftables enforcer)"
 readme = "../README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
