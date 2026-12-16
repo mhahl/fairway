@@ -13,11 +13,22 @@ import time
 from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
-from sqlalchemy import case, insert, select, update
+from sqlalchemy import case, func, insert, or_, select, update
 from sqlalchemy.exc import DataError, IntegrityError
 
+from .cache import normalize_tags, normalize_target_selectors, selectors_match_node
 from .db import scalar_max
-from .models import AccessLog, Node
+from .changelog import get_changelog_bounds
+from .engines import (
+    ENGINE_TYPE_RE,
+    SERVICE_NAME_RE,
+    VALID_NODE_ROLES,
+    normalize_node_role,
+    normalize_service_name,
+    resolve_node_capabilities,
+    sanitize_capabilities_input,
+)
+from .models import AccessLog, Decision, DecisionChangelog, Node, SecurityEvent
 from .node_config import (
     compute_config_etag,
     get_fleet_engine_config,
@@ -29,6 +40,12 @@ logger = logging.getLogger(__name__)
 
 NODE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 REF_ID_RE = re.compile(r"^fw-[0-9a-fA-F]{4,16}$")
+EVENT_TYPE_RE = re.compile(r"^[a-z0-9._-]{1,64}$")
+# Legacy aliases retained for backwards compatibility; open regex validation is enforced via engines.py
+VALID_NODE_ENGINE_TYPES = frozenset({"caddy", "host", "bouncer", "sensor"})
+VALID_EVENT_ENGINES = frozenset({"http", "ssh"})
+MAX_EVENT_ATTRIBUTES = 20
+MAX_EVENT_ATTRIBUTES_BYTES = 2048
 MAX_EVENTS_BYTES = 2 * 1024 * 1024  # 2 MB compressed
 MAX_EVENTS_UNCOMPRESSED_BYTES = 16 * 1024 * 1024  # 16 MB uncompressed cap (gzip bomb guard)
 MAX_EVENTS_PER_BATCH = 1000
@@ -496,6 +513,53 @@ def _parse_int_header(name: str, *, max_val: int = MAX_HEARTBEAT_DELTA) -> int:
         return 0
 
 
+def _sanitize_capabilities(
+    raw: Any, *, engine_type: str = "caddy", role: str = "hybrid"
+) -> dict[str, Any]:
+    """Validate and bound optional node capabilities metadata submitted on enrollment."""
+    return sanitize_capabilities_input(raw, engine_type=engine_type, role=role)
+
+
+def _sanitize_event_attributes(raw: Any) -> dict[str, str | int | float | bool]:
+    """Validate and bound structured non-HTTP security event attributes."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str | int | float | bool] = {}
+    for k, v in raw.items():
+        if len(out) >= MAX_EVENT_ATTRIBUTES:
+            break
+        key = str(k or "").strip()[:48]
+        if not key:
+            continue
+        if isinstance(v, (bool, int, float)):
+            out[key] = v
+        elif v is not None:
+            out[key] = str(v)[:256]
+    if out:
+        encoded = json.dumps(out, separators=(",", ":"), sort_keys=True)
+        if len(encoded.encode("utf-8")) > MAX_EVENT_ATTRIBUTES_BYTES:
+            trimmed: dict[str, str | int | float | bool] = {}
+            for k, v in out.items():
+                cand = dict(trimmed)
+                cand[k] = v
+                if len(json.dumps(cand, separators=(",", ":")).encode("utf-8")) > MAX_EVENT_ATTRIBUTES_BYTES:
+                    break
+                trimmed[k] = v
+            return trimmed
+    return out
+
+
+def _parse_bool_arg(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    low = str(raw).strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
 def _authenticate_node():
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
@@ -508,9 +572,16 @@ def _authenticate_node():
     db = _ctx()["db"]
     with db.fairway_session() as session:
         row = session.execute(
-            select(Node.id, Node.name, Node.status, Node.config_json).where(
-                Node.api_key_hash == key_hash
-            )
+            select(
+                Node.id,
+                Node.name,
+                Node.status,
+                Node.role,
+                Node.engine_type,
+                Node.capabilities_json,
+                Node.config_json,
+                Node.tags_json,
+            ).where(Node.api_key_hash == key_hash)
         ).mappings().first()
     if row is None:
         return None, (jsonify({"error": "unauthorized"}), 401)
@@ -538,8 +609,24 @@ def enroll_node():
 
     enroll_token = str(payload.get("enroll_token", ""))
     node_name = str(payload.get("node_name", "")).strip()
+    raw_engine_type = str(payload.get("engine_type") or "caddy").strip().lower()
+    if not ENGINE_TYPE_RE.match(raw_engine_type):
+        return jsonify({"error": "invalid_engine_type"}), 400
+    engine_type = raw_engine_type
+    raw_role = str(payload.get("role") or "").strip().lower()
+    if raw_role and raw_role not in VALID_NODE_ROLES:
+        return jsonify({"error": "invalid_role"}), 400
+    role = normalize_node_role(raw_role, engine_type=engine_type)
     caddy_version = str(payload.get("caddy_version", ""))[:64]
-    plugin_version = str(payload.get("plugin_version", ""))[:64]
+    plugin_version = str(
+        payload.get("plugin_version") or payload.get("engine_version") or ""
+    )[:64]
+    capabilities_json = json.dumps(
+        _sanitize_capabilities(payload.get("capabilities"), engine_type=engine_type, role=role),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    initial_tags_json = json.dumps(list(normalize_tags(payload.get("tags"))))
 
     expected_token = db.get_setting("enroll_token", "")
     if not enroll_token or not expected_token or not hmac.compare_digest(enroll_token, expected_token):
@@ -584,6 +671,11 @@ def enroll_node():
                         node_id = existing.id
                         existing.api_key_hash = api_key_hash
                         existing.status = "active"
+                        existing.role = role
+                        existing.engine_type = engine_type
+                        existing.capabilities_json = capabilities_json
+                        if not normalize_tags(getattr(existing, "tags_json", "[]")) and initial_tags_json != "[]":
+                            existing.tags_json = initial_tags_json
                         existing.caddy_version = caddy_version
                         existing.plugin_version = plugin_version
                         existing.last_seen = now
@@ -607,6 +699,11 @@ def enroll_node():
                             new_status = existing.status
                         existing.api_key_hash = api_key_hash
                         existing.status = new_status
+                        existing.role = role
+                        existing.engine_type = engine_type
+                        existing.capabilities_json = capabilities_json
+                        if not normalize_tags(getattr(existing, "tags_json", "[]")) and initial_tags_json != "[]":
+                            existing.tags_json = initial_tags_json
                         existing.caddy_version = caddy_version
                         existing.plugin_version = plugin_version
                         existing.last_seen = now
@@ -621,6 +718,10 @@ def enroll_node():
                         name=node_name,
                         api_key_hash=api_key_hash,
                         status=status,
+                        role=role,
+                        engine_type=engine_type,
+                        capabilities_json=capabilities_json,
+                        tags_json=initial_tags_json,
                         caddy_version=caddy_version,
                         plugin_version=plugin_version,
                         last_seen=now,
@@ -637,7 +738,7 @@ def enroll_node():
     if pending_conflict:
         return jsonify({"error": "node_pending_approval"}), 409
 
-    return jsonify({"node_id": node_id, "api_key": api_key, "status": status}), 200
+    return jsonify({"node_id": node_id, "api_key": api_key, "status": status, "role": role}), 200
 
 
 @api_bp.get("/sync")
@@ -645,6 +746,11 @@ def sync_state():
     node, err = _authenticate_node()
     if err is not None:
         return err
+
+    node_engine_type = str(node.get("engine_type") or "caddy").strip().lower()
+    node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
+    if node_role == "sensor":
+        return jsonify({"error": "forbidden_for_role", "role": node_role}), 403
 
     ctx = _ctx()
     heartbeats: HeartbeatTracker = ctx["heartbeats"]
@@ -681,7 +787,30 @@ def sync_state():
     effective_cfg = resolve_effective_node_config(fleet_cfg, node_cfg)
     cfg_etag = compute_config_etag(effective_cfg)
 
-    snapshot = ctx["cache"].get_snapshot()
+    resolved_caps = resolve_node_capabilities(
+        node.get("capabilities_json"), engine_type=node_engine_type, role=node_role
+    )
+    raw_scope = (request.args.get("scope") or "").strip().lower()
+    if raw_scope not in ("full", "decisions"):
+        raw_scope = "full" if resolved_caps["uses_full_snapshot"] else "decisions"
+
+    node_tags = normalize_tags(node.get("tags_json"))
+    if raw_scope == "decisions":
+        # Central Node Config (enforce_blocklists) overrides local query/capability default when set.
+        if "enforce_blocklists" in effective_cfg:
+            include_bl = bool(effective_cfg["enforce_blocklists"])
+        else:
+            q_bl = _parse_bool_arg(request.args.get("include_blocklists"))
+            if q_bl is not None:
+                include_bl = q_bl
+            else:
+                include_bl = bool(resolved_caps.get("enforce_blocklists", True))
+        snapshot = ctx["cache"].get_decisions_snapshot(
+            include_blocklists=include_bl, node_tags=node_tags
+        )
+    else:
+        snapshot = ctx["cache"].get_snapshot(node_tags=node_tags)
+
     if inm_clean and inm_clean == snapshot.etag:
         resp = Response(status=304)
         resp.headers["ETag"] = f'"{snapshot.etag}"'
@@ -698,6 +827,205 @@ def sync_state():
     return resp
 
 
+@api_bp.get("/bouncer/decisions")
+def bouncer_decisions_stream():
+    """Incremental delta-stream endpoint for standalone bouncers (active decisions only).
+
+    High-volume kernel/proxy bouncers wanting 20k+ blocklist CIDRs should use
+    GET /api/v1/sync?scope=decisions&include_blocklists=1.
+    """
+    node, err = _authenticate_node()
+    if err is not None:
+        return err
+
+    node_engine_type = str(node.get("engine_type") or "bouncer").strip().lower()
+    node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
+    if node_role == "sensor":
+        return jsonify({"error": "forbidden_for_role", "role": node_role}), 403
+
+    ctx = _ctx()
+    db = ctx["db"]
+    cache = ctx["cache"]
+    heartbeats: HeartbeatTracker = ctx["heartbeats"]
+    resolved_caps = resolve_node_capabilities(
+        node.get("capabilities_json"), engine_type=node_engine_type, role=node_role
+    )
+    surface = resolved_caps["surface"]
+    include_trusted_proxies = surface == "http"
+    node_tags = normalize_tags(node.get("tags_json"))
+
+    default_actions = (
+        {"ban", "challenge"} if "challenge" in (resolved_caps.get("enforces") or []) else {"ban"}
+    )
+    raw_actions = (request.args.get("actions") or "").strip().lower()
+    if raw_actions:
+        allowed_actions = {
+            tok.strip()
+            for tok in raw_actions.split(",")
+            if tok.strip() in ("ban", "challenge")
+        } or default_actions
+    else:
+        allowed_actions = default_actions
+
+    startup = _parse_bool_arg(request.args.get("startup"))
+    raw_since = request.args.get("since")
+    since_provided = raw_since is not None and str(raw_since).strip() != ""
+    since = _safe_int(raw_since, 0, min_val=0)
+    limit = _safe_int(request.args.get("limit"), 5000, min_val=1, max_val=10000)
+
+    now = int(time.time())
+    fleet_cfg = get_fleet_engine_config(db)
+    node_cfg = parse_node_config_json(node.get("config_json"))
+    effective_cfg = resolve_effective_node_config(fleet_cfg, node_cfg)
+    cfg_etag = compute_config_etag(effective_cfg)
+
+    def _is_masked(target_str: str, scope_str: str) -> bool:
+        if scope_str == "ip":
+            return cache.is_allowlisted(
+                target_str, include_trusted_proxies=include_trusted_proxies
+            )
+        try:
+            net = ipaddress.ip_network(target_str, strict=False)
+            return cache.subnet_overlaps_allowlist(
+                net, include_trusted_proxies=include_trusted_proxies
+            )
+        except ValueError:
+            return False
+
+    def _serialize_item(obj: Any, *, dec_id: int | None) -> dict[str, Any]:
+        exp = int(obj.expires_at or 0)
+        ttl_sec = max(0, exp - now) if exp > 0 else 0
+        return {
+            "id": dec_id,
+            "target": obj.target,
+            "scope": obj.scope,
+            "action": obj.action,
+            "challenge_difficulty": int(obj.challenge_difficulty or 0),
+            "source": obj.source,
+            "scenario": obj.scenario,
+            "reason": obj.reason,
+            "expires_at": exp,
+            "ttl_sec": ttl_sec,
+        }
+
+    with db.fairway_session() as session:
+        min_id, max_id, high_water = get_changelog_bounds(session)
+
+        stale_cursor = (
+            (min_id > 0 and since < min_id - 1)
+            or (min_id == 0 and since != high_water)
+            or (since > high_water)
+        )
+        need_full = bool(startup is True or not since_provided or stale_cursor)
+        new_items: list[dict[str, Any]] = []
+        deleted_items: list[dict[str, Any]] = []
+        has_more = False
+        cursor_out = high_water
+
+        if need_full:
+            rows = session.scalars(
+                select(Decision)
+                .where(
+                    Decision.action.in_(tuple(allowed_actions)),
+                    or_(Decision.expires_at == 0, Decision.expires_at > now),
+                )
+                .order_by(Decision.id.asc())
+                .limit(limit + 1)
+            ).all()
+            if len(rows) > limit:
+                has_more = True
+                rows = rows[:limit]
+            for d in rows:
+                sels = normalize_target_selectors(d.target_engines_json)
+                if not selectors_match_node(sels, surface=surface, node_tags=node_tags):
+                    continue
+                if _is_masked(d.target, d.scope):
+                    continue
+                new_items.append(_serialize_item(d, dec_id=int(d.id)))
+        else:
+            cl_rows = session.scalars(
+                select(DecisionChangelog)
+                .where(DecisionChangelog.id > since)
+                .order_by(DecisionChangelog.id.asc())
+                .limit(limit + 1)
+            ).all()
+            if len(cl_rows) > limit:
+                has_more = True
+                cl_rows = cl_rows[:limit]
+            cursor_out = int(cl_rows[-1].id) if cl_rows else since
+
+            latest_by_target: dict[str, DecisionChangelog] = {}
+            for row in cl_rows:
+                latest_by_target[row.target] = row
+
+            for row in latest_by_target.values():
+                if row.op == "delete":
+                    deleted_items.append(
+                        {
+                            "id": int(row.decision_id) if row.decision_id is not None else None,
+                            "target": row.target,
+                            "scope": row.scope,
+                            "action": row.action,
+                        }
+                    )
+                else:
+                    sels = normalize_target_selectors(row.target_engines_json)
+                    matches = (
+                        row.action in allowed_actions
+                        and selectors_match_node(sels, surface=surface, node_tags=node_tags)
+                        and (int(row.expires_at or 0) == 0 or int(row.expires_at or 0) > now)
+                        and not _is_masked(row.target, row.scope)
+                    )
+                    if matches:
+                        new_items.append(
+                            _serialize_item(
+                                row,
+                                dec_id=int(row.decision_id) if row.decision_id is not None else None,
+                            )
+                        )
+                    else:
+                        # Decision was re-scoped away from this bouncer or allowlisted -> tell bouncer to drop it
+                        deleted_items.append(
+                            {
+                                "id": int(row.decision_id) if row.decision_id is not None else None,
+                                "target": row.target,
+                                "scope": row.scope,
+                                "action": row.action,
+                            }
+                        )
+
+    blocked_delta = _parse_int_header("X-Fairway-Blocked-Delta")
+    challenged_delta = _parse_int_header("X-Fairway-Challenged-Delta")
+    requests_delta = _parse_int_header("X-Fairway-Requests-Delta")
+    reported_config_etag = (
+        request.headers.get("X-Fairway-Config-ETag", "").strip().strip('"')
+    )
+    heartbeats.record(
+        node["id"],
+        blocked_delta,
+        requests_delta,
+        challenged_delta=challenged_delta,
+        synced_etag=f"stream:{cursor_out}",
+        synced_config_etag=reported_config_etag,
+    )
+
+    resp = jsonify(
+        {
+            "full_sync": need_full,
+            "cursor": cursor_out,
+            "has_more": has_more,
+            "server_time": now,
+            "surface": surface,
+            "tags": list(node_tags),
+            "new": new_items,
+            "deleted": deleted_items,
+        }
+    )
+    resp.headers["X-Fairway-Config-ETag"] = f'"{cfg_etag}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @api_bp.get("/nodes/me/config")
 def get_my_node_config():
     node, err = _authenticate_node()
@@ -705,10 +1033,16 @@ def get_my_node_config():
         return err
 
     ctx = _ctx()
+    node_engine_type = str(node.get("engine_type") or "caddy").strip().lower()
+    node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
     fleet_cfg = get_fleet_engine_config(ctx["db"])
     node_cfg = parse_node_config_json(node.get("config_json"))
     effective_cfg = resolve_effective_node_config(fleet_cfg, node_cfg)
     cfg_etag = compute_config_etag(effective_cfg)
+
+    if node_role == "sensor":
+        reported_cfg = request.headers.get("X-Fairway-Config-ETag", "").strip().strip('"') or cfg_etag
+        ctx["heartbeats"].record(node["id"], 0, 0, synced_config_etag=reported_cfg)
 
     inm = request.headers.get("If-None-Match", "").strip()
     if inm.startswith("W/"):
@@ -733,6 +1067,11 @@ def ingest_events():
     node, err = _authenticate_node()
     if err is not None:
         return err
+
+    node_engine_type = str(node.get("engine_type") or "caddy").strip().lower()
+    node_role = normalize_node_role(node.get("role"), engine_type=node_engine_type)
+    if node_role == "bouncer":
+        return jsonify({"error": "forbidden_for_role", "role": node_role}), 403
 
     if request.content_length is not None and request.content_length > MAX_EVENTS_BYTES:
         return jsonify({"error": "payload_too_large"}), 413
@@ -767,7 +1106,17 @@ def ingest_events():
     engine = ctx.get("engine")
 
     now = int(time.time())
-    rows_to_insert: list[dict[str, Any]] = []
+    resolved_caps = resolve_node_capabilities(
+        node.get("capabilities_json"), engine_type=node_engine_type, role=node_role
+    )
+    default_collects = resolved_caps.get("collects") or []
+    default_engine = (
+        default_collects[0]
+        if default_collects
+        else ("http" if node_engine_type == "caddy" else "ssh")
+    )
+    http_rows_to_insert: list[dict[str, Any]] = []
+    sec_rows_to_insert: list[dict[str, Any]] = []
     enriched_events: list[dict] = []
 
     for ev in events:
@@ -781,30 +1130,21 @@ def ingest_events():
         except ValueError:
             continue
 
+        ev_engine = normalize_service_name(ev.get("engine") or default_engine)
+        if not ev_engine or not SERVICE_NAME_RE.match(ev_engine):
+            continue
+
         raw_ts = ev.get("ts")
         ts = _safe_int(raw_ts, now) if raw_ts not in (None, "", 0) else now
         if ts <= 0:
             ts = now
         # Clamp clock-skewed event timestamps so a skewed node cannot wipe Redis sliding windows
-        # or insert far-future AccessLog rows that evade retention pruning.
+        # or insert far-future telemetry rows that evade retention pruning.
         if ts < now - 300:
             ts = now - 300
         elif ts > now + 60:
             ts = now + 60
-        host = str(ev.get("host") or "")[:255]
-        method = str(ev.get("method") or "GET")[:16]
-        path = str(ev.get("path") or "/")[:2048]
-        query = str(ev.get("query") or "")[:2048]
-        raw_status = ev.get("status")
-        status = (
-            _safe_int(raw_status, 200, min_val=0, max_val=999)
-            if raw_status not in (None, "", 0)
-            else 200
-        )
-        latency_ms = _safe_int(ev.get("latency_ms"), 0, min_val=0, max_val=2_147_483_647)
-        ua = str(ev.get("ua") or "")[:512]
-        rule_id = str(ev.get("rule_id") or "")[:128]
-        action = str(ev.get("action") or "allow")[:32]
+
         raw_ref_id = str(ev.get("ref_id") or "").strip()[:32]
         ref_id = raw_ref_id if REF_ID_RE.match(raw_ref_id) else ""
 
@@ -813,49 +1153,126 @@ def ingest_events():
         if geoip is not None:
             country, asn_org = geoip.lookup(ip)
 
-        rows_to_insert.append(
-            {
-                "ts": ts,
-                "node_id": node["id"],
-                "node_name": node["name"],
-                "ip": ip,
-                "country": country,
-                "host": host,
-                "method": method,
-                "path": path,
-                "query": query,
-                "status": status,
-                "latency_ms": latency_ms,
-                "ua": ua,
-                "rule_id": rule_id,
-                "action": action,
-                "ref_id": ref_id,
-            }
-        )
-        enriched_events.append(
-            {
-                "ts": ts,
-                "ip": ip,
-                "country": country,
-                "asn_org": asn_org,
-                "host": host,
-                "method": method,
-                "path": path,
-                "query": query,
-                "status": status,
-                "latency_ms": latency_ms,
-                "ua": ua,
-                "rule_id": rule_id,
-                "action": action,
-                "ref_id": ref_id,
-            }
-        )
+        if ev_engine == "http":
+            host = str(ev.get("host") or "")[:255]
+            method = str(ev.get("method") or "GET")[:16]
+            path = str(ev.get("path") or "/")[:2048]
+            query = str(ev.get("query") or "")[:2048]
+            raw_status = ev.get("status")
+            status = (
+                _safe_int(raw_status, 200, min_val=0, max_val=999)
+                if raw_status not in (None, "", 0)
+                else 200
+            )
+            latency_ms = _safe_int(ev.get("latency_ms"), 0, min_val=0, max_val=2_147_483_647)
+            ua = str(ev.get("ua") or "")[:512]
+            rule_id = str(ev.get("rule_id") or "")[:128]
+            action = str(ev.get("action") or "allow")[:32]
 
-    if rows_to_insert:
+            http_rows_to_insert.append(
+                {
+                    "ts": ts,
+                    "node_id": node["id"],
+                    "node_name": node["name"],
+                    "ip": ip,
+                    "country": country,
+                    "host": host,
+                    "method": method,
+                    "path": path,
+                    "query": query,
+                    "status": status,
+                    "latency_ms": latency_ms,
+                    "ua": ua,
+                    "rule_id": rule_id,
+                    "action": action,
+                    "ref_id": ref_id,
+                }
+            )
+            enriched_events.append(
+                {
+                    "engine": "http",
+                    "ts": ts,
+                    "ip": ip,
+                    "country": country,
+                    "asn_org": asn_org,
+                    "host": host,
+                    "method": method,
+                    "path": path,
+                    "query": query,
+                    "status": status,
+                    "latency_ms": latency_ms,
+                    "ua": ua,
+                    "rule_id": rule_id,
+                    "action": action,
+                    "ref_id": ref_id,
+                }
+            )
+        else:
+            raw_ev_type = str(ev.get("event_type") or "").strip().lower()
+            if not EVENT_TYPE_RE.match(raw_ev_type):
+                continue
+            host = str(ev.get("host") or node["name"])[:255]
+            service = str(ev.get("service") or ("sshd" if ev_engine == "ssh" else ev_engine))[:64]
+            username = str(ev.get("username") or "").strip()[:128]
+            port = _safe_int(ev.get("port"), 0, min_val=0, max_val=65535)
+            action = str(ev.get("action") or "observed").strip().lower()[:32] or "observed"
+            rule_id = str(ev.get("rule_id") or "")[:128]
+            message = re.sub(r"[\x00-\x1f\x7f]+", " ", str(ev.get("message") or "")).strip()[:512]
+            attributes = _sanitize_event_attributes(ev.get("attributes"))
+            attributes_json = json.dumps(attributes, sort_keys=True, separators=(",", ":"))
+
+            sec_rows_to_insert.append(
+                {
+                    "ts": ts,
+                    "node_id": node["id"],
+                    "node_name": node["name"],
+                    "engine": ev_engine,
+                    "event_type": raw_ev_type,
+                    "ip": ip,
+                    "country": country,
+                    "asn_org": asn_org,
+                    "service": service,
+                    "username": username,
+                    "port": port,
+                    "action": action,
+                    "rule_id": rule_id,
+                    "message": message,
+                    "attributes_json": attributes_json,
+                    "ref_id": ref_id,
+                }
+            )
+            enriched_events.append(
+                {
+                    "engine": ev_engine,
+                    "event_type": raw_ev_type,
+                    "ts": ts,
+                    "ip": ip,
+                    "country": country,
+                    "asn_org": asn_org,
+                    "host": host,
+                    "service": service,
+                    "username": username,
+                    "port": port,
+                    "action": action,
+                    "rule_id": rule_id,
+                    "message": message,
+                    "attributes": attributes,
+                    "ref_id": ref_id,
+                }
+            )
+
+    if http_rows_to_insert or sec_rows_to_insert:
         with db.logs_tx() as session:
-            session.execute(insert(AccessLog), rows_to_insert)
+            if http_rows_to_insert:
+                session.execute(insert(AccessLog), http_rows_to_insert)
+            if sec_rows_to_insert:
+                session.execute(insert(SecurityEvent), sec_rows_to_insert)
 
     if engine is not None and enriched_events:
         engine.process_batch(node["name"], enriched_events)
 
-    return jsonify({"accepted": len(rows_to_insert)}), 202
+    accepted = len(http_rows_to_insert) + len(sec_rows_to_insert)
+    if node_role == "sensor" and accepted > 0:
+        ctx["heartbeats"].record(node["id"], 0, accepted)
+
+    return jsonify({"accepted": accepted}), 202

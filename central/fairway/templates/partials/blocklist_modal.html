@@ -1,11 +1,25 @@
 {% from 'partials/_icons.html' import icon %}
 {% set is_edit = feed is not none %}
+{% set init_act = (feed.action if is_edit and feed.action else 'ban') %}
+{% set init_tgt_list = (feed.target_tags if is_edit and feed.target_tags is defined else (feed.target_engines if is_edit and feed.target_engines is defined else [])) %}
 <dialog
   class="modal"
   aria-labelledby="bl-modal-title"
   x-data="{
     mode: '{{ initial_mode or 'form' }}',
-    kind: '{{ feed.kind if is_edit else 'http' }}'
+    kind: '{{ feed.kind if is_edit else 'http' }}',
+    action: '{{ init_act }}',
+    targetTags: '{{ init_tgt_list|join(', ') }}',
+    hasTag(t) {
+      return (this.targetTags || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).includes(t);
+    },
+    toggleTag(t) {
+      const list = (this.targetTags || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      const i = list.indexOf(t);
+      if (i >= 0) list.splice(i, 1);
+      else list.push(t);
+      this.targetTags = list.join(', ');
+    }
   }"
   x-init="$el.showModal()"
   @close="document.getElementById('blocklists-modal-slot').innerHTML = ''"
@@ -134,9 +148,14 @@
         <fieldset class="fieldset">
           <label for="bl-modal-action" class="label text-xs font-medium text-base-content/80">Enforcement action</label>
           {% set cur_act = (feed.action if is_edit and feed.action else 'ban') %}
-          <select id="bl-modal-action" name="action" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
-            <option value="ban" {{ 'selected' if cur_act == 'ban' }}>ban (Hard block)</option>
-            <option value="challenge" {{ 'selected' if cur_act == 'challenge' }}>challenge (Proof of Work)</option>
+          <select
+            id="bl-modal-action"
+            name="action"
+            x-model="action"
+            class="select select-sm w-full bg-base-100 border-base-300 font-mono"
+          >
+            <option value="ban" {{ 'selected' if cur_act == 'ban' }}>ban (Hard block / Drop)</option>
+            <option value="challenge" {{ 'selected' if cur_act == 'challenge' }}>challenge (PoW compute challenge)</option>
           </select>
         </fieldset>
         <fieldset class="fieldset">
@@ -148,6 +167,43 @@
           <input id="bl-modal-score" type="number" name="min_score" value="{{ feed.min_score if is_edit else 0 }}" min="0" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
         </fieldset>
       </div>
+
+      <!-- Optional Engine Tag / Scope Restriction (collapsed by default) -->
+      <details class="rounded-box border border-base-300 bg-base-200/70 group" {{ 'open' if init_tgt_list else '' }}>
+        <summary class="px-3.5 py-2.5 cursor-pointer list-none text-xs font-medium text-base-content/85 flex items-center justify-between select-none">
+          <span class="flex items-center gap-2">
+            <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+            <span>Optional: Restrict to specific tags or engines</span>
+          </span>
+          <span class="badge badge-xs badge-ghost font-mono" x-text="targetTags.trim() ? targetTags.trim() : 'Fleet-wide'"></span>
+        </summary>
+        <div class="px-3.5 pb-3.5 pt-2.5 border-t border-base-300 space-y-2">
+          <input
+            id="bl-modal-target-tags"
+            type="text"
+            name="target_tags"
+            x-model="targetTags"
+            placeholder="Leave blank for all engines (e.g. prod, bastion, http, host)"
+            class="input input-sm w-full bg-base-100 border-base-300 font-mono text-xs"
+          >
+          <div class="flex flex-wrap items-center gap-1.5">
+            {% for chip in ((fleet_tags or []) + ['http', 'host']) %}
+            <button
+              type="button"
+              @click="toggleTag('{{ chip }}')"
+              class="btn btn-xs h-5 min-h-0 px-1.5 font-mono text-xs"
+              :class="hasTag('{{ chip }}') ? 'btn-primary btn-soft' : 'bg-base-100 border-base-300 text-base-content/70'"
+            >{{ chip }}</button>
+            {% endfor %}
+          </div>
+          <p x-show="action === 'challenge'" x-cloak class="text-xs text-info">
+            Proof-of-Work challenges automatically apply only to HTTP-capable engines matching these tags (or all HTTP engines if blank).
+          </p>
+          <p x-show="action !== 'challenge'" class="text-xs text-base-content/60">
+            By default, blocklists protect every security engine in your fleet. Add tags (OR-matched) or <code class="font-mono">http</code> / <code class="font-mono">host</code> to narrow enforcement.
+          </p>
+        </div>
+      </details>
 
       <!-- Pre-Enable 24h Impact Preview (recessed bg-base-200 well) -->
       <div class="p-3 rounded-box bg-base-200 border border-base-300 space-y-2">

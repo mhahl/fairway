@@ -1,0 +1,168 @@
+name: Test & Build Host Agent RPMs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/agent.yml"
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/agent.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      pkg_version: ${{ steps.ver.outputs.pkg_version }}
+      pkg_release: ${{ steps.ver.outputs.pkg_release }}
+      is_release: ${{ steps.ver.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            REL="1"
+            IS_REL="true"
+          else
+            VER="$(python3 -c "import pathlib, re; t = pathlib.Path('agent/fairway_agent/__init__.py').read_text(); print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', t).group(1))")"
+            SHA="$(git rev-parse --short=7 HEAD)"
+            REL="0.git.${SHA}"
+            IS_REL="false"
+          fi
+          echo "pkg_version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "pkg_release=${REL}" >> "${GITHUB_OUTPUT}"
+          echo "is_release=${IS_REL}" >> "${GITHUB_OUTPUT}"
+
+  test-agent:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+      - name: Run agent unit & integration tests
+        run: PYTHONPATH=agent pytest -v agent/tests/
+
+  build-tarball:
+    needs: [version, test-agent]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build canonical release tarball
+        run: |
+          set -euo pipefail
+          bash agent/packaging/build-tarball.sh "${{ needs.version.outputs.pkg_version }}" dist
+          ls -la dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fairway-agent-tarball
+          path: dist/fairway-agent-*.tar.gz
+          if-no-files-found: error
+
+  build-rpm:
+    needs: [version, build-tarball]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: el10
+            image: almalinux:10
+          - distro: fedora
+            image: registry.fedoraproject.org/fedora:latest
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fairway-agent-tarball
+          path: dist
+      - name: Install RPM build dependencies
+        run: |
+          set -euo pipefail
+          dnf -y install rpm-build python3-devel systemd-rpm-macros
+      - name: Build binary RPM and SRPM
+        run: |
+          set -euo pipefail
+          VER="${{ needs.version.outputs.pkg_version }}"
+          REL="${{ needs.version.outputs.pkg_release }}"
+          mkdir -p ~/rpmbuild/{SOURCES,SPECS,RPMS,SRPMS}
+          cp "dist/fairway-agent-${VER}.tar.gz" ~/rpmbuild/SOURCES/
+          cp agent/packaging/rpm/fairway-agent.spec ~/rpmbuild/SPECS/
+          rpmbuild -ba \
+            --define "pkg_version ${VER}" \
+            --define "pkg_release ${REL}" \
+            ~/rpmbuild/SPECS/fairway-agent.spec
+          mkdir -p "rpms-${{ matrix.distro }}"
+          cp ~/rpmbuild/RPMS/noarch/*.rpm "rpms-${{ matrix.distro }}/"
+          cp ~/rpmbuild/SRPMS/*.src.rpm "rpms-${{ matrix.distro }}/"
+          ls -la "rpms-${{ matrix.distro }}/"
+      - name: Clean install & CLI smoke test
+        run: |
+          set -euo pipefail
+          dnf -y install "rpms-${{ matrix.distro }}"/fairway-agent-*.noarch.rpm
+          test -f /usr/share/polkit-1/rules.d/50-fairway-agent.rules
+          test -f /usr/lib/systemd/system/fairway-agent.service
+          test -f /usr/lib/sysusers.d/fairway-agent.conf
+          test -f /usr/lib/tmpfiles.d/fairway-agent.conf
+          STAT_CFG="$(stat -c '%a %U:%G' /etc/fairway/config.toml)"
+          echo "config.toml perms: ${STAT_CFG}"
+          test "${STAT_CFG}" = "640 root:fairway"
+          fairway-agent --version
+          fairway-agent check-config --config /etc/fairway/config.toml
+          printf '%s\n' \
+            'Dec 15 12:00:01 host sshd[101]: Failed password for invalid user admin from 203.0.113.5 port 54321 ssh2' \
+            'Dec 15 12:00:02 host sshd-session[102]: Invalid user deploy from 2001:db8::9 port 44444' \
+            | fairway-agent test-log --json | grep -q 'ssh.auth_failed'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fairway-agent-rpm-${{ matrix.distro }}
+          path: rpms-${{ matrix.distro }}/*.rpm
+          if-no-files-found: error
+
+  release:
+    if: needs.version.outputs.is_release == 'true'
+    needs: [version, build-tarball, build-rpm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: release-artifacts
+        run: |
+          set -euo pipefail
+          sha256sum fairway-agent-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attach RPMs, SRPMs, tarball, and checksums to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-artifacts/fairway-agent-*
+            release-artifacts/SHA256SUMS

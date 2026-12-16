@@ -13,13 +13,14 @@
 
 {% block page_header_actions %}
 <div class="flex flex-wrap items-center gap-2">
-  {% if tab == 'url_rules' %}
+  {% if tab != 'yaml' %}
   <button
     type="button"
+    x-show="engineFilter === 'all' || engineFilter === 'http'"
     @click="toggleTester()"
     class="btn btn-sm gap-1.5"
     :class="testerOpen ? 'btn-primary btn-soft border-primary/40' : ''"
-    title="Test a sample request against active URL & header rules"
+    title="Test a sample HTTP request against active edge rules"
   >
     {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
     <span>Test request</span>
@@ -34,30 +35,24 @@
   >
     {{ icon('package', 'w-4 h-4 stroke-[1.5]') }} Preset packs
   </button>
-  {% if tab == 'scenarios' %}
-  <a
-    href="{{ url_for('ui.new_scenario_page') }}"
+  {% if tab != 'yaml' %}
+  <button
+    type="button"
+    @click="addModal = true"
     class="btn btn-sm btn-primary gap-1.5"
   >
-    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add scenario
-  </a>
-  {% elif tab == 'url_rules' %}
-  <a href="{{ url_for('ui.new_url_rule_page') }}" class="btn btn-sm btn-primary gap-1.5">
-    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add URL rule
-  </a>
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Add detector
+  </button>
   {% endif %}
 </div>
 {% endblock %}
 
 {% block page_header_tabs %}
 <div role="tablist" class="tabs tabs-border -mb-px">
-  <a role="tab" aria-selected="{{ 'true' if tab == 'url_rules' else 'false' }}" href="{{ url_for('ui.rules', tab='url_rules') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'url_rules' else 'text-base-content/70' }}">
-    URL rules <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_url_rules }}</span>
+  <a role="tab" aria-selected="{{ 'true' if tab != 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='detectors') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab != 'yaml' else 'text-base-content/70' }}">
+    Detectors <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_detectors if total_detectors is defined else (total_url_rules + total_scenarios) }}</span>
   </a>
-  <a role="tab" aria-selected="{{ 'true' if tab == 'scenarios' else 'false' }}" href="{{ url_for('ui.rules', tab='scenarios') }}" class="tab text-xs font-medium gap-1.5 {{ 'tab-active' if tab == 'scenarios' else 'text-base-content/70' }}">
-    Scenarios <span class="badge badge-xs badge-ghost font-mono tabular-nums">{{ total_scenarios }}</span>
-  </a>
-  <a role="tab" aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='yaml', **{'from': (from_tab if tab == 'yaml' else tab)}) }}" class="tab text-xs font-medium font-mono {{ 'tab-active' if tab == 'yaml' else 'text-base-content/70' }}">
+  <a role="tab" aria-selected="{{ 'true' if tab == 'yaml' else 'false' }}" href="{{ url_for('ui.rules', tab='yaml') }}" class="tab text-xs font-medium font-mono {{ 'tab-active' if tab == 'yaml' else 'text-base-content/70' }}">
     YAML editor
   </a>
 </div>
@@ -66,8 +61,8 @@
 {% block content %}
 <div class="space-y-5">
   <!-- On-Demand Live URL Rule Tester -->
-  {% if tab == 'url_rules' %}
-  <div x-show="testerOpen" x-cloak x-transition.opacity.duration.150ms class="card card-border bg-base-100 border-base-300 sg-accent-top overflow-hidden">
+  {% if tab != 'yaml' %}
+  <div x-show="testerOpen && (engineFilter === 'all' || engineFilter === 'http')" x-cloak x-transition.opacity.duration.150ms class="card card-border bg-base-100 border-base-300 sg-accent-top overflow-hidden">
     <div class="sg-box-bar px-5 py-3 flex items-center justify-between border-b border-base-300">
       <div class="flex items-center gap-2">
         <span class="text-primary">{{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}</span>
@@ -165,7 +160,7 @@
   </div>
   {% endif %}
 
-  <!-- Single Compact Search, Origin & Filters Bar -->
+  <!-- Single Compact Search, Service, Origin & Filters Bar -->
   {% if tab != 'yaml' %}
   <form
     id="rules-filter-form"
@@ -177,11 +172,40 @@
     hx-trigger="change, refreshRules, keyup changed delay:250ms from:input[name='q']"
     class="rounded-box bg-base-100 border border-base-300 p-2.5 flex flex-wrap items-center gap-2"
   >
-    <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="tab" value="detectors">
     <input type="hidden" name="origin" :value="originFilter">
+    <input type="hidden" name="service" :value="engineFilter">
     <input type="hidden" name="view" :value="viewMode">
     <input type="hidden" name="p" value="{{ pg.page if pg else 1 }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page if pg else 25 }}">
+
+    <!-- Service Quick Pills -->
+    <div role="tablist" aria-label="Detector service filter" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 shrink-0 flex-wrap">
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="engineFilter === 'all'"
+        @click="setEngine('all')"
+        class="tab gap-1.5 text-xs"
+        :class="engineFilter === 'all' ? 'tab-active' : 'text-base-content/70'"
+      >
+        <span>All</span>
+        <span class="font-mono tabular-nums text-xs opacity-80">{{ service_counts.get('all', 0) if service_counts else 0 }}</span>
+      </button>
+      {% for svc in (active_services or [{'id': 'http', 'label': 'HTTP'}, {'id': 'ssh', 'label': 'SSH'}]) %}
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="engineFilter === '{{ svc.id }}'"
+        @click="setEngine('{{ svc.id }}')"
+        class="tab gap-1.5 text-xs"
+        :class="engineFilter === '{{ svc.id }}' ? 'tab-active' : 'text-base-content/70'"
+      >
+        <span>{{ svc.label }}</span>
+        <span class="font-mono tabular-nums text-xs opacity-80">{{ service_counts.get(svc.id, 0) if service_counts else 0 }}</span>
+      </button>
+      {% endfor %}
+    </div>
 
     <!-- Origin Quick Pills -->
     <div role="tablist" aria-label="Rule origin filter" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 shrink-0">
@@ -210,7 +234,7 @@
         name="q"
         x-model="q"
         aria-label="Filter rules and scenarios"
-        placeholder="{{ 'Search rules by name, pack, pattern, host…' if tab == 'url_rules' else 'Search scenarios by name, pack, kind, host…' }}"
+        placeholder="Search detectors by name, collection, pattern, kind, host, or user…"
         class="grow min-w-0"
       >
       <button
@@ -262,6 +286,15 @@
         </div>
 
         <fieldset class="fieldset">
+          <label for="rules-filter-dtype" class="label text-xs font-medium text-base-content/75">Detector mode</label>
+          <select id="rules-filter-dtype" name="detector_type" x-model="detectorTypeFilter" aria-label="Filter by detector mode" class="select select-sm w-full bg-base-100 border-base-300 text-xs">
+            <option value="all" {{ 'selected' if detector_type_filter == 'all' }}>All modes</option>
+            <option value="url_rule" {{ 'selected' if detector_type_filter == 'url_rule' }}>Edge rule (instant request match)</option>
+            <option value="scenario" {{ 'selected' if detector_type_filter == 'scenario' }}>Behavioral (sliding window)</option>
+          </select>
+        </fieldset>
+
+        <fieldset class="fieldset">
           <label for="rules-filter-category" class="label text-xs font-medium text-base-content/75">Category</label>
           <select id="rules-filter-category" name="category" x-model="categoryFilter" aria-label="Filter by category" class="select select-sm w-full bg-base-100 border-base-300 text-xs">
             <option value="">All categories</option>
@@ -275,15 +308,9 @@
           <label for="rules-filter-action" class="label text-xs font-medium text-base-content/75">Action</label>
           <select id="rules-filter-action" name="action" x-model="actionFilter" aria-label="Filter by action" class="select select-sm w-full bg-base-100 border-base-300 text-xs">
             <option value="">All actions</option>
-            {% if tab == 'url_rules' %}
-            {% for val, lbl in [('instant_ban', 'Instant ban'), ('block_and_count', 'Block & ban'), ('block', 'Block'), ('challenge', 'PoW challenge'), ('allow', 'Allow'), ('log_only', 'Log only')] %}
+            {% for val, lbl in [('ban', 'Ban'), ('instant_ban', 'Instant ban'), ('block_and_count', 'Block & ban'), ('block', 'Block'), ('challenge', 'PoW challenge'), ('allow', 'Allow'), ('log_only', 'Log only')] %}
             <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
             {% endfor %}
-            {% else %}
-            {% for val, lbl in [('ban', 'Ban'), ('challenge', 'PoW challenge'), ('log_only', 'Log only')] %}
-            <option value="{{ val }}" {{ 'selected' if action_filter == val }}>{{ lbl }}</option>
-            {% endfor %}
-            {% endif %}
           </select>
         </fieldset>
 
@@ -355,8 +382,8 @@
     </div>
   </div>
 
-  <!-- Single Shared Floating URL Rule Action Menu -->
-  {% if tab == 'url_rules' %}
+  <!-- Single Shared Floating Detector Action Menu -->
+  {% if tab != 'yaml' %}
   <div
     x-show="ruleMenu.open"
     x-cloak
@@ -365,7 +392,7 @@
     class="fixed z-50 w-52"
     :style="'top:' + ruleMenu.top + 'px; left:' + ruleMenu.left + 'px;'"
     role="menu"
-    aria-label="URL rule actions"
+    aria-label="Detector actions"
   >
     <ul class="menu menu-xs bg-base-100 border border-base-300 rounded-box shadow-lg p-1.5 gap-0.5">
       <li class="menu-title px-2 py-1">
@@ -374,7 +401,7 @@
       <li>
         <button type="button" @click="editMenuRule()" class="gap-2">
           {{ icon('edit', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
-          <span>Edit rule (form / YAML)</span>
+          <span>Edit detector</span>
         </button>
       </li>
       <li x-show="ruleMenu.resetUrl">
@@ -399,13 +426,77 @@
       <li>
         <button type="button" @click="deleteMenuRule()" class="gap-2 text-error hover:bg-error/15">
           {{ icon('trash', 'w-4 h-4 stroke-[1.5]') }}
-          <span>Delete rule</span>
+          <span>Delete detector</span>
         </button>
       </li>
     </ul>
   </div>
 
-  <!-- Contextual Floating Bulk Action Bar (URL Rules) -->
+  <!-- Unified "+ Add detector" Chooser Modal -->
+  <dialog
+    class="modal"
+    :open="addModal"
+    @keydown.escape.window="addModal = false"
+    aria-labelledby="add-detector-title"
+  >
+    <div class="modal-box bg-base-100 border border-base-300 rounded-box max-w-2xl p-0 shadow-lg">
+      <div class="px-6 py-4 border-b border-base-300 flex items-center justify-between gap-3">
+        <div>
+          <h3 id="add-detector-title" class="sg-heading text-base font-bold">Add detector</h3>
+          <p class="text-xs text-base-content/65 mt-0.5">Choose what you want to protect and how it should be evaluated.</p>
+        </div>
+        <button type="button" @click="addModal = false" aria-label="Close modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
+      </div>
+      <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <a href="{{ url_for('ui.new_url_rule_page') }}" class="p-4 rounded-box border border-base-300 hover:border-primary transition-colors flex flex-col justify-between gap-2.5 bg-base-100">
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-base-content">HTTP request rule</span>
+              <span class="badge badge-xs badge-ghost font-mono">HTTP · Edge</span>
+            </div>
+            <p class="text-base-content/65 leading-relaxed">Instant Caddy edge match on URL paths, query strings, headers, cookies, User-Agent, or per-route rate limits.</p>
+          </div>
+          <span class="font-medium text-primary inline-flex items-center gap-1">Open rule wizard {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+        </a>
+
+        <a href="{{ url_for('ui.new_scenario_page', source='http') }}" class="p-4 rounded-box border border-base-300 hover:border-primary transition-colors flex flex-col justify-between gap-2.5 bg-base-100">
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-base-content">HTTP behavioral scenario</span>
+              <span class="badge badge-xs badge-ghost font-mono">HTTP · Window</span>
+            </div>
+            <p class="text-base-content/65 leading-relaxed">Sliding-window detection for 404 probing, login brute-force, floods, high error ratios, and distributed subnet attacks.</p>
+          </div>
+          <span class="font-medium text-primary inline-flex items-center gap-1">Open scenario wizard {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+        </a>
+
+        <a href="{{ url_for('ui.new_scenario_page', source='ssh') }}" class="p-4 rounded-box border border-base-300 hover:border-primary transition-colors flex flex-col justify-between gap-2.5 bg-base-100">
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-base-content">SSH / Host &amp; service scenario</span>
+              <span class="badge badge-xs badge-soft badge-secondary font-mono">Host · Window</span>
+            </div>
+            <p class="text-base-content/65 leading-relaxed">Detect OpenSSH brute-force, root login traps (threshold 1), username enumeration, or custom regex-log services (mail, VPN, DB).</p>
+          </div>
+          <span class="font-medium text-primary inline-flex items-center gap-1">Open SSH wizard {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+        </a>
+
+        <a href="{{ url_for('ui.rules', tab='yaml') }}" class="p-4 rounded-box border border-base-300 hover:border-primary transition-colors flex flex-col justify-between gap-2.5 bg-base-100">
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-base-content">Declarative YAML</span>
+              <span class="badge badge-xs badge-ghost font-mono">CRD · GitOps</span>
+            </div>
+            <p class="text-base-content/65 leading-relaxed">Paste or upload Kubernetes-style <code class="font-mono">FairwayURLRule</code> and <code class="font-mono">FairwayScenario</code> manifests with live diff preview.</p>
+          </div>
+          <span class="font-medium text-primary inline-flex items-center gap-1">Open YAML editor {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+        </a>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop" @click="addModal = false"><button type="button">close</button></form>
+  </dialog>
+
+  <!-- Contextual Floating Bulk Action Bar (All Detectors) -->
   <div
     x-show="selectedRuleCount > 0"
     x-cloak
@@ -413,10 +504,10 @@
     class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] transition-[left] duration-200"
     :class="collapsed ? 'lg:left-[calc(50%+2rem)]' : 'lg:left-[calc(50%+8rem)]'"
     role="region"
-    aria-label="Bulk URL rule actions"
+    aria-label="Bulk detector actions"
   >
     <div class="bg-base-100 border border-base-300 rounded-box shadow-lg px-3.5 py-2.5 flex flex-wrap items-center gap-2">
-      <span class="badge badge-sm badge-soft badge-accent font-mono tabular-nums" x-text="selectedRuleCount + (selectedRuleCount === 1 ? ' rule' : ' rules')"></span>
+      <span class="badge badge-sm badge-soft badge-accent font-mono tabular-nums" x-text="selectedRuleCount + (selectedRuleCount === 1 ? ' detector' : ' detectors')"></span>
 
       <div class="flex items-center gap-1">
         <button type="button" :disabled="bulkBusy" @click="runBulk('enable')" class="btn btn-xs btn-success btn-soft">Enable</button>
@@ -466,6 +557,8 @@
     'categoryFilter': category_filter,
     'statusFilter': status_filter,
     'originFilter': origin_filter,
+    'engineFilter': engine_filter|default('all'),
+    'detectorTypeFilter': detector_type_filter|default('all'),
     'actionFilter': action_filter,
     'sortBy': sort_by,
     'viewMode': view_mode,
@@ -482,10 +575,13 @@
       categoryFilter: __fairwayRulesInit.categoryFilter || '',
       statusFilter: __fairwayRulesInit.statusFilter || 'all',
       originFilter: __fairwayRulesInit.originFilter || 'all',
+      engineFilter: __fairwayRulesInit.engineFilter || 'all',
+      detectorTypeFilter: __fairwayRulesInit.detectorTypeFilter || 'all',
       actionFilter: __fairwayRulesInit.actionFilter || '',
       sortBy: __fairwayRulesInit.sortBy || 'custom_first',
       viewMode: __fairwayRulesInit.viewMode || 'grouped',
 
+      addModal: false,
       testerOpen: savedTester,
       filtersOpen: false,
       showHeaderTest: false,
@@ -519,6 +615,7 @@
 
       get secondaryFilterCount() {
         let count = 0;
+        if (this.detectorTypeFilter !== 'all') count++;
         if (this.categoryFilter !== '') count++;
         if (this.actionFilter !== '') count++;
         if (this.statusFilter !== 'all') count++;
@@ -530,12 +627,18 @@
         return (
           this.q.trim() !== '' ||
           this.originFilter !== 'all' ||
+          this.engineFilter !== 'all' ||
           this.secondaryFilterCount > 0
         );
       },
 
       setOrigin(val) {
         this.originFilter = val;
+        this.$nextTick(() => this.triggerFilter(true));
+      },
+
+      setEngine(val) {
+        this.engineFilter = val;
         this.$nextTick(() => this.triggerFilter(true));
       },
 
@@ -603,6 +706,8 @@
         this.categoryFilter = '';
         this.statusFilter = 'all';
         this.originFilter = 'all';
+        this.engineFilter = 'all';
+        this.detectorTypeFilter = 'all';
         this.actionFilter = '';
         this.sortBy = 'custom_first';
         this.filtersOpen = false;

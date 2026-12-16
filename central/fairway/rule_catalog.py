@@ -31,6 +31,7 @@ _ACRONYMS = {
     "pow": "PoW",
     "rce": "RCE",
     "sql": "SQL",
+    "ssh": "SSH",
     "ssrf": "SSRF",
     "ua": "UA",
     "url": "URL",
@@ -45,6 +46,9 @@ _KIND_LABELS = {
     "rate_flood": "requests",
     "5xx_abuse": "5xx server errors",
     "pow_abuse": "PoW challenge failures",
+    "ssh_bruteforce": "SSH auth failures",
+    "ssh_user_enum": "SSH invalid-user probes",
+    "ssh_preauth_scan": "SSH pre-auth scans/disconnects",
     "custom": "matching events",
 }
 
@@ -145,10 +149,15 @@ def _scenario_signature(sc: dict[str, Any]) -> tuple[Any, ...]:
     if dist_p and metric == "count":
         metric = "distinct_paths"
     match_obj = _as_dict(sc.get("match") if "match" in sc else sc.get("match_json"))
+    default_src = ("ssh",) if str(sc.get("kind") or "").startswith("ssh_") else ("http",)
+    src_list = _as_list(sc.get("source_engines") if "source_engines" in sc else sc.get("source_engines_json"))
+    tgt_list = _as_list(sc.get("target_engines") if "target_engines" in sc else sc.get("target_engines_json"))
     return (
         str(sc.get("name") or "").strip(),
         str(sc.get("category") or "behavioral").strip(),
         str(sc.get("kind") or "custom").strip(),
+        tuple(sorted(s.lower() for s in src_list)) if src_list else default_src,
+        tuple(sorted(t.lower() for t in tgt_list)) if (sc.get("action") or "ban") != "challenge" else ("http",),
         str(sc.get("group_by") or "ip").strip(),
         metric,
         json.dumps(match_obj, sort_keys=True, separators=(",", ":")),
@@ -282,8 +291,15 @@ def summarize_scenario(sc: dict[str, Any]) -> str:
     if action == "challenge":
         diff = int(sc.get("challenge_difficulty") or 0)
         act_str = f"PoW challenge (diff {diff}, {dur})" if diff else f"PoW challenge ({dur})"
+    elif action == "log_only":
+        act_str = "Alert only"
     else:
-        act_str = f"Ban ({dur})"
+        tgt_list = _as_list(sc.get("target_engines") if "target_engines" in sc else sc.get("target_engines_json"))
+        if tgt_list:
+            scope_lbl = ", ".join(tgt_list)
+        else:
+            scope_lbl = "all engines"
+        act_str = f"Ban on {scope_lbl} ({dur})"
 
     th = int(sc.get("threshold") or 0)
     win = _fmt_dur(int(sc.get("window_sec") or 60))
@@ -298,14 +314,21 @@ def summarize_scenario(sc: dict[str, Any]) -> str:
         metric_str = f"{th} distinct User-Agents ({kind_lbl})"
     elif metric == "distinct_queries":
         metric_str = f"{th} distinct queries ({kind_lbl})"
+    elif metric == "distinct_users":
+        metric_str = f"{th} distinct usernames ({kind_lbl})"
+    elif metric.startswith("distinct_attr:"):
+        attr_name = metric[len("distinct_attr:") :].strip() or "attribute"
+        metric_str = f"{th} distinct {attr_name} ({kind_lbl})"
     else:
         metric_str = f"{th} {kind_lbl}"
 
     notes: list[str] = []
+    src_list = _as_list(sc.get("source_engines") if "source_engines" in sc else sc.get("source_engines_json"))
+    is_non_http = bool(src_list) and "http" not in [s.lower() for s in src_list] and "*" not in src_list
     group_by = str(sc.get("group_by") or "ip")
     if group_by != "ip":
         notes.append(f"per {group_by}")
-    if sc.get("ignore_static_assets"):
+    if not is_non_http and sc.get("ignore_static_assets"):
         notes.append("ignores static assets")
     if sc.get("dry_run"):
         notes.append("dry-run")

@@ -1,0 +1,42 @@
+[Unit]
+Description=Fairway Host Security Engine (Linux host telemetry & firewalld/nftables bouncer)
+Documentation=https://github.com/fairway/fairway
+After=network-online.target firewalld.service nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fairway
+Group=fairway
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/fairway-agent run --config /etc/fairway/config.toml
+Restart=on-failure
+RestartSec=5s
+
+# Least-privilege systemd hardening (SELinux Enforcing compatible)
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+StateDirectory=fairway
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/fairway
+ReadOnlyPaths=/etc/fairway
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

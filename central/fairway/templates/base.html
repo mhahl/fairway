@@ -184,12 +184,12 @@
               href="{{ url_for('ui.logs') }}"
               class="{% if page == 'logs' %}menu-active{% endif %}"
               {% if page == 'logs' %}aria-current="page"{% endif %}
-              :aria-label="collapsed ? 'Access logs' : null"
+              :aria-label="collapsed ? 'Activity' : null"
               :class="collapsed ? 'tooltip tooltip-right justify-center px-2' : ''"
-              data-tip="Access logs"
+              data-tip="Activity"
             >
               {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }}
-              <span x-show="!collapsed" class="flex-1 truncate">Access logs</span>
+              <span x-show="!collapsed" class="flex-1 truncate">Activity</span>
             </a>
           </li>
         </ul>
@@ -232,12 +232,12 @@
               href="{{ url_for('ui.rules') }}"
               class="{% if page == 'rules' %}menu-active{% endif %}"
               {% if page == 'rules' %}aria-current="page"{% endif %}
-              :aria-label="collapsed ? 'Rules & scenarios' : null"
+              :aria-label="collapsed ? 'Detectors' : null"
               :class="collapsed ? 'tooltip tooltip-right justify-center px-2' : ''"
-              data-tip="Rules & scenarios"
+              data-tip="Detectors"
             >
               {{ icon('sliders', 'w-4 h-4 stroke-[1.5]') }}
-              <span x-show="!collapsed" class="flex-1 truncate">Rules &amp; scenarios</span>
+              <span x-show="!collapsed" class="flex-1 truncate">Detectors</span>
             </a>
           </li>
           <li>

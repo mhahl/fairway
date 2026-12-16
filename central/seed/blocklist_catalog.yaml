@@ -63,3 +63,12 @@ blocklists:
     url: https://raw.githubusercontent.com/ktsaou/blocklist-ipsets/master/firehol_webclient.netset
     refresh_minutes: 120
     min_score: 0
+  - id: blocklistde_ssh
+    name: Blocklist.de SSH Attackers
+    category: ssh
+    description: Live feed of IPs actively brute-forcing OpenSSH services reported to Blocklist.de (enforced across all engines by default).
+    kind: http
+    format: lines
+    url: https://lists.blocklist.de/lists/ssh.txt
+    refresh_minutes: 60
+    min_score: 0

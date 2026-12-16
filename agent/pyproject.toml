@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fairway-agent"
+version = "0.1.0"
+description = "Fairway Linux host security engine (OpenSSH telemetry & firewalld D-Bus bouncer)"
+readme = "../README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Fairway Contributors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: No Input/Output (Daemon)",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+# Zero third-party PyPI runtime dependencies.
+# System RPM dependencies provide python3-firewall and python3-gobject-base.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+fairway-agent = "fairway_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["fairway_agent*"]

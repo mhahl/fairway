@@ -9,6 +9,8 @@ from typing import Any
 
 from sqlalchemy import case, select, text, update
 
+from .cache import normalize_target_engines, target_matches_surface
+from .changelog import record_decision_upsert
 from .db import scalar_max
 from .models import Alert, Decision, OffenseHistory
 
@@ -196,6 +198,48 @@ def _format_sample_url(path: str, query: str) -> str:
     return (path or "/")[:512]
 
 
+def _format_sample_event(ev: dict[str, Any]) -> str:
+    """Format a compact sample context line for Alert.sample_urls_json across HTTP and non-HTTP engines."""
+    ev_engine = str(ev.get("engine") or "http").strip().lower()
+    if ev_engine == "http":
+        return _format_sample_url(str(ev.get("path", "/")), str(ev.get("query", "")))
+    ev_type = str(ev.get("event_type") or ev_engine).strip()
+    parts = [ev_type]
+    user = str(ev.get("username") or "").strip()
+    if user:
+        parts.append(f"user={user}")
+    attrs = ev.get("attributes") if isinstance(ev.get("attributes"), dict) else {}
+    auth_m = str(attrs.get("auth_method") or "").strip()
+    if auth_m:
+        parts.append(f"method={auth_m}")
+    svc = str(ev.get("service") or "").strip()
+    if svc and svc not in ev_type:
+        parts.append(f"svc={svc}")
+    return " ".join(parts)[:512]
+
+
+def _merge_target_engines(
+    existing: tuple[str, ...] | list[str], incoming: tuple[str, ...] | list[str]
+) -> tuple[str, ...]:
+    a = normalize_target_engines(existing)
+    b = normalize_target_engines(incoming)
+    if not a or not b:
+        return ()
+    return normalize_target_engines(list(a) + list(b))
+
+
+def _targets_cover(
+    existing: tuple[str, ...] | list[str], incoming: tuple[str, ...] | list[str]
+) -> bool:
+    a = normalize_target_engines(existing)
+    b = normalize_target_engines(incoming)
+    if not a:
+        return True
+    if not b:
+        return False
+    return set(b).issubset(set(a))
+
+
 def _normalize_host_str(raw: str) -> str:
     h = (raw or "").strip().lower()
     if not h:
@@ -364,6 +408,46 @@ def _match_predicate(
     if rule_ids and str(ev.get("rule_id") or "").strip() not in rule_ids:
         return False
 
+    ev_types = [str(t).strip().lower() for t in (pred.get("event_types") or []) if str(t).strip()]
+    if ev_types:
+        actual_type = str(ev.get("event_type") or "").strip().lower()
+        matched_type = any(
+            (actual_type.startswith(pat[:-1]) if pat.endswith("*") else actual_type == pat)
+            for pat in ev_types
+        )
+        if not matched_type:
+            return False
+
+    services = [str(s).strip().lower() for s in (pred.get("services") or []) if str(s).strip()]
+    if services and str(ev.get("service") or "").strip().lower() not in services:
+        return False
+
+    ev_user = str(ev.get("username") or "").strip().lower()
+    usernames = [str(u).strip().lower() for u in (pred.get("usernames") or []) if str(u).strip()]
+    if usernames and ev_user not in usernames:
+        return False
+    exc_usernames = [
+        str(u).strip().lower() for u in (pred.get("exclude_usernames") or []) if str(u).strip()
+    ]
+    if exc_usernames and ev_user in exc_usernames:
+        return False
+
+    attr_preds = pred.get("attributes")
+    if isinstance(attr_preds, dict) and attr_preds:
+        ev_attrs = ev.get("attributes") if isinstance(ev.get("attributes"), dict) else {}
+        for ak, allowed in attr_preds.items():
+            raw_val = ev_attrs.get(ak)
+            if raw_val is None:
+                return False
+            ev_val = str(raw_val).strip().lower()
+            allowed_list = (
+                [str(x).strip().lower() for x in allowed if str(x).strip()]
+                if isinstance(allowed, list)
+                else [str(allowed).strip().lower()]
+            )
+            if allowed_list and ev_val not in allowed_list:
+                return False
+
     return True
 
 
@@ -453,7 +537,10 @@ class BehavioralEngine:
 
         for ev in events:
             ip = str(ev.get("ip", "")).strip()
-            if not ip or self._cache.is_allowlisted(ip):
+            ev_engine = str(ev.get("engine") or "http").strip().lower()
+            if not ip or self._cache.is_allowlisted(
+                ip, include_trusted_proxies=(ev_engine == "http")
+            ):
                 continue
 
             ts = int(ev.get("ts") or server_now)
@@ -465,10 +552,10 @@ class BehavioralEngine:
             rule_id = str(ev.get("rule_id", ""))
             action = str(ev.get("action", "allow"))
             ref_id = str(ev.get("ref_id", ""))
-            sample_url = _format_sample_url(path, query)
+            sample_url = _format_sample_event(ev)
 
-            # 1. URL Rule escalation (or deduplicated dry-run alert)
-            if rule_id:
+            # 1. URL Rule escalation (Web/HTTP only)
+            if ev_engine == "http" and rule_id:
                 rule = self._cache.get_url_rule(rule_id)
                 if rule is not None and rule["enabled"]:
                     is_dry = bool(rule["dry_run"]) or (
@@ -536,7 +623,7 @@ class BehavioralEngine:
             # 2. Behavioral Scenarios (skip if explicitly bypassed by an allow URL rule)
             if action == "rule_allow":
                 continue
-            static = is_static_asset(path)
+            static = is_static_asset(path) if ev_engine == "http" else False
             for sc in scenarios:
                 if not self._scenario_matches_scope(sc, ev, server_now=server_now, static=static):
                     continue
@@ -544,11 +631,13 @@ class BehavioralEngine:
                 if not self._scenario_matches_event(sc, ev, static=static):
                     continue
 
+                sc_targets = normalize_target_engines(sc.get("target_engines"))
                 group_info = self._resolve_group_target(
                     str(sc.get("group_by") or "ip"),
                     ip=ip,
                     host=host,
                     asn_org=str(ev.get("asn_org") or ""),
+                    include_trusted_proxies=target_matches_surface(sc_targets, "http"),
                 )
                 if group_info is None:
                     continue
@@ -569,13 +658,28 @@ class BehavioralEngine:
                 refs: list[str] = []
                 total_hits = 0
 
-                if metric in ("distinct_paths", "distinct_ips", "distinct_uas", "distinct_queries"):
+                if metric in (
+                    "distinct_paths",
+                    "distinct_ips",
+                    "distinct_uas",
+                    "distinct_queries",
+                    "distinct_users",
+                ) or metric.startswith("distinct_attr:"):
                     if metric == "distinct_paths":
                         distinct_token = path
                     elif metric == "distinct_ips":
                         distinct_token = ip
                     elif metric == "distinct_uas":
                         distinct_token = ua or "(empty)"
+                    elif metric == "distinct_users":
+                        distinct_token = str(ev.get("username") or "").strip().lower() or "(empty)"
+                    elif metric.startswith("distinct_attr:"):
+                        attr_key = metric[len("distinct_attr:") :].strip()
+                        ev_attrs = ev.get("attributes") if isinstance(ev.get("attributes"), dict) else {}
+                        raw_attr = ev_attrs.get(attr_key)
+                        if raw_attr is None:
+                            raw_attr = ev.get(attr_key)
+                        distinct_token = str(raw_attr or "").strip().lower() or "(empty)"
                     else:
                         distinct_token = f"{path}?{query}" if query else path
                     hkey = self._redis.key("win", "scmeta", sc["id"], group_key)
@@ -649,6 +753,7 @@ class BehavioralEngine:
                         self._record_dry_run_alert(
                             ip=target_val,
                             scenario=sc["id"],
+                            engine=ev_engine,
                             node_name=node_name,
                             host=host,
                             ua=ua,
@@ -662,12 +767,16 @@ class BehavioralEngine:
                     else:
                         if sc_action not in ("ban", "challenge"):
                             sc_action = "ban"
+                        if ev_engine != "http" and sc_action == "challenge":
+                            sc_action = "ban"
                         sc_chal_diff = int(sc.get("challenge_difficulty") or 0) if sc_action == "challenge" else 0
                         self._trigger_decision(
                             ip=target_val,
                             scenario=sc["id"],
                             reason=sc["name"],
                             source="scenario",
+                            engine=ev_engine,
+                            target_engines=list(sc_targets),
                             decision_action=sc_action,
                             challenge_difficulty=sc_chal_diff,
                             target_scope=target_scope,
@@ -689,17 +798,38 @@ class BehavioralEngine:
         exp_at = int(sc.get("expires_at") or 0)
         if exp_at > 0 and exp_at <= server_now:
             return False
-        if sc["ignore_static_assets"] and static:
+
+        ev_engine = str(ev.get("engine") or "http").strip().lower()
+        src_engines = sc.get("_source_engines_set")
+        if src_engines is None:
+            raw_src = sc.get("source_engines")
+            if raw_src:
+                src_engines = frozenset(str(x).strip().lower() for x in raw_src if str(x).strip())
+            else:
+                src_engines = frozenset({"ssh"} if str(sc.get("kind") or "").startswith("ssh_") else {"http"})
+        if "*" not in src_engines and ev_engine not in src_engines:
             return False
 
-        method = str(ev.get("method") or "GET").strip().upper()
-        methods_set = sc.get("_methods_set")
-        if methods_set is None:
-            methods_set = frozenset(
-                str(m).strip().upper() for m in (sc.get("methods") or []) if str(m).strip()
-            )
-        if methods_set and method not in methods_set:
-            return False
+        if ev_engine == "http":
+            if sc["ignore_static_assets"] and static:
+                return False
+
+            method = str(ev.get("method") or "GET").strip().upper()
+            methods_set = sc.get("_methods_set")
+            if methods_set is None:
+                methods_set = frozenset(
+                    str(m).strip().upper() for m in (sc.get("methods") or []) if str(m).strip()
+                )
+            if methods_set and method not in methods_set:
+                return False
+
+            path = str(ev.get("path") or "/")
+            inc_paths = sc.get("include_paths") or []
+            if inc_paths and not path_matches_prefixes(path, inc_paths):
+                return False
+            exc_paths = sc.get("exclude_paths") or []
+            if exc_paths and path_matches_prefixes(path, exc_paths):
+                return False
 
         host = str(ev.get("host") or "")
         inc_hosts = sc.get("include_hosts") or []
@@ -707,14 +837,6 @@ class BehavioralEngine:
             return False
         exc_hosts = sc.get("exclude_hosts") or []
         if exc_hosts and host_matches_patterns(host, exc_hosts):
-            return False
-
-        path = str(ev.get("path") or "/")
-        inc_paths = sc.get("include_paths") or []
-        if inc_paths and not path_matches_prefixes(path, inc_paths):
-            return False
-        exc_paths = sc.get("exclude_paths") or []
-        if exc_paths and path_matches_prefixes(path, exc_paths):
             return False
 
         country = str(ev.get("country") or "").strip().upper()
@@ -759,23 +881,43 @@ class BehavioralEngine:
 
     def _scenario_matches_event(self, sc: dict[str, Any], ev: dict[str, Any], *, static: bool) -> bool:
         kind = sc["kind"]
+        ev_engine = str(ev.get("engine") or "http").strip().lower()
         status = int(ev.get("status") or 200)
         action = str(ev.get("action") or "allow")
         rule_id = str(ev.get("rule_id") or "")
+        ev_type = str(ev.get("event_type") or "").strip().lower()
         match_cfg = sc.get("match") if isinstance(sc.get("match"), dict) else {}
 
         if kind == "404_probing":
-            matched = status == 404 and action != "blocked"
+            matched = ev_engine == "http" and status == 404 and action != "blocked"
         elif kind == "auth_bruteforce":
-            matched = status in (401, 403) and rule_id == "" and action == "allow"
+            matched = ev_engine == "http" and status in (401, 403) and rule_id == "" and action == "allow"
         elif kind == "crawl_non_statics":
-            matched = (not static) and action != "challenge_passed"
+            matched = ev_engine == "http" and (not static) and action != "challenge_passed"
         elif kind == "rate_flood":
-            matched = action != "challenge_passed"
+            matched = ev_engine == "http" and action != "challenge_passed"
         elif kind == "5xx_abuse":
-            matched = 500 <= status <= 599 and action != "blocked"
+            matched = ev_engine == "http" and 500 <= status <= 599 and action != "blocked"
         elif kind == "pow_abuse":
-            matched = action == "challenge_failed"
+            matched = ev_engine == "http" and action == "challenge_failed"
+        elif kind == "ssh_bruteforce":
+            matched = (
+                ev_engine == "ssh"
+                and ev_type in ("ssh.auth_failed", "ssh.invalid_user", "ssh.max_auth_exceeded", "ssh.key_rejected")
+                and action != "blocked"
+            )
+        elif kind == "ssh_user_enum":
+            matched = (
+                ev_engine == "ssh"
+                and ev_type in ("ssh.invalid_user", "ssh.auth_failed")
+                and action != "blocked"
+            )
+        elif kind == "ssh_preauth_scan":
+            matched = (
+                ev_engine == "ssh"
+                and ev_type in ("ssh.connection_closed_preauth", "ssh.banner_error", "ssh.kex_error")
+                and action != "blocked"
+            )
         elif kind == "custom":
             matched = True
         else:
@@ -790,12 +932,18 @@ class BehavioralEngine:
                 match_cfg,
                 path_re=sc.get("_path_regex"),
                 query_re=sc.get("_query_regex"),
-                methods_override=sc.get("_methods_set"),
+                methods_override=sc.get("_methods_set") if ev_engine == "http" else None,
             )
         return True
 
     def _resolve_group_target(
-        self, group_by: str, *, ip: str, host: str, asn_org: str
+        self,
+        group_by: str,
+        *,
+        ip: str,
+        host: str,
+        asn_org: str,
+        include_trusted_proxies: bool = True,
     ) -> tuple[str, str, str] | None:
         gb = (group_by or "ip").strip().lower()
         if gb == "ip":
@@ -805,7 +953,9 @@ class BehavioralEngine:
             return (f"{ip}|{norm_h}", ip, "ip")
         if gb in ("subnet", "subnet_host"):
             subnet = _ip_to_subnet(ip)
-            if subnet is None or self._cache.subnet_overlaps_allowlist(subnet):
+            if subnet is None or self._cache.subnet_overlaps_allowlist(
+                subnet, include_trusted_proxies=include_trusted_proxies
+            ):
                 return None
             cidr_str = str(subnet)
             if gb == "subnet":
@@ -846,6 +996,7 @@ class BehavioralEngine:
         ref_ids: list[str],
         now: int,
         events_count: int,
+        engine: str = "http",
         country_override: str | None = None,
         asn_override: str | None = None,
     ) -> None:
@@ -889,6 +1040,7 @@ class BehavioralEngine:
                     country=country,
                     asn_org=asn_org,
                     scenario=scenario,
+                    engine=engine,
                     node_name=node_name,
                     host=host,
                     events_count=events_count,
@@ -907,6 +1059,8 @@ class BehavioralEngine:
         scenario: str,
         reason: str,
         source: str,
+        engine: str = "http",
+        target_engines: list[str] | tuple[str, ...] | None = None,
         decision_action: str = "ban",
         challenge_difficulty: int = 0,
         target_scope: str = "ip",
@@ -925,9 +1079,15 @@ class BehavioralEngine:
         )
         country, asn_org = ("", "") if target_scope == "cidr" else self._lookup_geo(ip)
         chal_diff = max(0, min(8, int(challenge_difficulty or 0))) if decision_action == "challenge" else 0
+        eff_targets = (
+            ("http",)
+            if decision_action == "challenge"
+            else normalize_target_engines(target_engines)
+        )
 
         offense_count = 1
         final_duration = base_duration
+        final_targets = eff_targets
         created_or_upgraded = False
 
         with self._db.fairway_tx() as session:
@@ -942,13 +1102,19 @@ class BehavioralEngine:
                 existing_action = existing.action or "ban"
                 existing_diff = int(getattr(existing, "challenge_difficulty", 0) or 0)
                 existing_created = int(existing.created_at or 0)
+                existing_targets = (
+                    ("http",)
+                    if existing_action == "challenge"
+                    else normalize_target_engines(getattr(existing, "target_engines_json", "[]"))
+                )
                 target_exp = 0 if base_duration == 0 else (now + base_duration)
 
                 # Account for multi-node sync propagation delay: if an identical-action decision
-                # was created within PROPAGATION_GRACE_SEC and covers the base duration (minus grace),
-                # merge instead of escalating offense_count to 2 on the first offense.
+                # was created within PROPAGATION_GRACE_SEC and covers the base duration (minus grace)
+                # AND covers the requested target_engines, merge instead of escalating offense_count.
                 same_action_covered = (
                     existing_action == decision_action
+                    and _targets_cover(existing_targets, eff_targets)
                     and (existing_action != "challenge" or existing_diff >= chal_diff)
                     and (
                         exp == 0
@@ -965,7 +1131,11 @@ class BehavioralEngine:
                     )
                 )
                 same_or_stronger = is_active and (
-                    (existing_action == "ban" and decision_action == "challenge")
+                    (
+                        existing_action == "ban"
+                        and decision_action == "challenge"
+                        and _targets_cover(existing_targets, ("http",))
+                    )
                     or same_action_covered
                 )
                 if same_or_stronger:
@@ -997,6 +1167,10 @@ class BehavioralEngine:
                         )
                     return
 
+                # Monotonic union of target_engines when merging/upgrading an active ban
+                if is_active and existing_action == "ban" and decision_action == "ban":
+                    final_targets = _merge_target_engines(existing_targets, eff_targets)
+
             if progressive and base_duration > 0 and target_scope == "ip":
                 hist = session.get(OffenseHistory, ip)
                 if hist is not None and (now - int(hist.last_ban_at)) <= OFFENSE_WINDOW_SEC:
@@ -1021,11 +1195,13 @@ class BehavioralEngine:
                 )
 
             expires_at = 0 if final_duration == 0 else (now + final_duration)
+            final_targets_json = json.dumps(list(final_targets))
             dec_stmt = self._db.upsert(Decision).values(
                 target=ip,
                 scope=target_scope,
                 action=decision_action,
                 challenge_difficulty=chal_diff,
+                target_engines_json=final_targets_json,
                 reason=reason,
                 scenario=scenario,
                 source=source,
@@ -1042,6 +1218,7 @@ class BehavioralEngine:
                         "scope": target_scope,
                         "action": dec_stmt.excluded.action,
                         "challenge_difficulty": dec_stmt.excluded.challenge_difficulty,
+                        "target_engines_json": dec_stmt.excluded.target_engines_json,
                         "reason": dec_stmt.excluded.reason,
                         "scenario": dec_stmt.excluded.scenario,
                         "source": dec_stmt.excluded.source,
@@ -1053,6 +1230,22 @@ class BehavioralEngine:
                     },
                 ).returning(Decision.id)
             )
+            record_decision_upsert(
+                session,
+                {
+                    "id": decision_id,
+                    "target": ip,
+                    "scope": target_scope,
+                    "action": decision_action,
+                    "challenge_difficulty": chal_diff,
+                    "target_engines_json": final_targets_json,
+                    "source": source,
+                    "scenario": scenario,
+                    "reason": reason,
+                    "expires_at": expires_at,
+                },
+                now=now,
+            )
 
             session.add(
                 Alert(
@@ -1060,6 +1253,7 @@ class BehavioralEngine:
                     country=country,
                     asn_org=asn_org,
                     scenario=scenario,
+                    engine=engine,
                     node_name=node_name,
                     host=host,
                     events_count=events_count,
@@ -1085,13 +1279,29 @@ class BehavioralEngine:
                 host=host,
                 country=country,
                 asn_org=asn_org,
+                engine=engine,
+                target_engines=list(final_targets),
             )
 
         if subnet_enabled and decision_action == "ban" and target_scope == "ip":
-            self._check_subnet_escalation(ip=ip, node_name=node_name, host=host, now=now)
+            self._check_subnet_escalation(
+                ip=ip,
+                node_name=node_name,
+                host=host,
+                now=now,
+                engine=engine,
+                target_engines=final_targets,
+            )
 
     def _check_subnet_escalation(
-        self, *, ip: str, node_name: str, host: str, now: int
+        self,
+        *,
+        ip: str,
+        node_name: str,
+        host: str,
+        now: int,
+        engine: str = "http",
+        target_engines: tuple[str, ...] | list[str] = (),
     ) -> None:
         try:
             addr = ipaddress.ip_address(ip)
@@ -1100,9 +1310,12 @@ class BehavioralEngine:
         if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
             addr = addr.ipv4_mapped
 
+        eff_targets = normalize_target_engines(target_engines)
         prefix = 24 if addr.version == 4 else 48
         subnet = ipaddress.ip_network(f"{addr}/{prefix}", strict=False)
-        if self._cache.subnet_overlaps_allowlist(subnet):
+        if self._cache.subnet_overlaps_allowlist(
+            subnet, include_trusted_proxies=target_matches_surface(eff_targets, "http")
+        ):
             return
 
         cidr_str = str(subnet)
@@ -1127,11 +1340,22 @@ class BehavioralEngine:
                 text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                 {"k": f"fairway_dec:{cidr_str}"},
             )
+            existing_sub = session.scalar(select(Decision).where(Decision.target == cidr_str))
+            merged_targets = eff_targets
+            if existing_sub is not None and (
+                int(existing_sub.expires_at) == 0 or int(existing_sub.expires_at) > now
+            ):
+                merged_targets = _merge_target_engines(
+                    normalize_target_engines(getattr(existing_sub, "target_engines_json", "[]")),
+                    eff_targets,
+                )
+            sub_targets_json = json.dumps(list(merged_targets))
             sub_stmt = self._db.upsert(Decision).values(
                 target=cidr_str,
                 scope="cidr",
                 action="ban",
                 challenge_difficulty=0,
+                target_engines_json=sub_targets_json,
                 reason=f"Subnet escalation ({distinct_count} banned hosts in {cidr_str})",
                 scenario="subnet_escalation",
                 source="scenario",
@@ -1146,6 +1370,7 @@ class BehavioralEngine:
                     index_elements=[Decision.target],
                     set_={
                         "action": "ban",
+                        "target_engines_json": sub_stmt.excluded.target_engines_json,
                         "expires_at": case(
                             (Decision.expires_at == 0, 0),
                             else_=scalar_max(
@@ -1156,12 +1381,29 @@ class BehavioralEngine:
                     },
                 ).returning(Decision.id)
             )
+            record_decision_upsert(
+                session,
+                {
+                    "id": decision_id,
+                    "target": cidr_str,
+                    "scope": "cidr",
+                    "action": "ban",
+                    "challenge_difficulty": 0,
+                    "target_engines_json": sub_targets_json,
+                    "source": "scenario",
+                    "scenario": "subnet_escalation",
+                    "reason": f"Subnet escalation ({distinct_count} banned hosts in {cidr_str})",
+                    "expires_at": expires_at,
+                },
+                now=now,
+            )
             session.add(
                 Alert(
                     ip=cidr_str,
                     country="",
                     asn_org="",
                     scenario="subnet_escalation",
+                    engine=engine,
                     node_name=node_name,
                     host=host,
                     events_count=distinct_count,
@@ -1182,6 +1424,8 @@ class BehavioralEngine:
                 host=host,
                 country="",
                 asn_org="",
+                engine=engine,
+                target_engines=list(merged_targets),
             )
 
     def prune_windows(self, now: int | None = None) -> None:

@@ -10,6 +10,10 @@
 
 {% block page_header_pad %}pb-0{% endblock %}
 
+{% block page_header_badges %}
+<span class="badge badge-sm badge-soft badge-info font-mono" title="Browser SHA-256 Proof-of-Work challenges run on Caddy HTTP edges only (never on host firewalls)">Web / HTTP only</span>
+{% endblock %}
+
 {% block page_header_actions %}
 <div class="flex flex-wrap items-center gap-2">
   <a

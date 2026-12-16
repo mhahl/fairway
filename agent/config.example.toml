@@ -1,0 +1,93 @@
+# Fairway Host Security Engine Configuration
+# Installed at /etc/fairway/config.toml (mode 0640, owner root:fairway)
+
+[central]
+# HTTPS URL of your Fairway Central server.
+# Non-HTTPS URLs are rejected unless allow_insecure_http = true or the host is private/loopback.
+url = "https://fairway.example.com"
+
+# Enrollment token generated in Fairway Console -> Security Engines -> Enroll.
+# You may specify either enroll_token inline, enroll_token_file, or FAIRWAY_ENROLL_TOKEN env var.
+enroll_token = ""
+# enroll_token_file = "/etc/fairway/enroll.token"
+
+# Alternatively, for a pre-provisioned Firewall Bouncer (nftables / firewalld),
+# set a static API key from Fairway Console -> Enroll -> Firewall Bouncer:
+# api_key = "sk_node_..."
+# api_key_file = "/etc/fairway/api.key"
+
+# Optional custom CA bundle for private PKI.
+# ca_file = "/etc/pki/tls/certs/fairway-ca.pem"
+insecure_skip_verify = false
+allow_insecure_http = false
+
+# Sync and telemetry flush intervals (may be overridden centrally via Node Config).
+sync_interval_sec = 15
+flush_interval_sec = 5
+event_batch_max = 250
+timeout_sec = 15
+
+[node]
+# Unique host identifier in Fairway Central (defaults to system hostname if empty).
+name = ""
+# Engine role: "hybrid" (collect + enforce), "bouncer" (enforce only), or "sensor" (collect only).
+role = "hybrid"
+state_dir = "/var/lib/fairway"
+# When true, SSH events are still collected and sent to Central,
+# but firewalld sets are kept empty.
+dry_run = false
+log_level = "INFO"
+# Optional initial Engine Tags seeded on first enrollment (Central Console edits take precedence).
+tags = []
+
+[collectors.sshd]
+enabled = true
+# "journald" (recommended on RHEL 10 / Fedora) or "file"
+source = "journald"
+units = ["sshd.service", "ssh.service"]
+identifiers = ["sshd", "sshd-session"]
+# Used only when source = "file"
+log_path = "/var/log/secure"
+# Optional usernames to skip emitting events for
+ignore_users = []
+# Set to true to also record successful SSH logins in Security Events
+record_accepted = false
+
+# Example declarative regex collector for Postfix / Dovecot / custom services:
+# [collectors.postfix]
+# type = "regex_log"
+# enabled = true
+# engine = "mail"
+# service = "postfix"
+# source = "journald"
+# units = ["postfix.service"]
+# [[collectors.postfix.rules]]
+# event_type = "mail.auth_failed"
+# pattern = 'SASL (?P<auth_method>\w+) authentication failed.*\[(?P<ip>[0-9a-fA-F:.]+)\]'
+
+[bouncer]
+# Set false (or node.role = "sensor") to run as a pure telemetry collector.
+enabled = true
+# "firewalld" (RHEL/Fedora D-Bus), "nftables" (atomic nft -f -), or "noop"
+backend = "firewalld"
+# Optional nftables settings (used when backend = "nftables"):
+# [bouncer.nftables]
+# table = "fairway"
+# chain = "input"
+# priority = -10
+# Whether to enforce Central threat blocklists alongside behavioral/manual decisions.
+# Can be overridden per-host from Fairway Central -> Engine Detail.
+enforce_blocklists = true
+ipset_v4 = "fairway_v4"
+ipset_v6 = "fairway_v6"
+zone = "drop"
+maxelem = 500000
+
+# Strictly local emergency allowlist — never overridden by Fairway Central.
+# Loopback (127.0.0.0/8, ::1/128) is always included automatically.
+local_allowlist = [
+    "127.0.0.0/8",
+    "::1/128",
+    # Add your management / bastion / WireGuard / Tailscale CIDR here:
+    # "10.0.0.0/8",
+]

@@ -243,11 +243,10 @@ def test_ui_simplification_and_clarity_pass(client, fairway_ctx):
     assert 'id="fairway-confirm-modal"' in rules_html
     assert "htmx:confirm" in rules_html
     assert "Active Fleet Sync ETag:" in rules_html
-    assert "Automatic URL/header edge rules and multi-request behavioral detectors" in rules_html
+    assert "Unified edge rules and behavioral scenarios across HTTP and SSH engines." in rules_html
 
-    # 2. /rules 3-tab layout, header Test Request toggle, Filters popover, read-only Action pills
-    assert "URL rules" in rules_html
-    assert "Scenarios" in rules_html
+    # 2. Unified /rules Detectors layout, header Test Request toggle, Filters popover, read-only Action pills
+    assert "Detectors" in rules_html
     assert "YAML editor" in rules_html
     assert "Test request" in rules_html
     assert "Filter &amp; sort" in rules_html

@@ -1,0 +1,11 @@
+// Allow the unprivileged `fairway` service user to manage firewalld ipsets
+// and zone sources over D-Bus without root privileges or CAP_NET_ADMIN.
+polkit.addRule(function(action, subject) {
+    if (subject.user === "fairway" && (
+        action.id === "org.fedoraproject.FirewallD1.all" ||
+        action.id === "org.fedoraproject.FirewallD1.config" ||
+        action.id === "org.fedoraproject.FirewallD1.info"
+    )) {
+        return polkit.Result.YES;
+    }
+});

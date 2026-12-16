@@ -77,14 +77,14 @@
     <div class="card-body p-5 gap-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="sg-heading text-base font-bold text-base-content">Traffic &amp; threat timeline</h2>
-          <p class="text-xs text-base-content/65">Aggregated edge requests, blocks, and escalated alerts ({{ range_key }})</p>
+          <h2 class="sg-heading text-base font-bold text-base-content">Fleet activity &amp; threat timeline</h2>
+          <p id="fairway-timeline-subtitle" class="text-xs text-base-content/65">Unified telemetry, blocked/denied events, challenges, and alerts across all security engines ({{ range_key }})</p>
         </div>
         <div class="flex flex-wrap items-center gap-4 text-xs text-base-content/80">
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span>Total requests</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span>Blocked</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span>Challenged</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span>Alerts</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-info"></span><span>Total events</span></span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-error"></span><span>Blocked / denied</span></span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-accent"></span><span>Challenged</span></span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 rounded-full bg-warning"></span><span>Alerts</span></span>
           <span id="fairway-timeline-updated" class="font-mono tabular-nums text-xs text-base-content/60"></span>
         </div>
       </div>
@@ -116,6 +116,9 @@
               <a href="{{ url_for('ui.logs', q=item.ip) }}" class="flex items-center gap-1.5 min-w-0 hover:underline">
                 <span aria-hidden="true">{{ item.country|country_flag }}</span>
                 <span class="font-mono tabular-nums font-medium truncate">{{ item.ip }}</span>
+                {% for src in (item.sources or []) %}
+                <span class="badge badge-xs badge-ghost font-mono uppercase shrink-0">{{ src }}</span>
+                {% endfor %}
               </a>
               <span class="font-mono tabular-nums text-error font-medium shrink-0">{{ item.hits|fmt_num }}</span>
             </div>
@@ -132,18 +135,22 @@
       </div>
     </div>
 
-    <!-- Top Targeted Hosts -->
+    <!-- Top Targeted Services & Hosts -->
     <div class="card card-border card-sm bg-base-100 border-base-300">
       <div class="card-body gap-3">
         <div class="flex items-center justify-between">
-          <h3 class="sg-heading text-sm font-bold text-base-content">Top targeted hosts</h3>
-          <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-primary">Explorer</a>
+          <h3 class="sg-heading text-sm font-bold text-base-content">Top targets</h3>
+          <a href="{{ url_for('ui.logs') }}" class="link link-hover text-xs text-primary">Activity</a>
         </div>
         {% if top_hosts %}
         <div class="space-y-2">
           {% for h in top_hosts %}
-          <a href="{{ url_for('ui.logs', host=h.host if h.host != '(no host)' else '') }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
-            <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
+          {% set tgt_url = url_for('ui.logs', source='ssh', node=h.node_name) if h.kind == 'ssh' else url_for('ui.logs', host=(h.host if h.host != '(no host)' else '')) %}
+          <a href="{{ tgt_url }}" class="flex items-center justify-between gap-2 p-2.5 rounded-field bg-base-200 border border-base-300 hover:border-primary/60 transition-colors">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="badge badge-xs badge-ghost font-mono uppercase shrink-0">{{ 'SSH' if h.kind == 'ssh' else 'HTTP' }}</span>
+              <span class="font-mono tabular-nums text-xs truncate">{{ h.host }}</span>
+            </div>
             <div class="flex items-center gap-1.5 text-xs font-mono tabular-nums shrink-0">
               <span class="text-error">{{ h.blocked|fmt_num }}</span>
               <span class="text-base-content/40">/</span>
@@ -153,7 +160,7 @@
           {% endfor %}
         </div>
         {% else %}
-        <div class="py-8 text-center text-xs text-base-content/60">Waiting for access telemetry from edge nodes.</div>
+        <div class="py-8 text-center text-xs text-base-content/60">Waiting for telemetry from enrolled security engines.</div>
         {% endif %}
       </div>
     </div>
@@ -273,7 +280,7 @@
         labels: [],
         datasets: [
           {
-            label: 'Total requests',
+            label: 'Total events',
             data: [],
             borderColor: pal.primary,
             backgroundColor: makeGrad(pal.primaryFill),
@@ -284,7 +291,7 @@
             pointHoverRadius: 4
           },
           {
-            label: 'Blocked',
+            label: 'Blocked / denied',
             data: [],
             borderColor: pal.error,
             backgroundColor: makeGrad(pal.errorFill),
@@ -376,8 +383,10 @@
       });
     }
 
+    var baseTimelineUrl = "{{ url_for('ui.ui_timeline', range=range_key, engine='all') }}";
+
     function refreshChart() {
-      fetch("{{ url_for('ui.ui_timeline', range=range_key) }}")
+      fetch(baseTimelineUrl)
         .then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();

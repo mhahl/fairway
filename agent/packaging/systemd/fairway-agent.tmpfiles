@@ -1,0 +1,2 @@
+d /etc/fairway 0750 root fairway -
+d /var/lib/fairway 0750 fairway fairway -

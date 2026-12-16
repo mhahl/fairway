@@ -20,9 +20,21 @@ from urllib3.util import connection as urllib3_connection
 
 _ORIG_REQUESTS_GET = requests.get
 
-from .cache import BlocklistCIDRIndex, CF_AUTO_NOTE
+from .cache import (
+    BlocklistCIDRIndex,
+    CF_AUTO_NOTE,
+    normalize_target_engines,
+    target_matches_surface,
+)
 from .config import allow_private_feeds_enabled
-from .models import AccessLog, Allowlist, Blocklist, BlocklistEntry, Decision
+from .models import (
+    AccessLog,
+    Allowlist,
+    Blocklist,
+    BlocklistEntry,
+    Decision,
+    SecurityEvent,
+)
 
 MAX_FEED_BYTES = 25 * 1024 * 1024  # 25 MB
 FEED_TIMEOUT_SEC = 30
@@ -774,11 +786,17 @@ def preview_feed_impact(
     fmt: str = "lines",
     min_score: int = 0,
     auth_header: str = "",
+    action: str = "ban",
+    target_engines: list[str] | tuple[str, ...] | str | None = None,
     geoip=None,
 ) -> dict[str, Any]:
-    """Fetch/compile a candidate feed without saving and compare against last-24h client IPs."""
+    """Fetch/compile a candidate feed without saving and compare against last-24h Web & Host IPs."""
     kind_clean = (kind or "http").strip().lower()
     fmt_clean = (fmt or "lines").strip().lower()
+    action_clean = (action or "ban").strip().lower()
+    if action_clean not in ("ban", "challenge"):
+        action_clean = "ban"
+    eff_targets = ("http",) if action_clean == "challenge" else normalize_target_engines(target_engines)
     if kind_clean not in VALID_FEED_KINDS:
         return {"ok": False, "error": f"Unsupported feed kind: {kind_clean}"}
     if fmt_clean not in VALID_FEED_FORMATS:
@@ -801,38 +819,87 @@ def preview_feed_impact(
     matcher = _build_entry_matcher(entries)
     since = int(time.time()) - 86400
     hits_col = func.count().label("hits")
-    with db.logs_session() as session:
-        recent_rows = session.execute(
-            select(AccessLog.ip, hits_col)
-            .where(AccessLog.ts >= since)
-            .group_by(AccessLog.ip)
-            .order_by(hits_col.desc())
-            .limit(5000)
-        ).mappings().all()
 
-    would_block_ips = 0
-    would_block_requests = 0
+    applies_http = target_matches_surface(eff_targets, "http")
+    applies_host = action_clean == "ban" and target_matches_surface(eff_targets, "host")
+
+    web_rows = []
+    host_rows = []
+    with db.logs_session() as session:
+        if applies_http:
+            web_rows = session.execute(
+                select(AccessLog.ip, hits_col)
+                .where(AccessLog.ts >= since)
+                .group_by(AccessLog.ip)
+                .order_by(hits_col.desc())
+                .limit(5000)
+            ).mappings().all()
+        if applies_host:
+            host_rows = session.execute(
+                select(SecurityEvent.ip, hits_col)
+                .where(SecurityEvent.ts >= since)
+                .group_by(SecurityEvent.ip)
+                .order_by(hits_col.desc())
+                .limit(5000)
+            ).mappings().all()
+
+    web_would_block_ips = 0
+    web_would_block_requests = 0
+    host_would_block_ips = 0
+    host_would_block_events = 0
     allowlisted_exempt_ips = 0
+    seen_affected_ips: set[str] = set()
+    seen_allowlisted_ips: set[str] = set()
     matched_samples: list[dict[str, Any]] = []
 
-    for r in recent_rows:
+    for r in web_rows:
         ip_str = r["ip"]
         cidr = _match_ip_in_matcher(ip_str, matcher)
         if cidr is None:
             continue
-        is_allowed = bool(cache is not None and cache.is_allowlisted(ip_str))
+        is_allowed = bool(cache is not None and cache.is_allowlisted(ip_str, include_trusted_proxies=True))
         hits = int(r["hits"])
         if is_allowed:
-            allowlisted_exempt_ips += 1
+            if ip_str not in seen_allowlisted_ips:
+                seen_allowlisted_ips.add(ip_str)
+                allowlisted_exempt_ips += 1
         else:
-            would_block_ips += 1
-            would_block_requests += hits
+            web_would_block_ips += 1
+            web_would_block_requests += hits
+            seen_affected_ips.add(ip_str)
         if len(matched_samples) < 10:
             matched_samples.append(
                 {
                     "ip": ip_str,
                     "cidr": cidr,
                     "hits": hits,
+                    "surface": "http",
+                    "allowlisted": is_allowed,
+                }
+            )
+
+    for r in host_rows:
+        ip_str = r["ip"]
+        cidr = _match_ip_in_matcher(ip_str, matcher)
+        if cidr is None:
+            continue
+        is_allowed = bool(cache is not None and cache.is_allowlisted(ip_str, include_trusted_proxies=False))
+        hits = int(r["hits"])
+        if is_allowed:
+            if ip_str not in seen_allowlisted_ips:
+                seen_allowlisted_ips.add(ip_str)
+                allowlisted_exempt_ips += 1
+        else:
+            host_would_block_ips += 1
+            host_would_block_events += hits
+            seen_affected_ips.add(ip_str)
+        if len(matched_samples) < 10:
+            matched_samples.append(
+                {
+                    "ip": ip_str,
+                    "cidr": cidr,
+                    "hits": hits,
+                    "surface": "host",
                     "allowlisted": is_allowed,
                 }
             )
@@ -841,9 +908,14 @@ def preview_feed_impact(
         "ok": True,
         "entry_count": len(entries),
         "sample_entries": [t for t, _ in entries[:5]],
-        "recent_ips_checked": len(recent_rows),
-        "would_block_ips": would_block_ips,
-        "would_block_requests": would_block_requests,
+        "recent_ips_checked": len(web_rows) + len(host_rows),
+        "would_block_ips": len(seen_affected_ips),
+        "would_block_requests": web_would_block_requests + host_would_block_events,
+        "web_would_block_ips": web_would_block_ips,
+        "web_would_block_requests": web_would_block_requests,
+        "host_would_block_ips": host_would_block_ips,
+        "host_would_block_events": host_would_block_events,
+        "target_engines": list(eff_targets),
         "allowlisted_exempt_ips": allowlisted_exempt_ips,
         "matched_samples": matched_samples,
     }
@@ -871,9 +943,20 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
     now = int(time.time())
     with db.fairway_session() as session:
         feed_meta = {
-            r["id"]: (r["name"], bool(r["enabled"]), (r["action"] or "ban"))
+            r["id"]: (
+                r["name"],
+                bool(r["enabled"]),
+                (r["action"] or "ban"),
+                normalize_target_engines(r["target_engines_json"]),
+            )
             for r in session.execute(
-                select(Blocklist.id, Blocklist.name, Blocklist.enabled, Blocklist.action)
+                select(
+                    Blocklist.id,
+                    Blocklist.name,
+                    Blocklist.enabled,
+                    Blocklist.action,
+                    Blocklist.target_engines_json,
+                )
             ).mappings().all()
         }
         allow_rows = session.execute(
@@ -885,6 +968,7 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
                 Decision.target,
                 Decision.scope,
                 Decision.action,
+                Decision.target_engines_json,
                 Decision.reason,
                 Decision.source,
                 Decision.expires_at,
@@ -902,13 +986,16 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
         if key in seen_pairs:
             continue
         seen_pairs.add(key)
-        feed_name, enabled, feed_action = meta
+        feed_name, enabled, feed_action, feed_targets = meta
+        eff_targets = feed_targets
         matches.append(
             {
                 "feed_id": feed_id,
                 "feed_name": feed_name,
                 "enabled": enabled,
                 "action": feed_action,
+                "target_engines": list(eff_targets),
+                "target_tags": list(eff_targets),
                 "target": target,
                 "scope": scope,
             }
@@ -935,11 +1022,15 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
         except ValueError:
             continue
         if net.version == addr.version and int(net.network_address) <= ip_int <= int(net.broadcast_address):
+            dec_action = r["action"] or "ban"
+            dec_targets = normalize_target_engines(r["target_engines_json"])
             decision_matches.append(
                 {
                     "id": r["id"],
                     "target": r["target"],
-                    "action": r["action"],
+                    "action": dec_action,
+                    "target_engines": list(dec_targets),
+                    "target_tags": list(dec_targets),
                     "reason": r["reason"],
                     "source": r["source"],
                     "expires_at": int(r["expires_at"]),
@@ -947,15 +1038,54 @@ def lookup_ip_in_blocklists(db, cache, ip_str: str) -> dict[str, Any]:
             )
 
     enabled_matches = [m for m in matches if m["enabled"]]
-    allowlisted = bool(cache is not None and cache.is_allowlisted(norm_ip)) or any(
-        a["kind"] == "allow" for a in allowlist_matches
-    )
+    allowlisted_http = bool(
+        cache is not None and cache.is_allowlisted(norm_ip, include_trusted_proxies=True)
+    ) or bool(allowlist_matches)
+    allowlisted_host = bool(
+        cache is not None and cache.is_allowlisted(norm_ip, include_trusted_proxies=False)
+    ) or any(a["kind"] == "allow" for a in allowlist_matches)
+
+    http_verdict = "allow"
+    if not allowlisted_http:
+        has_http_ban = any(
+            d["action"] == "ban" and target_matches_surface(d["target_engines"], "http")
+            for d in decision_matches
+        ) or any(
+            m["action"] == "ban" and target_matches_surface(m["target_engines"], "http")
+            for m in enabled_matches
+        )
+        has_http_chal = any(
+            d["action"] == "challenge" for d in decision_matches
+        ) or any(m["action"] == "challenge" for m in enabled_matches)
+        if has_http_ban:
+            http_verdict = "ban"
+        elif has_http_chal:
+            http_verdict = "challenge"
+
+    host_verdict = "allow"
+    if not allowlisted_host:
+        has_host_ban = any(
+            d["action"] == "ban" and target_matches_surface(d["target_engines"], "host")
+            for d in decision_matches
+        ) or any(
+            m["action"] == "ban" and target_matches_surface(m["target_engines"], "host")
+            for m in enabled_matches
+        )
+        if has_host_ban:
+            host_verdict = "ban"
 
     return {
         "ip": norm_ip,
         "matches": matches,
         "enabled_match_count": len(enabled_matches),
-        "allowlisted": allowlisted,
+        "allowlisted": allowlisted_http,
+        "allowlisted_http": allowlisted_http,
+        "allowlisted_host": allowlisted_host,
+        "verdicts": {
+            "http": http_verdict,
+            "host": host_verdict,
+        },
+        "verdicts_agree": (http_verdict == host_verdict and allowlisted_http == allowlisted_host),
         "allowlist_matches": allowlist_matches,
         "decision_matches": decision_matches,
     }

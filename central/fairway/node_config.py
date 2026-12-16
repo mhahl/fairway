@@ -16,6 +16,7 @@ MAX_PATTERN_LEN = 256
 
 SCALAR_KEYS = (
     "dry_run",
+    "enforce_blocklists",
     "block_mode",
     "block_status",
     "log_static_assets",
@@ -173,6 +174,10 @@ def normalize_node_config(
     dry_run = _parse_optional_bool(raw.get("dry_run"), "dry_run")
     if dry_run is not None:
         out["dry_run"] = dry_run
+
+    enf_bl = _parse_optional_bool(raw.get("enforce_blocklists"), "enforce_blocklists")
+    if enf_bl is not None:
+        out["enforce_blocklists"] = enf_bl
 
     raw_bm = raw.get("block_mode")
     if raw_bm is not None and str(raw_bm).strip() != "":

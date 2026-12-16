@@ -19,12 +19,14 @@ from .models import (
     Blocklist,
     BlocklistEntry,
     Decision,
+    DecisionChangelog,
     FairwayBase,
     LogsBase,
     Node,
     OffenseHistory,
     PowPolicy,
     Scenario,
+    SecurityEvent,
     Setting,
     SystemBlob,
     URLRule,
@@ -216,6 +218,12 @@ class DatabaseManager:
                 conn, "nodes", "synced_config_etag", "TEXT NOT NULL DEFAULT ''"
             )
             self._ensure_column(
+                conn, "nodes", "tags_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "nodes", "role", "TEXT NOT NULL DEFAULT 'hybrid'"
+            )
+            self._ensure_column(
                 conn, "blocklists", "action", "TEXT NOT NULL DEFAULT 'ban'"
             )
             self._ensure_column(
@@ -312,12 +320,34 @@ class DatabaseManager:
             self._ensure_column(
                 conn, "decisions", "challenge_difficulty", "INTEGER NOT NULL DEFAULT 0"
             )
+            self._ensure_column(
+                conn, "nodes", "engine_type", "TEXT NOT NULL DEFAULT 'caddy'"
+            )
+            self._ensure_column(
+                conn, "nodes", "capabilities_json", "TEXT NOT NULL DEFAULT '{}'"
+            )
+            self._ensure_column(
+                conn, "decisions", "target_engines_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "alerts", "engine", "TEXT NOT NULL DEFAULT 'http'"
+            )
+            self._ensure_column(
+                conn, "blocklists", "target_engines_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "source_engines_json", "TEXT NOT NULL DEFAULT '[\"http\"]'"
+            )
+            self._ensure_column(
+                conn, "scenarios", "target_engines_json", "TEXT NOT NULL DEFAULT '[]'"
+            )
 
             # Ensure critical operational indexes exist on upgraded databases as well as fresh installs.
             for idx_ddl in (
                 "CREATE INDEX IF NOT EXISTS idx_nodes_api_key_hash ON nodes (api_key_hash)",
                 "CREATE INDEX IF NOT EXISTS idx_alerts_decision_id ON alerts (decision_id)",
                 "CREATE INDEX IF NOT EXISTS idx_alerts_ip_scenario_created ON alerts (ip, scenario, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_alerts_engine_created ON alerts (engine, created_at DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_offense_history_last_ban ON offense_history (last_ban_at)",
             ):
                 conn.execute(text(idx_ddl))
@@ -458,6 +488,7 @@ class DatabaseManager:
                 Alert,
                 BlocklistEntry,
                 Blocklist,
+                DecisionChangelog,
                 Decision,
                 Node,
                 URLRule,
@@ -472,6 +503,7 @@ class DatabaseManager:
                 session.execute(delete(model))
         with self.logs_tx() as session:
             session.execute(delete(AccessLog))
+            session.execute(delete(SecurityEvent))
 
     def close_all(self) -> None:
         self.fairway_engine.dispose()

@@ -1,14 +1,16 @@
 # Fairway
 
-**Fairway** is an open-source, Caddy-native collaborative WAF, behavioral intrusion prevention system, and Proof-of-Work edge shield.
+**Fairway** is an open-source, multi-engine collaborative WAF, Linux host intrusion prevention system, and Proof-of-Work edge shield.
 
-A fleet of **`fairway-caddy`** reverse-proxy edge nodes enforces allowlists, CIDR tries, RE2 rules, edge rate limits, and SHA-256 Compute Challenges lock-free in memory while streaming compact access metadata to a stateless, high-availability **`fairway-central`** control plane (PostgreSQL + Redis) for cross-node behavioral detection, custom anomaly detectors, threat feed compilation, and fleet-wide ban propagation.
+A fleet of **`fairway-caddy`** Web edge nodes and **`fairway-agent`** Linux host engines (OpenSSH + `firewalld`) enforces shared allowlists, threat blocklists, CIDR tries, RE2 HTTP rules, and SHA-256 Compute Challenges while streaming compact telemetry to a stateless, high-availability **`fairway-central`** control plane (PostgreSQL + Redis) for cross-engine behavioral detection and fleet-wide ban propagation.
 
 ---
 
 ## Key Capabilities
 
-- **Zero-latency edge enforcement (`fairway-caddy`)**: Evaluates allowlists, `bart.Lite` IP/CIDR tries, compiled Go RE2 rules, per-rule edge rate limits, and 60-second local instant bans via `atomic.Pointer` with zero synchronous network calls on the request hot path.
+- **Zero-latency Web enforcement (`fairway-caddy`)**: Evaluates allowlists, `bart.Lite` IP/CIDR tries, compiled Go RE2 rules, per-rule edge rate limits, and 60-second local instant bans via `atomic.Pointer` with zero synchronous network calls on the request hot path.
+- **Linux Host security engine (`fairway-agent`)**: Zero-PyPI-dependency Python 3.12+ RPM daemon for **RHEL 10 & Fedora** that streams OpenSSH (`sshd` / `sshd-session`) events from `journald` or `/var/log/secure` and enforces cross-engine bans directly via `firewalld` D-Bus (`fairway_v4` / `fairway_v6` ipsets in the `drop` zone) as an unprivileged `fairway` user authorized via Polkit (SELinux Enforcing compatible).
+- **Unified multi-engine policy**: Separate detection source (`http` / `ssh` / `*`) from enforcement target (`All engines` / `Web only` / `Hosts only`), with allow-only subtraction on host firewalls (never subtracting Cloudflare/CDN `trusted_proxy` ranges) and optional per-host blocklist opt-out (`enforce_blocklists = false`).
 - **Fail-open resilience**: Edge nodes persist gzipped snapshots (`/data/fairway/state.json.gz`) and node credentials (`/data/fairway/credentials.json`) to survive restarts and control-plane outages without dropping legitimate traffic.
 - **Compute Challenge (Proof of Work)**: Zero-dependency Web Worker SHA-256 challenges enforced at the Caddy edge across five surfaces (host policies, URL/header rules, behavioral scenarios, IP/blocklists, and Caddyfile directives) with `auto` / `interactive` modes, fleet-shared HMAC cookies (`Host + User-Agent + /24 or /64`), replay protection, and strict `429` JSON responses for non-browser clients.
 - **Declarative behavioral detectors**: Cross-node Redis Lua sliding windows supporting both built-in detectors (`404_probing`, `auth_bruteforce`, `crawl_non_statics`, `rate_flood`, `5xx_abuse`, `pow_abuse`) and **custom declarative detectors** (`kind: custom`) with `groupBy` (`ip`, `subnet`, `ip_host`, `subnet_host`, `asn`), `metric` (`count`, `distinct_paths`, `distinct_ips`, `distinct_uas`, `distinct_queries`, `ratio`), GeoIP/ASN/CIDR scoping, `cooldownSec`, `expiresAt`, and `log_only` / `challenge` / `ban` actions.
@@ -22,23 +24,22 @@ A fleet of **`fairway-caddy`** reverse-proxy edge nodes enforces allowlists, CID
 ## Architecture
 
 ```text
-Internet Traffic
-       │
-       ▼
-┌─────────────────────────────────────────┐
-│  fairway-caddy (Edge Nodes, 1..N)       │
-│  • Lock-free bart.Lite CIDR trie        │
-│  • Compiled RE2 URL/header/cookie rules │
-│  • Edge rate limits & PoW Web Worker    │
-│  • 60s local instant-ban cache          │
-│  • /data/fairway/state.json.gz cache    │
-└──────────┬───────────────────▲──────────┘
-           │ POST /api/v1/events│ GET /api/v1/sync (ETag + gzip)
-           ▼                    │
-┌─────────────────────────────────────────┐
-│  fairway-central (Stateless HA, 1..N)   │
+Internet HTTP Traffic                     Internet SSH / Host Traffic
+       │                                           │
+       ▼                                           ▼
+┌─────────────────────────────────┐     ┌─────────────────────────────────┐
+│ fairway-caddy (Web Engines)     │     │ fairway-agent (Linux Hosts)     │
+│ • Lock-free bart.Lite CIDR trie │     │ • OpenSSH journald/file tailer  │
+│ • RE2 URL/header rules & PoW    │     │ • firewalld D-Bus ipsets (drop) │
+│ • /data/fairway/state.json.gz   │     │ • /var/lib/fairway/state.json.gz│
+└──────────┬──────────────▲───────┘     └──────────┬──────────────▲───────┘
+           │ POST /events │ GET /sync              │ POST /events │ GET /sync?scope=decisions
+           └───────┬──────┴────────────────────────┴───────┬──────┘
+                   ▼                                       │
+┌─────────────────────────────────────────┐                │
+│  fairway-central (Stateless HA, 1..N)   │────────────────┘
 │  • oauth2-proxy (:5000) -> Gunicorn     │
-│  • BehavioralEngine & SyncCache         │
+│  • BehavioralEngine & 3-Profile Cache   │
 │  • Console UI (HTMX + Alpine + DaisyUI) │
 └──────────┬───────────────────┬──────────┘
            ▼                   ▼
@@ -46,8 +47,9 @@ Internet Traffic
 │ Redis (StatefulSet) │ │ PostgreSQL          │
 │ • Sliding windows   │ │ • Rules, decisions  │
 │ • SyncCache & ETag  │ │ • Alerts, nodes     │
-│ • Heartbeats/locks  │ │ • Access logs/GeoIP │
-└──────────▲──────────┘ └──────────▲──────────┘
+│ • Heartbeats/locks  │ │ • Access & Security │
+└──────────▲──────────┘ │   Events + GeoIP    │
+           │            └──────────▲──────────┘
            └───────────┬───────────┘
            ┌───────────┴───────────┐
            │ Kubernetes CronJobs   │
@@ -117,6 +119,28 @@ health.example.com {
     fairway off
     respond "ok" 200
 }
+```
+
+### Linux Host Security Engine (`fairway-agent` on RHEL 10 / Fedora)
+
+Install the RPM from GitHub Releases (installs disabled by default with unprivileged `fairway` user, systemd hardening, and Polkit rule for `firewalld` D-Bus):
+
+```bash
+# Install RPM (EL10 or Fedora)
+sudo dnf install ./fairway-agent-*.noarch.rpm
+
+# Generate /etc/fairway/config.toml (0640 root:fairway) with your management CIDR allowlisted
+sudo fairway-agent init \
+  --url https://fairway.example.com \
+  --token enr_your_token_here \
+  --allow 10.0.0.0/8 \
+  --verify-enroll
+
+# Enable and start the daemon
+sudo systemctl enable --now fairway-agent
+
+# Verify parsing locally against sample OpenSSH logs
+journalctl -u sshd -n 50 --no-pager | fairway-agent test-log
 ```
 
 ### Kubernetes CRD Rules & Custom Detectors

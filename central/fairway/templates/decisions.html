@@ -79,6 +79,15 @@
       <option value="{{ src }}" {{ 'selected' if source_filter == src }}>{{ lbl }}</option>
       {% endfor %}
     </select>
+
+    <select name="target_engine" x-model="targetEngineFilter" aria-label="Filter by enforcement scope or tag" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
+      <option value="all" {{ 'selected' if target_engine_filter == 'all' }}>All scopes</option>
+      <option value="http" {{ 'selected' if target_engine_filter == 'http' }}>Surface: http</option>
+      <option value="host" {{ 'selected' if target_engine_filter == 'host' }}>Surface: host</option>
+      {% for t in (fleet_tags or []) %}
+      <option value="{{ t }}" {{ 'selected' if target_engine_filter == t }}>Tag: {{ t }}</option>
+      {% endfor %}
+    </select>
     {% else %}
     <select name="feed" x-model="feedFilter" aria-label="Filter by blocklist feed" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[260px]">
       <option value="">All enabled feeds</option>
@@ -284,7 +293,7 @@
             <legend class="fieldset-legend text-xs font-medium text-base-content/80">Enforcement action</legend>
             <input type="hidden" name="action" :value="decAction">
             <div role="tablist" aria-label="Enforcement action" class="tabs tabs-box tabs-sm grid grid-cols-2">
-              <button type="button" role="tab" :aria-selected="decAction === 'ban'" @click="decAction = 'ban'" class="tab text-xs" :class="decAction === 'ban' ? 'tab-active' : 'text-base-content/70'">Hard ban (403)</button>
+              <button type="button" role="tab" :aria-selected="decAction === 'ban'" @click="decAction = 'ban'" class="tab text-xs" :class="decAction === 'ban' ? 'tab-active' : 'text-base-content/70'">Hard ban (403 / Drop)</button>
               <button type="button" role="tab" :aria-selected="decAction === 'challenge'" @click="decAction = 'challenge'" class="tab text-xs" :class="decAction === 'challenge' ? 'tab-active' : 'text-base-content/70'">Compute challenge</button>
             </div>
           </fieldset>
@@ -305,6 +314,36 @@
             <label for="ban-reason" class="label text-xs font-medium text-base-content/80">Reason</label>
             <input id="ban-reason" type="text" name="reason" placeholder="Suspicious scanning activity" class="input input-sm w-full bg-base-100 border-base-300">
           </fieldset>
+          <details class="rounded-box border border-base-300 bg-base-200/70 group">
+            <summary class="px-3 py-2 cursor-pointer list-none text-xs font-medium text-base-content/80 flex items-center justify-between select-none">
+              <span class="flex items-center gap-1.5">
+                <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+                <span>Optional: Restrict to specific tags or engines</span>
+              </span>
+              <span class="badge badge-xs badge-ghost font-mono" x-text="decTargetTags.trim() ? decTargetTags.trim() : 'Fleet-wide'"></span>
+            </summary>
+            <div class="px-3 pb-3 pt-2 border-t border-base-300 space-y-2">
+              <input
+                id="ban-target-tags"
+                type="text"
+                name="target_tags"
+                x-model="decTargetTags"
+                placeholder="Leave blank for all engines (e.g. prod, bastion, http, host)"
+                class="input input-xs w-full bg-base-100 border-base-300 font-mono"
+              >
+              <div class="flex flex-wrap items-center gap-1">
+                {% for chip in ((fleet_tags or []) + ['http', 'host']) %}
+                <button
+                  type="button"
+                  @click="toggleDecTag('{{ chip }}')"
+                  class="btn btn-xs h-5 min-h-0 px-1.5 font-mono text-xs"
+                  :class="hasDecTag('{{ chip }}') ? 'btn-primary btn-soft' : 'bg-base-100 border-base-300 text-base-content/70'"
+                >{{ chip }}</button>
+                {% endfor %}
+              </div>
+              <p class="text-xs text-base-content/60">Matches any engine with at least one selected tag or capability. Compute challenges automatically apply only to HTTP-capable engines.</p>
+            </div>
+          </details>
         </div>
         <div class="modal-action m-0 px-5 py-3 sg-box-bar border-t border-base-300 flex justify-end gap-2">
           <button type="button" @click="banModal = false" class="btn btn-sm border-base-300 bg-base-100">Cancel</button>
@@ -324,6 +363,7 @@
     'q': q,
     'actionFilter': action_filter,
     'sourceFilter': source_filter,
+    'targetEngineFilter': target_engine_filter,
     'feedFilter': feed_filter,
     'bulkUrl': url_for('ui.bulk_decisions_action'),
     'allowlistQuickUrl': url_for('ui.add_allowlist', quick=1),
@@ -336,11 +376,25 @@
       q: __fairwayDecisionsInit.q || '',
       actionFilter: __fairwayDecisionsInit.actionFilter || 'all',
       sourceFilter: __fairwayDecisionsInit.sourceFilter || 'all',
+      targetEngineFilter: __fairwayDecisionsInit.targetEngineFilter || 'all',
       feedFilter: __fairwayDecisionsInit.feedFilter || '',
 
       banModal: false,
       duration: '86400',
       decAction: 'ban',
+      decTargetTags: '',
+
+      hasDecTag(tag) {
+        return (this.decTargetTags || '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean).includes(tag);
+      },
+
+      toggleDecTag(tag) {
+        const list = (this.decTargetTags || '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+        const idx = list.indexOf(tag);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(tag);
+        this.decTargetTags = list.join(', ');
+      },
 
       visibleRows: [],
       selected: {},
@@ -363,7 +417,7 @@
 
       get hasActiveFilters() {
         if (this.tab === 'active') {
-          return this.q.trim() !== '' || this.actionFilter !== 'all' || this.sourceFilter !== 'all';
+          return this.q.trim() !== '' || this.actionFilter !== 'all' || this.sourceFilter !== 'all' || this.targetEngineFilter !== 'all';
         }
         return this.q.trim() !== '' || this.feedFilter !== '';
       },
@@ -432,6 +486,7 @@
         this.q = '';
         this.actionFilter = 'all';
         this.sourceFilter = 'all';
+        this.targetEngineFilter = 'all';
         this.feedFilter = '';
         this.$nextTick(() => this.triggerFilter(true));
       },
@@ -569,6 +624,7 @@
               q: this.q,
               action: this.actionFilter,
               source: this.sourceFilter,
+              target_engine: this.targetEngineFilter,
               p: pInput ? pInput.value : '1',
               per_page: ppInput ? ppInput.value : '50',
             },

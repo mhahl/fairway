@@ -1,0 +1,113 @@
+# Built-in OpenSSH host security scenarios (Kubernetes FairwayScenario CRDs).
+# Core brute-force, root login, and user enumeration scenarios enforce across all engines
+# (Web + Host firewalls) by default; distributed subnet escalation starts in dryRun: true.
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: ssh-bruteforce
+  labels:
+    fairway.io/category: ssh
+  annotations:
+    fairway.io/id: ssh_bruteforce
+spec:
+  displayName: SSH Authentication Brute-Force
+  kind: ssh_bruteforce
+  sourceEngines:
+    - ssh
+  groupBy: ip
+  metric: count
+  threshold: 6
+  windowSec: 300
+  distinctPaths: false
+  ignoreStaticAssets: false
+  action: ban
+  banDurationSec: 14400
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: ssh-root-bruteforce
+  labels:
+    fairway.io/category: ssh
+  annotations:
+    fairway.io/id: ssh_root_bruteforce
+spec:
+  displayName: SSH Privileged Account Brute-Force (root / admin)
+  kind: custom
+  sourceEngines:
+    - ssh
+  groupBy: ip
+  metric: count
+  threshold: 3
+  windowSec: 300
+  distinctPaths: false
+  ignoreStaticAssets: false
+  match:
+    eventTypes:
+      - ssh.auth_failed
+      - ssh.invalid_user
+      - ssh.key_rejected
+    usernames:
+      - root
+      - admin
+      - administrator
+  action: ban
+  banDurationSec: 28800
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: ssh-user-enumeration
+  labels:
+    fairway.io/category: ssh
+  annotations:
+    fairway.io/id: ssh_user_enumeration
+spec:
+  displayName: SSH Username Enumeration (Distinct Users)
+  kind: ssh_user_enum
+  sourceEngines:
+    - ssh
+  groupBy: ip
+  metric: distinct_users
+  threshold: 5
+  windowSec: 600
+  distinctPaths: false
+  ignoreStaticAssets: false
+  action: ban
+  banDurationSec: 28800
+  enabled: true
+  dryRun: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: ssh-distributed-subnet-bruteforce
+  labels:
+    fairway.io/category: ssh
+  annotations:
+    fairway.io/id: ssh_distributed_subnet_bruteforce
+spec:
+  displayName: Distributed SSH Brute-Force (Distinct IPs/Subnet)
+  kind: custom
+  sourceEngines:
+    - ssh
+  groupBy: subnet
+  metric: distinct_ips
+  threshold: 4
+  windowSec: 600
+  distinctPaths: false
+  ignoreStaticAssets: false
+  match:
+    eventTypes:
+      - ssh.auth_failed
+      - ssh.invalid_user
+      - ssh.max_auth_exceeded
+  action: ban
+  banDurationSec: 14400
+  cooldownSec: 300
+  enabled: true
+  dryRun: true

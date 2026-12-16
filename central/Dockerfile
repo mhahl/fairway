@@ -7,7 +7,7 @@ COPY fairway/static/sigaint-daisyui-plugin.css ./fairway/static/sigaint-daisyui-
 COPY fairway/static/yaml_editor.js ./fairway/static/yaml_editor.js
 COPY fairway/static/icons.js ./fairway/static/icons.js
 COPY fairway/templates ./fairway/templates
-COPY fairway/ui.py ./fairway/ui.py
+COPY fairway/ui ./fairway/ui
 RUN npm run build:fonts && npm run build:css && npm run build:editor && npm run build:icons
 
 FROM ghcr.io/sigaint-au/oidc-proxy-sigaint:latest AS oauth2-proxy

@@ -147,14 +147,22 @@
           {% endif %}
         </div>
 
-        <!-- Offending URLs (always-dark Obsidian terminal block) -->
+        <!-- Captured Evidence (URLs for Web / Events for SSH & Host) -->
         <div>
           <div class="flex items-center justify-between gap-2 mb-1.5">
-            <div class="font-mono text-xs font-semibold text-base-content/65">Captured offending URLs ({{ alert.sample_urls|length }})</div>
+            <div class="font-mono text-xs font-semibold text-base-content/65">
+              {% if alert.engine and alert.engine != 'http' %}
+              Captured {{ alert.engine|upper }} security events ({{ alert.sample_urls|length }})
+              {% else %}
+              Captured offending URLs ({{ alert.sample_urls|length }})
+              {% endif %}
+            </div>
+            {% if not alert.engine or alert.engine == 'http' %}
             <a
               href="{{ url_for('ui.new_url_rule_page', path=(alert.sample_urls[0].split('?')[0] if alert.sample_urls else ''), host=(alert.host or ''), ua=(alert.user_agent or '')) }}"
               class="btn btn-xs bg-base-100 border-base-300 gap-1"
             >Create rule from alert</a>
+            {% endif %}
           </div>
           {% if alert.sample_urls %}
           <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono max-h-60 overflow-y-auto py-3">
@@ -163,7 +171,7 @@
             {% endfor %}
           </div>
           {% else %}
-          <div class="text-xs text-base-content/60">No sample URLs captured.</div>
+          <div class="text-xs text-base-content/60">No sample evidence captured.</div>
           {% endif %}
         </div>
       </div>

@@ -150,9 +150,11 @@ Evaluated in `fairway-central` across all edge nodes via Redis Lua sliding windo
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `displayName` | string | `metadata.name` | Human-readable scenario name. |
-| `kind` | string | *(required)* | `custom`, `404_probing`, `auth_bruteforce`, `crawl_non_statics`, `rate_flood`, `5xx_abuse`, `pow_abuse`. |
+| `sourceEngines` | list[str] | `["http"]` | Detection input stream(s): `["http"]`, `["ssh"]`, or `["*"]`. Defaults to `["ssh"]` for `ssh_*` kinds. |
+| `targetEngines` | list[str] | `[]` | Enforcement target surface: `[]` (All engines), `["http"]` (Web only), or `["host"]` (Host firewalls only). PoW `challenge` actions are strictly `["http"]`. |
+| `kind` | string | *(required)* | HTTP: `404_probing`, `auth_bruteforce`, `crawl_non_statics`, `rate_flood`, `5xx_abuse`, `pow_abuse`. Host/SSH: `ssh_bruteforce`, `ssh_user_enum`, `ssh_preauth_scan`. Any: `custom`. |
 | `groupBy` | string | `ip` | `ip`, `subnet` (`/24` v4, `/48` v6), `ip_host`, `subnet_host`, `asn`. |
-| `metric` | string | `count` | `count`, `distinct_paths`, `distinct_ips`, `distinct_uas`, `distinct_queries`, `ratio`. |
+| `metric` | string | `count` | `count`, `distinct_paths`, `distinct_users`, `distinct_ips`, `distinct_uas`, `distinct_queries`, `ratio`. |
 | `threshold` | int | `10` | Hit/distinct count threshold (`>= 1`). For `metric: ratio`, minimum total samples before evaluating ratio. |
 | `windowSec` | int | `60` | Sliding window in seconds (`>= 1`). |
 | `distinctPaths` | bool | `false` | Backward-compatible flag synced with `metric: distinct_paths`. |
@@ -182,8 +184,12 @@ Evaluated in `fairway-central` across all edge nodes via Redis Lua sliding windo
 | `pathRegex` / `queryRegex` | string | Go RE2-validated regex matched against `path` or `query`. |
 | `uaPatterns` / `excludeUaPatterns` | list[str] | Case-insensitive substring match against `User-Agent` (`"<empty>"` matches blank UA). |
 | `minLatencyMs` | int | Minimum upstream response latency in milliseconds. |
-| `eventActions` | list[str] | Edge telemetry `action` filter (`"allow"`, `"blocked"`, `"challenge_failed"`, `"log_only_rule"`). |
+| `eventActions` | list[str] | Edge telemetry `action` filter (`"allow"`, `"blocked"`, `"challenge_failed"`, `"log_only_rule"`, `"observed"`). |
 | `ruleIds` | list[str] | Match events emitted by specific `URLRule` IDs (e.g. `log_only` rules). |
+| `eventTypes` | list[str] | Host/SSH event types (`"ssh.auth_failed"`, `"ssh.invalid_user"`, `"ssh.max_auth_exceeded"`, `"ssh.key_rejected"`, `"ssh.connection_closed_preauth"`, `"ssh.banner_error"`, `"ssh.kex_error"`). |
+| `services` | list[str] | Host service names (e.g. `["sshd"]`). |
+| `usernames` / `excludeUsernames` | list[str] | Case-insensitive username filters for SSH events (e.g. `["root", "admin"]`). |
+| `attributes` | object | Exact key/value match against structured host event attributes (e.g. `{"auth_method": "password"}`). |
 | `ratioThreshold` | float | Required for `metric: ratio` (`0.0 < x <= 1.0`, default `0.8`). |
 | `numerator` | object | Required for `metric: ratio`; nested match predicate defining numerator events. |
 
@@ -308,6 +314,27 @@ spec:
   action: log_only
   banDurationSec: 3600
   cooldownSec: 120
+  enabled: true
+  dryRun: false
+---
+# 6. Host SSH username enumeration (bans across both Web & Host firewalls)
+apiVersion: fairway.io/v1alpha1
+kind: FairwayScenario
+metadata:
+  name: ssh-user-enumeration
+  labels:
+    fairway.io/category: ssh
+spec:
+  displayName: SSH Username Enumeration
+  sourceEngines: ["ssh"]
+  targetEngines: [] # All engines (Web + Host firewalls)
+  kind: ssh_user_enum
+  groupBy: ip
+  metric: distinct_users
+  threshold: 4
+  windowSec: 600
+  action: ban
+  banDurationSec: 28800
   enabled: true
   dryRun: false
 ```

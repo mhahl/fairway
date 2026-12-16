@@ -16,11 +16,22 @@ from sqlalchemy import delete, select, update
 
 from .api import HeartbeatTracker
 from .cache import SyncCache
+from .changelog import prune_decision_changelog, record_decision_delete
 from .config import Config
 from .db import DatabaseManager
 from .feeds import refresh_blocklist, sync_cloudflare_ips
 from .geoip import GeoIPIndex
-from .models import AccessLog, Alert, Blocklist, Decision, Node, OffenseHistory, Scenario, URLRule
+from .models import (
+    AccessLog,
+    Alert,
+    Blocklist,
+    Decision,
+    Node,
+    OffenseHistory,
+    Scenario,
+    SecurityEvent,
+    URLRule,
+)
 from .notifier import Notifier
 from .redis_store import RedisStore
 from .yaml_io import VALID_CONFIG_SYNC_MODES, sync_config_dirs
@@ -80,10 +91,18 @@ def run_maintenance(
         expired_rules_count = 0
         try:
             with db.fairway_tx() as session:
-                res = session.execute(
-                    delete(Decision).where(Decision.expires_at > 0, Decision.expires_at <= ts)
-                )
-                expired_count = int(res.rowcount or 0)
+                expired_rows = session.scalars(
+                    select(Decision).where(Decision.expires_at > 0, Decision.expires_at <= ts)
+                ).all()
+                for exp_dec in expired_rows:
+                    record_decision_delete(session, exp_dec, now=ts)
+                if expired_rows:
+                    session.execute(
+                        delete(Decision).where(
+                            Decision.id.in_([d.id for d in expired_rows])
+                        )
+                    )
+                expired_count = len(expired_rows)
                 rule_res = session.execute(
                     update(URLRule)
                     .where(
@@ -278,6 +297,20 @@ def run_prune(
             if deleted < PRUNE_CHUNK_SIZE:
                 break
 
+        security_events_deleted = 0
+        while True:
+            with db.logs_tx() as session:
+                subq = (
+                    select(SecurityEvent.id)
+                    .where(SecurityEvent.ts < log_cutoff)
+                    .limit(PRUNE_CHUNK_SIZE)
+                )
+                res = session.execute(delete(SecurityEvent).where(SecurityEvent.id.in_(subq)))
+                deleted = int(res.rowcount or 0)
+            security_events_deleted += deleted
+            if deleted < PRUNE_CHUNK_SIZE:
+                break
+
         alert_days = max(1, min(365, _safe_int_setting(db, "alert_retention_days", 30)))
         alert_cutoff = ts - (alert_days * 86400)
         alerts_deleted = 0
@@ -300,12 +333,15 @@ def run_prune(
                 delete(OffenseHistory).where(OffenseHistory.last_ban_at < offense_cutoff)
             )
             offenses_deleted = int(res.rowcount or 0)
+            changelog_deleted = prune_decision_changelog(session, now=ts)
 
         return {
             "skipped": False,
             "logs_deleted": logs_deleted,
+            "security_events_deleted": security_events_deleted,
             "alerts_deleted": alerts_deleted,
             "offenses_deleted": offenses_deleted,
+            "changelog_deleted": changelog_deleted,
         }
 
     if not use_lock:

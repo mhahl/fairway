@@ -264,9 +264,10 @@
           <fieldset class="fieldset">
             <label for="allow-kind" class="label text-xs font-medium text-base-content/80">Kind</label>
             <select id="allow-kind" name="kind" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
-              <option value="allow">allow</option>
-              <option value="trusted_proxy">trusted_proxy</option>
+              <option value="allow">allow (All engines: Web + Host firewalls)</option>
+              <option value="trusted_proxy">trusted_proxy (Web / Caddy only)</option>
             </select>
+            <p class="mt-1 text-xs text-base-content/60"><code class="font-mono">allow</code> bypasses enforcement on both Web and Host firewalls; <code class="font-mono">trusted_proxy</code> applies to Web (Caddy) header extraction &amp; allowlisting only.</p>
           </fieldset>
           <fieldset class="fieldset">
             <label for="allow-note" class="label text-xs font-medium text-base-content/80">Note</label>

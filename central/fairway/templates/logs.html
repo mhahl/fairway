@@ -13,7 +13,7 @@
 <div class="flex flex-wrap items-center gap-2">
   <label
     class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8"
-    :title="livePaused && live ? (pageNum > 1 ? 'Live tail paused on page 2+ (return to page 1 to resume)' : 'Live tail paused while selecting rows or using row menu') : 'Auto-refresh logs every 5 seconds'"
+    :title="livePaused && live ? (pageNum > 1 ? 'Live tail paused on page 2+ (return to page 1 to resume)' : 'Live tail paused while selecting rows or using row menu') : 'Auto-refresh activity every 5 seconds'"
   >
     <input
       type="checkbox"
@@ -36,8 +36,8 @@
     type="button"
     @click="triggerFilter()"
     class="btn btn-sm gap-1.5"
-    title="Refresh logs now"
-    aria-label="Refresh access logs"
+    title="Refresh activity now"
+    aria-label="Refresh activity stream"
   >
     {{ icon('refresh', 'w-4 h-4 stroke-[1.5]') }}
     <span>Refresh</span>
@@ -47,7 +47,7 @@
 
 {% block content %}
 <div class="space-y-4">
-  <!-- Filter Toolbar -->
+  <!-- Unified Activity Filter Toolbar -->
   <form
     id="logs-filter"
     x-ref="filterForm"
@@ -60,14 +60,38 @@
   >
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
+    <input type="hidden" name="source" :value="source">
+
+    <!-- Service / Protocol Quick Pills -->
+    <div role="tablist" aria-label="Activity service filter" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 shrink-0 flex-wrap">
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="source === 'all'"
+        @click="setSource('all')"
+        class="tab text-xs"
+        :class="source === 'all' ? 'tab-active font-medium' : 'text-base-content/70'"
+      >All</button>
+      {% for svc in (active_services or [{'id': 'http', 'label': 'HTTP'}, {'id': 'ssh', 'label': 'SSH'}]) %}
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="source === '{{ svc.id }}'"
+        @click="setSource('{{ svc.id }}')"
+        class="tab text-xs"
+        :class="source === '{{ svc.id }}' ? 'tab-active font-medium' : 'text-base-content/70'"
+      >{{ svc.label }}</button>
+      {% endfor %}
+    </div>
+
+    <label class="input input-sm flex-1 min-w-[220px] bg-base-100 border-base-300 font-mono text-xs gap-2">
       <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
         x-model="q"
-        aria-label="Search access logs by IP, path, query, host, or reference ID"
-        placeholder="Search IP, path, query, host, or fw-... Ref ID"
+        aria-label="Search activity by IP, path, host, username, event type, or reference ID"
+        placeholder="Search IP, path, host, username, event, or fw-... Ref ID"
         class="grow min-w-0"
       >
       <button
@@ -81,30 +105,52 @@
       >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
 
-    <select name="host" x-model="host" aria-label="Filter by host" class="select select-sm bg-base-100 border-base-300 text-xs font-mono w-auto max-w-[190px]">
+    <label
+      class="label cursor-pointer gap-2 py-1 px-2.5 rounded-field bg-base-100 border border-base-300 h-8 shrink-0"
+      title="Hide routine 2xx/3xx HTTP allow requests so blocks, challenges, errors, and SSH events stand out"
+    >
+      <input
+        type="checkbox"
+        name="security_only"
+        value="1"
+        x-model="securityOnly"
+        class="toggle toggle-xs toggle-warning"
+      >
+      <span class="text-xs font-medium whitespace-nowrap">Security only</span>
+    </label>
+
+    <select x-show="source === 'all' || source === 'http'" name="host" x-model="host" aria-label="Filter by HTTP host" class="select select-sm bg-base-100 border-base-300 text-xs font-mono w-auto max-w-[180px]">
       <option value="">All hosts</option>
       {% for h in hosts %}
       <option value="{{ h }}" {{ 'selected' if selected_host == h }}>{{ h }}</option>
       {% endfor %}
     </select>
 
-    <select name="node" x-model="node" aria-label="Filter by node" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[160px]">
-      <option value="">All nodes</option>
+    <select x-show="source !== 'all' && source !== 'http'" x-cloak name="event_type" x-model="eventType" aria-label="Filter by security event type" class="select select-sm bg-base-100 border-base-300 text-xs font-mono w-auto max-w-[200px]">
+      <option value="">All event types</option>
+      {% for et in event_types %}
+      <option value="{{ et }}" {{ 'selected' if selected_event_type == et }}>{{ et }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="node" x-model="node" aria-label="Filter by security engine" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[160px]">
+      <option value="">All engines</option>
       {% for n in nodes %}
       <option value="{{ n }}" {{ 'selected' if selected_node == n }}>{{ n }}</option>
       {% endfor %}
     </select>
 
-    <select name="status" x-model="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
+    <select x-show="source === 'all' || source === 'http'" name="status" x-model="status" aria-label="Filter by HTTP status" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
       {% for val, lbl in [('all', 'All statuses'), ('2xx', '2xx OK'), ('4xx', '4xx client'), ('403', '403 forbidden'), ('5xx', '5xx server')] %}
       <option value="{{ val }}" {{ 'selected' if status_grp == val }}>{{ lbl }}</option>
       {% endfor %}
     </select>
 
-    <select name="action" x-model="action" aria-label="Filter by action" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
+    <select name="action" x-model="action" aria-label="Filter by outcome" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
       {% for val, lbl in [
-        ('all', 'All actions'),
+        ('all', 'All outcomes'),
         ('blocked', 'Blocked'),
+        ('observed', 'Observed (Host / Service)'),
         ('challenge_issued', 'Challenge sent'),
         ('challenge_passed', 'Challenge passed'),
         ('challenge_failed', 'Challenge failed'),
@@ -129,9 +175,9 @@
     </button>
   </form>
 
-  <!-- Access Logs Table Container with Skeleton Loader -->
+  <!-- Unified Activity Table Container with Skeleton Loader -->
   <div class="relative">
-    {{ table_skeleton('logs-loading', 'Loading access logs') }}
+    {{ table_skeleton('logs-loading', 'Loading activity') }}
     <div id="logs-table-wrap">
       {% include 'partials/logs_table.html' %}
     </div>
@@ -283,7 +329,10 @@
 <script>
   const __fairwayLogsInit = {{ {
     'q': q,
+    'source': selected_source|default('all'),
+    'securityOnly': security_only|default(false),
     'host': selected_host,
+    'eventType': selected_event_type|default(''),
     'node': selected_node,
     'status': status_grp,
     'action': selected_action,
@@ -297,7 +346,10 @@
   function logsConsole() {
     return {
       q: __fairwayLogsInit.q || '',
+      source: __fairwayLogsInit.source || 'all',
+      securityOnly: !!__fairwayLogsInit.securityOnly,
       host: __fairwayLogsInit.host || '',
+      eventType: __fairwayLogsInit.eventType || '',
       node: __fairwayLogsInit.node || '',
       status: __fairwayLogsInit.status || 'all',
       action: __fairwayLogsInit.action || 'all',
@@ -326,10 +378,24 @@
         this.$watch('live', () => this.syncLiveFlag());
       },
 
+      setSource(val) {
+        this.source = val;
+        if (val !== 'all' && val !== 'http') {
+          this.host = '';
+          this.status = 'all';
+        } else if (val === 'http') {
+          this.eventType = '';
+        }
+        this.$nextTick(() => this.triggerFilter(true));
+      },
+
       get hasActiveFilters() {
         return (
           this.q.trim() !== '' ||
+          this.source !== 'all' ||
+          this.securityOnly ||
           this.host !== '' ||
+          this.eventType !== '' ||
           this.node !== '' ||
           this.status !== 'all' ||
           this.action !== 'all'
@@ -416,7 +482,10 @@
 
       clearFilters() {
         this.q = '';
+        this.source = 'all';
+        this.securityOnly = false;
         this.host = '';
+        this.eventType = '';
         this.node = '';
         this.status = 'all';
         this.action = 'all';
@@ -431,8 +500,8 @@
       },
 
       toggleExpand(id) {
-        const numId = Number(id);
-        this.expandedId = this.expandedId === numId ? null : numId;
+        const key = String(id);
+        this.expandedId = this.expandedId === key ? null : key;
       },
 
       isSelected(id) {
@@ -501,7 +570,7 @@
       },
 
       openRowMenu(evt, btn) {
-        const id = Number(btn.dataset.logId);
+        const id = String(btn.dataset.logId || '');
         if (this.menu.open && this.menu.id === id) {
           this.closeMenu();
           return;

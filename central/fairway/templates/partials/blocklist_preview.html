@@ -7,7 +7,12 @@
   <div class="flex flex-wrap items-center gap-2">
     <span class="badge badge-xs badge-soft badge-accent font-mono tabular-nums">{{ result.entry_count|fmt_num }} CIDRs parsed</span>
     {% if result.would_block_ips > 0 %}
-    <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">Would block {{ result.would_block_ips|fmt_num }} recent IPs ({{ result.would_block_requests|fmt_num }} reqs/24h)</span>
+    <span class="badge badge-xs badge-soft badge-warning font-mono tabular-nums">
+      Would affect {{ result.would_block_ips|fmt_num }} IPs/24h
+      {% if (result.web_would_block_ips|default(0) > 0) and (result.host_would_block_ips|default(0) > 0) %}
+      (HTTP: {{ result.web_would_block_ips|fmt_num }}, SSH: {{ result.host_would_block_ips|fmt_num }})
+      {% endif %}
+    </span>
     {% else %}
     <span class="badge badge-xs badge-soft badge-success font-mono tabular-nums">0 recent client IPs impacted (checked {{ result.recent_ips_checked|fmt_num }})</span>
     {% endif %}

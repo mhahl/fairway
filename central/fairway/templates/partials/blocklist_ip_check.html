@@ -8,12 +8,20 @@
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex flex-wrap items-center gap-2">
       <span class="font-mono tabular-nums font-semibold">{{ result.ip }}</span>
-      {% if result.allowlisted %}
-      <span class="badge badge-xs badge-soft badge-success">Allowlisted (exempt)</span>
-      {% elif result.enabled_match_count > 0 or result.decision_matches %}
-      <span class="badge badge-xs badge-soft badge-error">Blocked at edge</span>
+      {% set v_http = result.verdicts.http if result.verdicts is defined else ('allow' if result.allowlisted else ('ban' if (result.enabled_match_count > 0 or result.decision_matches) else 'allow')) %}
+      {% set v_host = result.verdicts.host if result.verdicts is defined else ('allow' if result.allowlisted else ('ban' if (result.enabled_match_count > 0 or result.decision_matches) else 'allow')) %}
+      {% set agrees = (result.verdicts_agree if result.verdicts_agree is defined else (v_http == v_host)) %}
+      {% if agrees %}
+      <span class="badge badge-xs badge-soft {{ 'badge-error' if v_http == 'ban' else 'badge-success' }} font-mono">
+        {{ 'Banned across fleet' if v_http == 'ban' else ('Allowlisted' if result.allowlisted else 'Allowed') }}
+      </span>
       {% else %}
-      <span class="badge badge-xs badge-soft badge-success">Not blocked</span>
+      <span class="badge badge-xs badge-soft {{ 'badge-error' if v_http == 'ban' else ('badge-info' if v_http == 'challenge' else 'badge-success') }} font-mono">
+        HTTP: {{ 'Ban (403)' if v_http == 'ban' else ('PoW challenge' if v_http == 'challenge' else ('Allowlisted' if result.allowlisted_http else 'Allowed')) }}
+      </span>
+      <span class="badge badge-xs badge-soft {{ 'badge-error' if v_host == 'ban' else 'badge-success' }} font-mono">
+        Host: {{ 'Drop' if v_host == 'ban' else ('Allowlisted' if result.allowlisted_host else 'Allowed') }}
+      </span>
       {% endif %}
     </div>
 

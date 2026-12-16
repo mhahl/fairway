@@ -33,7 +33,17 @@
   <span class="badge badge-sm badge-ghost text-base-content/65">Revoked</span>
 {% endif %}
 
-{% if node.sync_state == 'synced' %}
+{% if node.role == 'bouncer' %}
+  <span class="badge badge-xs badge-soft badge-secondary font-mono">Bouncer</span>
+{% elif node.role == 'sensor' %}
+  <span class="badge badge-xs badge-soft badge-info font-mono">Sensor</span>
+{% endif %}
+
+{% if node.sync_state == 'sensor' %}
+  <span class="badge badge-xs badge-ghost font-mono">Collector only</span>
+{% elif node.sync_state == 'streaming' %}
+  <span class="badge badge-xs badge-soft badge-success font-mono" title="Bouncer delta stream cursor {{ node.synced_etag }}">Stream: {{ node.synced_etag|replace('stream:', '#') }}</span>
+{% elif node.sync_state == 'synced' %}
   <span class="badge badge-xs badge-soft badge-success font-mono" title="Fleet ETag: {{ fleet_etag }}">Rules: synced</span>
 {% elif node.sync_state == 'lagging' %}
   <span class="badge badge-xs badge-soft badge-warning font-mono" title="Node {{ node.synced_etag }} vs Fleet {{ fleet_etag }}">Rules: lagging</span>
@@ -48,6 +58,10 @@
 {% else %}
   <span class="badge badge-xs badge-ghost font-mono" title="Target Config ETag: {{ node.config_etag }}">Config: initial</span>
 {% endif %}
+
+{% for t in (node.tags or []) %}
+  <span class="badge badge-xs badge-soft badge-primary font-mono">{{ t }}</span>
+{% endfor %}
 {% endblock %}
 
 {% block page_header_subtitle %}
@@ -64,7 +78,7 @@
   @keydown.escape.window="actionsOpen = false"
 >
   <a href="{{ url_for('ui.logs', node=node.name) }}" class="btn btn-sm gap-1.5">
-    {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }} Access logs
+    {{ icon('terminal', 'w-4 h-4 stroke-[1.5]') }} Activity
   </a>
   <a href="{{ url_for('ui.alerts', node=node.name) }}" class="btn btn-sm gap-1.5">
     {{ icon('alert', 'w-4 h-4 stroke-[1.5]') }} Alerts
@@ -233,7 +247,7 @@
   {% elif saved_notice %}
   <div x-show="!systemError" role="status" class="alert alert-success alert-soft border border-base-300 text-xs py-2.5">
     <span>
-      {% if saved_notice == 'config' %}Engine configuration saved. Caddy will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
+      {% if saved_notice == 'config' %}Engine configuration &amp; tags saved. The security engine will pick up <code class="font-mono">{{ node.config_etag }}</code> on its next sync cycle.
       {% elif saved_notice == 'reset' %}All per-engine configuration overrides cleared (inheriting fleet defaults &amp; node env vars).
       {% elif saved_notice == 'counters' %}Telemetry counters reset.
       {% elif saved_notice == 'key_rotated' %}Engine API key invalidated. Node will re-enroll on next sync.
@@ -323,8 +337,16 @@
               </dd>
             </div>
             <div>
-              <dt class="text-base-content/60">Versions</dt>
-              <dd class="font-mono tabular-nums mt-0.5">caddy {{ node.caddy_version or '?' }} · fairway {{ node.plugin_version or '?' }}</dd>
+              <dt class="text-base-content/60">Engine &amp; role</dt>
+              <dd class="font-mono tabular-nums mt-0.5">
+                {% if node.engine_type == 'caddy' %}
+                caddy {{ node.caddy_version or '?' }} · fairway {{ node.plugin_version or '?' }}
+                {% elif node.engine_type in ('host', 'firewalld', 'nftables', 'sensor') %}
+                fairway-agent{% if node.plugin_version %} {{ node.plugin_version }}{% endif %} · {{ node.role }}{% if node.can_enforce %} · {{ (node.capabilities.bouncer if node.capabilities and node.capabilities.bouncer else node.engine_type) }}{% endif %}
+                {% else %}
+                {{ node.engine_type }} · {{ node.role }}{% if node.plugin_version %} {{ node.plugin_version }}{% endif %}
+                {% endif %}
+              </dd>
             </div>
             <div>
               <dt class="text-base-content/60">Last heartbeat</dt>
@@ -335,8 +357,16 @@
               <dd class="font-mono tabular-nums mt-0.5" title="{{ node.created_at|fmt_utc }}">{{ node.created_at|fmt_ts }}</dd>
             </div>
             <div>
-              <dt class="text-base-content/60">Ruleset ETag</dt>
-              <dd class="font-mono tabular-nums mt-0.5">{{ node.synced_etag or '-' }} <span class="text-base-content/55">(fleet {{ fleet_etag or '-' }})</span></dd>
+              <dt class="text-base-content/60">{{ 'Sync stream' if node.sync_state == 'streaming' else 'Ruleset ETag' }}</dt>
+              <dd class="font-mono tabular-nums mt-0.5">
+                {% if node.role == 'sensor' %}
+                <span class="text-base-content/60">Collector only</span>
+                {% elif node.sync_state == 'streaming' %}
+                {{ node.synced_etag|replace('stream:', 'cursor #') }} <span class="text-base-content/55">(delta stream)</span>
+                {% else %}
+                {{ node.synced_etag or '-' }} <span class="text-base-content/55">(target {{ node.expected_etag or fleet_etag or '-' }})</span>
+                {% endif %}
+              </dd>
             </div>
             <div>
               <dt class="text-base-content/60">Config ETag</dt>
@@ -348,13 +378,63 @@
 
       <section class="min-w-0 rounded-box border border-base-300 bg-base-100 overflow-hidden flex flex-col">
         <div class="sg-box-bar flex items-center justify-between px-5 py-3.5 border-b border-base-300">
-          <h2 class="sg-heading text-sm font-bold">Top targeted hosts (24h)</h2>
+          <h2 class="sg-heading text-sm font-bold">
+            {% if node.role == 'bouncer' %}Bouncer enforcement &amp; sync
+            {% elif node.role == 'sensor' %}Telemetry collectors
+            {% elif node.has_host_cap %}Collectors &amp; firewall bouncer
+            {% else %}Top targeted hosts (24h){% endif %}
+          </h2>
           <a href="{{ url_for('ui.logs', node=node.name) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
-            <span>All logs</span>
+            <span>View activity</span>
             {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
           </a>
         </div>
-        {% if top_hosts %}
+        {% if node.role == 'bouncer' %}
+        <div class="p-5 space-y-3 text-xs">
+          <div class="flex flex-wrap gap-1.5">
+            <span class="badge badge-sm badge-soft badge-secondary font-mono">role:bouncer</span>
+            <span class="badge badge-sm badge-soft badge-info font-mono">type:{{ node.engine_type }}</span>
+            <span class="badge badge-sm badge-ghost font-mono">surface:{{ node.surface }}</span>
+            <span class="badge badge-sm badge-ghost font-mono">sync:{{ node.sync_mode }}</span>
+            <span class="badge badge-sm badge-ghost font-mono">blocklists:{{ 'ON' if node.enforce_blocklists else 'Decisions only' }}</span>
+          </div>
+          {% if node.sync_mode == 'stream' %}
+          <p class="text-base-content/65">
+            Polls active decisions via <code class="font-mono">GET /api/v1/bouncer/decisions</code> using cursor-based deltas. Respects this bouncer's surface (<code class="font-mono">{{ node.surface }}</code>), assigned engine tags, and Central allowlists.
+          </p>
+          {% else %}
+          <p class="text-base-content/65">
+            Syncs pre-collapsed CIDR decisions and blocklists via <code class="font-mono">GET /api/v1/sync?scope=decisions</code> with gzip + ETag 304 caching.
+          </p>
+          {% endif %}
+        </div>
+        {% elif node.role == 'sensor' %}
+        <div class="p-5 space-y-3 text-xs">
+          <div class="flex flex-wrap gap-1.5">
+            <span class="badge badge-sm badge-soft badge-info font-mono">role:sensor</span>
+            {% for col in (node.capabilities.collectors if node.capabilities and node.capabilities.collectors else ['sshd']) %}
+            <span class="badge badge-sm badge-soft badge-accent font-mono">collector:{{ col }}</span>
+            {% endfor %}
+          </div>
+          <p class="text-base-content/65">
+            Telemetry-only sensor engine. Uploads normalized security events to <code class="font-mono">POST /api/v1/events</code> for Central behavioral analysis and does not enforce local firewall or proxy decisions.
+          </p>
+        </div>
+        {% elif node.has_host_cap %}
+        {% set bouncer_backend = node.capabilities.bouncer if node.capabilities and node.capabilities.bouncer else 'firewalld' %}
+        <div class="p-5 space-y-3 text-xs">
+          <div class="flex flex-wrap gap-1.5">
+            {% for col in (node.capabilities.collectors if node.capabilities and node.capabilities.collectors else ['sshd']) %}
+            <span class="badge badge-sm badge-soft badge-accent font-mono">collector:{{ col }}</span>
+            {% endfor %}
+            <span class="badge badge-sm badge-soft badge-info font-mono">bouncer:{{ bouncer_backend }}</span>
+            <span class="badge badge-sm badge-ghost font-mono">blocklists:{{ 'ON' if node.enforce_blocklists else 'Decisions only' }}</span>
+          </div>
+          <p class="text-base-content/65">
+            Host firewall bans are synced atomically via <code class="font-mono">{{ bouncer_backend }}</code>. Local anti-lockout CIDRs in <code class="font-mono">/etc/fairway/config.toml</code> always take precedence and cannot be overridden remotely.
+          </p>
+        </div>
+        {% elif top_hosts %}
         <div class="overflow-x-auto flex-1">
           <table class="table table-sm w-full">
             <thead class="text-xs">
@@ -437,24 +517,74 @@
       <div class="card-body p-5 gap-4">
         <div>
           <h2 class="sg-heading text-sm font-bold">Identity &amp; enforcement</h2>
+          {% if node.has_host_cap %}
+          <p class="text-xs text-base-content/65">Leave any field on <strong>Inherit</strong> to fall back to fleet defaults, then this host's <code class="font-mono">/etc/fairway/config.toml</code>.</p>
+          {% else %}
           <p class="text-xs text-base-content/65">Leave any field on <strong>Inherit</strong> to fall back to fleet defaults, then the Caddy node's <code class="font-mono">FAIRWAY_*</code> environment variables.</p>
+          {% endif %}
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          <fieldset class="fieldset md:col-span-2 lg:col-span-4">
+        <div
+          class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs"
+          data-tags="{{ (node.tags or [])|join(', ') }}"
+          x-data="{
+            tagsStr: '',
+            init() { this.tagsStr = this.$el.dataset.tags || ''; },
+            hasTag(t) { return (this.tagsStr || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).includes(t); },
+            toggleTag(t) {
+              const list = (this.tagsStr || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+              const i = list.indexOf(t);
+              if (i >= 0) list.splice(i, 1);
+              else list.push(t);
+              this.tagsStr = list.join(', ');
+            }
+          }"
+        >
+          <fieldset class="fieldset md:col-span-2 lg:col-span-2">
             <label for="cfg-description" class="label text-xs font-medium text-base-content/80">Engine description / notes</label>
             <input id="cfg-description" type="text" name="description" value="{{ node.description }}" maxlength="255" placeholder="e.g. Production EU edge proxy fronting api.example.com" class="input input-sm w-full bg-base-100 border-base-300">
           </fieldset>
 
+          <fieldset class="fieldset md:col-span-2 lg:col-span-2">
+            <label for="cfg-tags" class="label text-xs font-medium text-base-content/80">Engine tags <span class="font-normal text-base-content/55">(comma-separated, Central-authoritative)</span></label>
+            <input id="cfg-tags" type="text" name="tags" x-model="tagsStr" placeholder="e.g. prod, eu-west, bastion" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            {% if fleet_tags %}
+            <div class="flex flex-wrap items-center gap-1 mt-1">
+              {% for ft in fleet_tags %}
+              <button
+                type="button"
+                @click="toggleTag('{{ ft }}')"
+                class="btn btn-xs h-5 min-h-0 px-1.5 font-mono text-xs"
+                :class="hasTag('{{ ft }}') ? 'btn-primary btn-soft' : 'bg-base-100 border-base-300 text-base-content/70'"
+              >{{ ft }}</button>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </fieldset>
+
+          {% if node.can_enforce %}
           <fieldset class="fieldset">
             <label for="cfg-dry-run" class="label text-xs font-medium text-base-content/80">Dry-run mode</label>
             <select id="cfg-dry-run" name="dry_run" class="select select-sm w-full bg-base-100 border-base-300">
-              <option value="" {{ 'selected' if 'dry_run' not in cfg }}>Inherit ({{ ('Fleet: ' ~ ('ON' if fcfg.dry_run else 'OFF')) if 'dry_run' in fcfg else 'Node env' }})</option>
-              <option value="true" {{ 'selected' if cfg.get('dry_run') is sameas true }}>Enabled (log only)</option>
+              <option value="" {{ 'selected' if 'dry_run' not in cfg }}>Inherit ({{ ('Fleet: ' ~ ('ON' if fcfg.dry_run else 'OFF')) if 'dry_run' in fcfg else 'Node config' }})</option>
+              <option value="true" {{ 'selected' if cfg.get('dry_run') is sameas true }}>Enabled ({{ 'empty firewall sets & log only' if node.has_host_cap else 'log only' }})</option>
               <option value="false" {{ 'selected' if cfg.get('dry_run') is sameas false }}>Disabled (enforce)</option>
             </select>
           </fieldset>
+          {% endif %}
 
+          {% if node.can_enforce and not node.has_http_cap %}
+          <fieldset class="fieldset">
+            <label for="cfg-enforce-blocklists" class="label text-xs font-medium text-base-content/80">Enforce Central blocklists</label>
+            <select id="cfg-enforce-blocklists" name="enforce_blocklists" class="select select-sm w-full bg-base-100 border-base-300">
+              <option value="" {{ 'selected' if 'enforce_blocklists' not in cfg }}>Inherit (Engine default)</option>
+              <option value="true" {{ 'selected' if cfg.get('enforce_blocklists') is sameas true }}>Enabled (Blocklists + Decisions)</option>
+              <option value="false" {{ 'selected' if cfg.get('enforce_blocklists') is sameas false }}>Disabled (Behavioral/Manual Decisions only)</option>
+            </select>
+          </fieldset>
+          {% endif %}
+
+          {% if node.has_http_cap %}
           <fieldset class="fieldset">
             <label for="cfg-block-mode" class="label text-xs font-medium text-base-content/80">Block response mode</label>
             <select id="cfg-block-mode" name="block_mode" class="select select-sm w-full bg-base-100 border-base-300">
@@ -478,10 +608,12 @@
               <option value="false" {{ 'selected' if cfg.get('log_static_assets') is sameas false }}>Disabled (skip routine static)</option>
             </select>
           </fieldset>
+          {% endif %}
         </div>
       </div>
     </section>
 
+    {% if node.has_http_cap %}
     <!-- 2. Bypass & Ignore URLs -->
     <section class="card card-border bg-base-100 border-base-300">
       <div class="card-body p-5 gap-4">
@@ -526,20 +658,27 @@
         </div>
       </div>
     </section>
+    {% endif %}
 
     <!-- 3. Access Logging & Sync Tuning -->
     <section class="card card-border bg-base-100 border-base-300">
       <div class="card-body p-5 gap-4">
         <div>
-          <h2 class="sg-heading text-sm font-bold">Access logging &amp; sync tuning</h2>
+          <h2 class="sg-heading text-sm font-bold">{{ 'Sync & event batching' if node.has_host_cap else 'Access logging & sync tuning' }}</h2>
+          {% if node.has_host_cap %}
+          <p class="text-xs text-base-content/65">Override decision sync and SSH security event flush intervals pushed to this host agent. Local <code class="font-mono">local_allowlist</code> safety nets in <code class="font-mono">/etc/fairway/config.toml</code> are never overridden by Central.</p>
+          {% else %}
           <p class="text-xs text-base-content/65">Control routine <code class="font-mono">2xx/3xx allow</code> log sampling and edge batching intervals. Security blocks, challenges, rule matches, and <code class="font-mono">4xx/5xx</code> errors are always logged at 100%.</p>
+          {% endif %}
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          {% if node.has_http_cap %}
           <fieldset class="fieldset">
             <label for="cfg-sample-rate" class="label text-xs font-medium text-base-content/80">Allow log sample rate (%)</label>
             <input id="cfg-sample-rate" type="number" name="allow_log_sample_rate" min="0" max="100" step="1" value="{{ (cfg.allow_log_sample_rate * 100)|round(2) if 'allow_log_sample_rate' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ ((fcfg.allow_log_sample_rate * 100)|round(2)) ~ '%') if 'allow_log_sample_rate' in fcfg else 'Inherit (100%)' }}" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
           </fieldset>
+          {% endif %}
           <fieldset class="fieldset">
             <label for="cfg-sync-int" class="label text-xs font-medium text-base-content/80">Sync interval (5–300s)</label>
             <input id="cfg-sync-int" type="number" name="sync_interval_sec" min="5" max="300" value="{{ cfg.sync_interval_sec if 'sync_interval_sec' in cfg else '' }}" placeholder="{{ ('Fleet: ' ~ fcfg.sync_interval_sec ~ 's') if 'sync_interval_sec' in fcfg else 'Inherit (15s)' }}" class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
@@ -575,13 +714,11 @@
       <summary class="text-xs font-semibold cursor-pointer list-none flex items-center justify-between gap-2 select-none">
         <span class="flex items-center gap-2">
           <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
-          <span>Effective config payload (delivered to Caddy)</span>
+          <span>Effective config payload (delivered to {{ 'fairway-agent' if node.engine_type in ('host', 'firewalld', 'nftables', 'sensor') else node.engine_type }} {{ node.role }})</span>
         </span>
         <span class="font-mono tabular-nums text-xs text-base-content/60">ETag: {{ node.config_etag }} · Node synced: {{ node.synced_config_etag or 'none' }}</span>
       </summary>
-      <div class="mt-3 mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3 overflow-x-auto">
-        <pre data-prefix=">"><code>{{ effective_config_json }}</code></pre>
-      </div>
+      <pre class="mt-3 rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code>{{ effective_config_json }}</code></pre>
     </details>
   </form>
   {% endif %}

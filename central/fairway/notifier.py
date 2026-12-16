@@ -163,6 +163,8 @@ class Notifier:
         host: str = "",
         country: str = "",
         asn_org: str = "",
+        engine: str = "http",
+        target_engines: list[str] | tuple[str, ...] | None = None,
     ) -> bool:
         if self._db.get_setting("notify_on_ban", "false").lower() != "true":
             return False
@@ -178,9 +180,20 @@ class Notifier:
 
         dur_str = "permanent" if duration_sec == 0 else f"{duration_sec}s"
         loc = f"{country} {asn_org}".strip() or "Unknown"
-        subject = f"[Fairway] Banned {ip} ({scenario})"
+        eng_lbl = "SSH" if (engine or "http").strip().lower() == "ssh" else "Web"
+        t_list = list(target_engines or [])
+        if not t_list:
+            scope_lbl = "All engines"
+        elif t_list == ["http"]:
+            scope_lbl = "Web only"
+        elif t_list == ["host"]:
+            scope_lbl = "Host firewalls only"
+        else:
+            scope_lbl = ", ".join(t_list)
+        subject = f"[Fairway] [{eng_lbl}] Banned {ip} ({scenario})"
         body = (
             f"IP: {ip}\n"
+            f"Engine: {eng_lbl} -> {scope_lbl}\n"
             f"Location/ASN: {loc}\n"
             f"Scenario: {scenario}\n"
             f"Duration: {dur_str}\n"
@@ -188,8 +201,9 @@ class Notifier:
             f"Host: {host or '-'}\n"
         )
         html_body = (
-            f"<b>[Fairway] IP Banned</b>\n"
+            f"<b>[Fairway] IP Banned ({html.escape(eng_lbl)})</b>\n"
             f"<b>IP:</b> <code>{html.escape(ip)}</code>\n"
+            f"<b>Applies to:</b> {html.escape(scope_lbl)}\n"
             f"<b>Location:</b> {html.escape(loc)}\n"
             f"<b>Scenario:</b> <code>{html.escape(scenario)}</code>\n"
             f"<b>Duration:</b> {html.escape(dur_str)}\n"
@@ -201,7 +215,7 @@ class Notifier:
         if self._db.get_setting("notify_on_node_offline", "false").lower() != "true":
             return False
         subject = f"[Fairway] Node offline: {node_name}"
-        body = f"Caddy security engine '{node_name}' has not polled in >120s (last_seen={last_seen})."
+        body = f"Security engine '{node_name}' has not polled in >120s (last_seen={last_seen})."
         html_body = (
             f"<b>[Fairway] Node Offline</b>\n"
             f"Engine <code>{html.escape(node_name)}</code> has not polled in &gt;120s."

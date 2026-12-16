@@ -19,6 +19,10 @@ class Node(FairwayBase):
     name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     api_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
+    role: Mapped[str] = mapped_column(Text, nullable=False, default="hybrid", server_default="hybrid")
+    engine_type: Mapped[str] = mapped_column(Text, nullable=False, default="caddy", server_default="caddy")
+    capabilities_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     caddy_version: Mapped[str] = mapped_column(Text, nullable=True, default="", server_default="")
     plugin_version: Mapped[str] = mapped_column(Text, nullable=True, default="", server_default="")
     last_seen: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
@@ -45,6 +49,7 @@ class Decision(FairwayBase):
     scope: Mapped[str] = mapped_column(Text, nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
     challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    target_engines_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     scenario: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     source: Mapped[str] = mapped_column(Text, nullable=False)
@@ -59,6 +64,27 @@ Index("idx_decisions_expires", Decision.expires_at)
 Index("idx_decisions_source", Decision.source)
 
 
+class DecisionChangelog(FairwayBase):
+    __tablename__ = "decision_changelog"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    decision_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    op: Mapped[str] = mapped_column(Text, nullable=False)  # "upsert" | "delete"
+    target: Mapped[str] = mapped_column(Text, nullable=False)
+    scope: Mapped[str] = mapped_column(Text, nullable=False, default="ip", server_default="ip")
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    challenge_difficulty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    target_engines_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    scenario: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+Index("idx_decision_changelog_created", DecisionChangelog.created_at)
+
+
 class Alert(FairwayBase):
     __tablename__ = "alerts"
 
@@ -67,6 +93,7 @@ class Alert(FairwayBase):
     country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     asn_org: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     scenario: Mapped[str] = mapped_column(Text, nullable=False)
+    engine: Mapped[str] = mapped_column(Text, nullable=False, default="http", server_default="http")
     node_name: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     host: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     events_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -83,6 +110,7 @@ Index("idx_alerts_created", Alert.created_at.desc())
 Index("idx_alerts_ip", Alert.ip)
 Index("idx_alerts_decision_id", Alert.decision_id)
 Index("idx_alerts_ip_scenario_created", Alert.ip, Alert.scenario, Alert.created_at.desc())
+Index("idx_alerts_engine_created", Alert.engine, Alert.created_at.desc())
 
 
 class Blocklist(FairwayBase):
@@ -95,6 +123,7 @@ class Blocklist(FairwayBase):
     format: Mapped[str] = mapped_column(Text, nullable=False, default="lines", server_default="lines")
     auth_header: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     action: Mapped[str] = mapped_column(Text, nullable=False, default="ban", server_default="ban")
+    target_engines_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     refresh_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
     min_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -166,6 +195,10 @@ class Scenario(FairwayBase):
         Text, nullable=False, default="behavioral", server_default="behavioral"
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
+    source_engines_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default='["http"]', server_default='["http"]'
+    )
+    target_engines_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     group_by: Mapped[str] = mapped_column(Text, nullable=False, default="ip", server_default="ip")
     metric: Mapped[str] = mapped_column(Text, nullable=False, default="count", server_default="count")
     match_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
@@ -305,3 +338,32 @@ Index(
     postgresql_where=text("ref_id != ''"),
 )
 Index("idx_logs_host_ts", AccessLog.host, AccessLog.ts.desc())
+
+
+class SecurityEvent(LogsBase):
+    __tablename__ = "security_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ts: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    node_id: Mapped[str] = mapped_column(Text, nullable=False)
+    node_name: Mapped[str] = mapped_column(Text, nullable=False)
+    engine: Mapped[str] = mapped_column(Text, nullable=False, default="ssh", server_default="ssh")
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    ip: Mapped[str] = mapped_column(Text, nullable=False)
+    country: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    asn_org: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    service: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    username: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    port: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    action: Mapped[str] = mapped_column(Text, nullable=False, default="observed", server_default="observed")
+    rule_id: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    attributes_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    ref_id: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+
+Index("idx_sec_events_ts", SecurityEvent.ts.desc())
+Index("idx_sec_events_ip_ts", SecurityEvent.ip, SecurityEvent.ts.desc())
+Index("idx_sec_events_engine_ts", SecurityEvent.engine, SecurityEvent.ts.desc())
+Index("idx_sec_events_type_ts", SecurityEvent.event_type, SecurityEvent.ts.desc())
+Index("idx_sec_events_node_ts", SecurityEvent.node_name, SecurityEvent.ts.desc())

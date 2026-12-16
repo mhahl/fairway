@@ -1,0 +1,100 @@
+{% from 'partials/_icons.html' import icon %}
+{% if error %}
+<div role="alert" class="alert alert-error alert-soft border border-base-300 text-xs py-2.5 flex items-center gap-2">
+  {{ icon('alert', 'w-4 h-4 stroke-[1.5] shrink-0') }}
+  <span>{{ error }}</span>
+</div>
+{% elif bouncer %}
+{% set b_url = (public_url or '')|replace(' ', '') %}
+{% set allow_extras = bouncer.local_allowlist or [] %}
+<div class="rounded-box bg-base-200 border border-base-300 p-4 space-y-3 text-xs">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="badge badge-xs badge-soft badge-success font-medium">Provisioned</span>
+      <span class="font-mono font-semibold text-base-content">{{ bouncer.name }}</span>
+      <span class="badge badge-xs badge-soft badge-secondary font-mono">Bouncer</span>
+      <span class="badge badge-xs badge-ghost font-mono">{{ bouncer.engine_type }}</span>
+      <span class="badge badge-xs badge-ghost font-mono">{{ 'blocklists + decisions' if bouncer.enforce_blocklists else 'decisions only' }}</span>
+      {% for tg in bouncer.tags %}
+      <span class="badge badge-xs badge-soft badge-primary font-mono">{{ tg }}</span>
+      {% endfor %}
+    </div>
+    <a href="{{ url_for('ui.node_detail', node_id=bouncer.id) }}" class="link link-hover inline-flex items-center gap-1 text-xs text-primary">
+      <span>Engine details</span>
+      {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+    </a>
+  </div>
+
+  <div role="status" class="alert alert-warning alert-soft border border-base-300 py-2 px-3 text-xs">
+    <span>Copy this API key now — it is shown once and stored hashed in Central. You can rotate or revoke it anytime from Engine details.</span>
+  </div>
+
+  <div class="flex items-center gap-2">
+    <input
+      type="text"
+      readonly
+      value="{{ bouncer.api_key }}"
+      aria-label="Generated firewall bouncer API key"
+      class="input input-sm flex-1 bg-base-100 border-base-300 font-mono text-xs"
+    >
+    <button
+      type="button"
+      data-copy="{{ bouncer.api_key }}"
+      onclick="copyText(this.dataset.copy, this)"
+      class="btn btn-sm btn-primary gap-1.5 shrink-0"
+    >{{ icon('copy', 'w-4 h-4 stroke-[1.5]') }} Copy key</button>
+  </div>
+
+  <div class="space-y-1.5">
+    <div class="flex items-center justify-between gap-2">
+      <span class="font-semibold text-base-content/85">1. Initialize <code class="font-mono">fairway-agent</code> as a <code class="font-mono">{{ bouncer.engine_type }}</code> bouncer</span>
+      <button
+        type="button"
+        onclick="copyText(this.closest('.space-y-1\\.5').querySelector('pre code').innerText, this)"
+        class="btn btn-xs bg-base-100 border-base-300"
+      >Copy</button>
+    </div>
+    <pre class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code>sudo fairway-agent init \
+  --url "{{ b_url }}" \
+  --api-key "{{ bouncer.api_key }}" \
+  --name "{{ bouncer.name }}" \
+  --role bouncer \
+  --backend "{{ bouncer.engine_type }}"{% if not bouncer.enforce_blocklists %} \
+  --no-blocklists{% endif %}{% for cidr in allow_extras %} \
+  --allow "{{ cidr }}"{% endfor %}{% if bouncer.engine_type == 'nftables' %}
+sudo install -D -m 0644 /usr/share/doc/fairway-agent/10-nftables.conf \
+  /etc/systemd/system/fairway-agent.service.d/10-nftables.conf
+sudo systemctl daemon-reload{% endif %}
+sudo systemctl enable --now fairway-agent</code></pre>
+  </div>
+
+  <div class="space-y-1.5">
+    <div class="flex items-center justify-between gap-2">
+      <span class="font-semibold text-base-content/85">2. Or write <code class="font-mono">/etc/fairway/config.toml</code> directly</span>
+      <button
+        type="button"
+        onclick="copyText(this.closest('.space-y-1\\.5').querySelector('pre code').innerText, this)"
+        class="btn btn-xs bg-base-100 border-base-300"
+      >Copy</button>
+    </div>
+    <pre class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code>[central]
+url = "{{ b_url }}"
+api_key = "{{ bouncer.api_key }}"
+
+[node]
+name = "{{ bouncer.name }}"
+role = "bouncer"
+
+[bouncer]
+enabled = true
+backend = "{{ bouncer.engine_type }}"
+enforce_blocklists = {{ 'true' if bouncer.enforce_blocklists else 'false' }}
+local_allowlist = ["127.0.0.0/8", "::1/128"{% for cidr in allow_extras %}, "{{ cidr }}"{% endfor %}]{% if bouncer.engine_type == 'nftables' %}
+
+[bouncer.nftables]
+table = "fairway"
+chain = "input"
+priority = -10{% endif %}</code></pre>
+  </div>
+</div>
+{% endif %}

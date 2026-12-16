@@ -5,14 +5,14 @@
 
 {% block page_header_breadcrumbs %}
 <div class="sm:hidden">
-  <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-base-content">
+  <a href="{{ url_for('ui.rules') }}" class="inline-flex items-center gap-1 text-xs text-base-content/70 hover:text-base-content">
     {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
-    <span>Rules &amp; scenarios</span>
+    <span>Detectors</span>
   </a>
 </div>
 <nav aria-label="Breadcrumb" class="hidden sm:block breadcrumbs text-xs p-0 text-base-content/65">
   <ul>
-    <li><a href="{{ url_for('ui.rules', tab='scenarios') }}" class="hover:text-base-content transition-colors">Rules &amp; scenarios</a></li>
+    <li><a href="{{ url_for('ui.rules') }}" class="hover:text-base-content transition-colors">Detectors</a></li>
     <li class="font-mono text-base-content">{{ 'New scenario' if is_new else scenario.name }}</li>
   </ul>
 </nav>
@@ -84,7 +84,7 @@
     >Delete</button>
   </form>
   {% endif %}
-  <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm gap-1">
+  <a href="{{ url_for('ui.rules') }}" class="btn btn-sm gap-1">
     {{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}
     <span>Back</span>
   </a>
@@ -176,33 +176,66 @@
               </button>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
-                ('404_probing', '404 path probing', 'Detect scanners enumerating 20+ distinct missing URLs within 1 minute.', '20 / 1m', 'badge-error'),
-                ('auth_bruteforce', 'Auth brute-force', 'Catch credential stuffing triggering 10+ 401/403 responses in 1 minute.', '10 / 1m', 'badge-error'),
-                ('rate_flood', 'HTTP rate flood', 'Challenge or ban clients flooding 150+ requests within 30 seconds.', '150 / 30s', 'badge-info'),
-                ('5xx_abuse', '5xx error abuse', 'Stop clients repeatedly triggering 15+ upstream 5xx server errors.', '15 / 1m', 'badge-warning'),
-                ('custom_slow', 'Slow endpoint abuse', 'Detect resource exhaustion on slow routes (>=1500ms latency).', 'Custom', 'badge-accent'),
-              ] %}
-              <button
-                type="button"
-                @click="applyTemplate('{{ tpl_id }}')"
-                class="group p-4 rounded-box border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
-                :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-100 border-primary' : 'bg-base-100 border-base-300 hover:border-primary/60'"
-              >
-                <div class="space-y-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
-                    <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono tabular-nums">{{ tpl_badge }}</span>
+            <div class="space-y-2">
+              <div class="text-xs font-semibold text-base-content/75 uppercase tracking-wider font-mono">Web (HTTP)</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
+                  ('404_probing', '404 path probing', 'Detect scanners enumerating 20+ distinct missing URLs within 1 minute.', '20 / 1m', 'badge-error'),
+                  ('auth_bruteforce', 'Auth brute-force', 'Catch credential stuffing triggering 10+ 401/403 responses in 1 minute.', '10 / 1m', 'badge-error'),
+                  ('rate_flood', 'HTTP rate flood', 'Challenge or ban clients flooding 150+ requests within 30 seconds.', '150 / 30s', 'badge-info'),
+                  ('5xx_abuse', '5xx error abuse', 'Stop clients repeatedly triggering 15+ upstream 5xx server errors.', '15 / 1m', 'badge-warning'),
+                  ('custom_slow', 'Slow endpoint abuse', 'Detect resource exhaustion on slow routes (>=1500ms latency).', 'Custom', 'badge-accent'),
+                ] %}
+                <button
+                  type="button"
+                  @click="applyTemplate('{{ tpl_id }}')"
+                  class="group p-4 rounded-box border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                  :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-100 border-primary' : 'bg-base-100 border-base-300 hover:border-primary/60'"
+                >
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
+                      <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono tabular-nums">{{ tpl_badge }}</span>
+                    </div>
+                    <p class="text-xs text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
                   </div>
-                  <p class="text-xs text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
-                </div>
-                <div class="text-xs font-medium text-primary flex items-center gap-1">
-                  <span>Use template</span>
-                  {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
-                </div>
-              </button>
-              {% endfor %}
+                  <div class="text-xs font-medium text-primary flex items-center gap-1">
+                    <span>Use template</span>
+                    {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+                  </div>
+                </button>
+                {% endfor %}
+              </div>
+            </div>
+
+            <div class="space-y-2 pt-2 border-t border-base-300">
+              <div class="text-xs font-semibold text-base-content/75 uppercase tracking-wider font-mono">Host (SSH)</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {% for tpl_id, tpl_title, tpl_desc, tpl_badge, tpl_cls in [
+                  ('ssh_bruteforce', 'SSH brute-force', 'Ban IPs after 5 failed OpenSSH password or key attempts in 5 minutes.', '5 / 5m', 'badge-secondary'),
+                  ('ssh_user_enum', 'SSH username enum', 'Catch scanners probing 4+ distinct non-existent SSH usernames in 10 minutes.', '4 users / 10m', 'badge-secondary'),
+                  ('ssh_root_trap', 'SSH root trap (instant)', 'Ban IPs immediately (threshold 1) on failed root or admin SSH logins.', '1 / 10m', 'badge-error'),
+                ] %}
+                <button
+                  type="button"
+                  @click="applyTemplate('{{ tpl_id }}')"
+                  class="group p-4 rounded-box border text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                  :class="selectedTemplate === '{{ tpl_id }}' ? 'bg-base-100 border-primary' : 'bg-base-100 border-base-300 hover:border-primary/60'"
+                >
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-semibold text-base-content">{{ tpl_title }}</span>
+                      <span class="badge badge-xs badge-soft {{ tpl_cls }} font-mono tabular-nums">{{ tpl_badge }}</span>
+                    </div>
+                    <p class="text-xs text-base-content/65 leading-relaxed">{{ tpl_desc }}</p>
+                  </div>
+                  <div class="text-xs font-medium text-primary flex items-center gap-1">
+                    <span>Use template</span>
+                    {{ icon('arrow-right', 'w-4 h-4 stroke-[1.5]') }}
+                  </div>
+                </button>
+                {% endfor %}
+              </div>
             </div>
           </div>
         </section>
@@ -219,10 +252,34 @@
               <span class="text-xs text-base-content/60">Evaluated across sliding time windows</span>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <fieldset class="fieldset sm:col-span-2">
                 <label for="sc-name" class="label text-xs font-medium text-base-content/80">Scenario name <span class="text-error">*</span></label>
                 <input id="sc-name" type="text" name="name" x-model="name" required placeholder="e.g. API 404 scanner detection" class="input input-sm w-full bg-base-100 border-base-300">
+              </fieldset>
+              <fieldset class="fieldset">
+                <label for="sc-source-engine" class="label text-xs font-medium text-base-content/80">Detection source</label>
+                <select id="sc-source-engine" name="source_engines" x-model="sourceEngine" @change="onSourceEngineChange()" class="select select-sm w-full bg-base-100 border-base-300">
+                  <option value="http">Web (HTTP)</option>
+                  <option value="ssh">SSH (Host)</option>
+                  {% for svc in (active_services or []) %}
+                  {% if svc.id not in ('http', 'ssh') %}
+                  <option value="{{ svc.id }}">{{ svc.label }} ({{ svc.id }})</option>
+                  {% endif %}
+                  {% endfor %}
+                  <option value="*">Any engine (*)</option>
+                  <option value="__custom__">Custom service…</option>
+                </select>
+                <input
+                  x-show="sourceEngine === '__custom__'"
+                  x-cloak
+                  type="text"
+                  name="source_engine_custom"
+                  x-model="sourceEngineCustom"
+                  aria-label="Custom detection service name"
+                  placeholder="e.g. mail, vpn, db"
+                  class="input input-xs w-full mt-1.5 bg-base-100 border-base-300 font-mono"
+                >
               </fieldset>
               <fieldset class="fieldset">
                 <label for="sc-category" class="label text-xs font-medium text-base-content/80">Category</label>
@@ -234,12 +291,19 @@
               <fieldset class="fieldset">
                 <label for="sc-kind" class="label text-xs font-medium text-base-content/80">Detector kind</label>
                 <select id="sc-kind" name="kind" x-model="kind" class="select select-sm w-full bg-base-100 border-base-300">
-                  <option value="404_probing">404 path probing</option>
-                  <option value="auth_bruteforce">Auth 401/403 brute-force</option>
-                  <option value="crawl_non_statics">Non-static crawler</option>
-                  <option value="rate_flood">HTTP rate flood</option>
-                  <option value="5xx_abuse">5xx error abuse</option>
-                  <option value="pow_abuse">PoW challenge abuse</option>
+                  <optgroup label="Web (HTTP)" x-show="isHttpSource">
+                    <option value="404_probing">404 path probing</option>
+                    <option value="auth_bruteforce">Auth 401/403 brute-force</option>
+                    <option value="crawl_non_statics">Non-static crawler</option>
+                    <option value="rate_flood">HTTP rate flood</option>
+                    <option value="5xx_abuse">5xx error abuse</option>
+                    <option value="pow_abuse">PoW challenge abuse</option>
+                  </optgroup>
+                  <optgroup label="Host (SSH)" x-show="sourceEngine === 'ssh' || sourceEngine === '*'">
+                    <option value="ssh_bruteforce">SSH auth brute-force</option>
+                    <option value="ssh_user_enum">SSH invalid user enum</option>
+                    <option value="ssh_preauth_scan">SSH pre-auth scanner</option>
+                  </optgroup>
                   <option value="custom">Custom matcher</option>
                 </select>
               </fieldset>
@@ -249,20 +313,32 @@
                   <option value="ip">Client IP (ip)</option>
                   <option value="subnet">Subnet /24 or /56 (subnet)</option>
                   <option value="asn">Autonomous system (asn)</option>
-                  <option value="ip_host">Client IP + host (ip_host)</option>
-                  <option value="subnet_host">Subnet + host (subnet_host)</option>
+                  <option value="ip_host" x-show="isHttpSource">Client IP + host (ip_host)</option>
+                  <option value="subnet_host" x-show="isHttpSource">Subnet + host (subnet_host)</option>
                 </select>
               </fieldset>
               <fieldset class="fieldset">
                 <label for="sc-metric" class="label text-xs font-medium text-base-content/80">Metric</label>
                 <select id="sc-metric" name="metric" x-model="metric" class="select select-sm w-full bg-base-100 border-base-300">
-                  <option value="count">Total requests (count)</option>
-                  <option value="distinct_paths">Unique paths (distinct_paths)</option>
+                  <option value="count">Total events (count)</option>
+                  <option value="distinct_users" x-show="isNonHttpSource">Unique usernames (distinct_users)</option>
+                  <option value="distinct_attr">Unique attribute (distinct_attr:&lt;field&gt;)</option>
+                  <option value="distinct_paths" x-show="isHttpSource">Unique paths (distinct_paths)</option>
                   <option value="distinct_ips">Unique IPs (distinct_ips)</option>
-                  <option value="distinct_uas">Unique User-Agents (distinct_uas)</option>
-                  <option value="distinct_queries">Unique queries (distinct_queries)</option>
-                  <option value="ratio">Error ratio (ratio)</option>
+                  <option value="distinct_uas" x-show="isHttpSource">Unique User-Agents (distinct_uas)</option>
+                  <option value="distinct_queries" x-show="isHttpSource">Unique queries (distinct_queries)</option>
+                  <option value="ratio" x-show="isHttpSource">Error ratio (ratio)</option>
                 </select>
+                <input
+                  x-show="metric === 'distinct_attr'"
+                  x-cloak
+                  type="text"
+                  name="distinct_attr_key"
+                  x-model="distinctAttrKey"
+                  aria-label="Event attribute field name"
+                  placeholder="Attribute key (e.g. recipient, tls_sni)"
+                  class="input input-xs w-full mt-1.5 bg-base-100 border-base-300 font-mono"
+                >
               </fieldset>
             </div>
 
@@ -287,7 +363,7 @@
                 </div>
                 <input id="sc-window" type="number" name="window_sec" x-model.number="windowSec" min="10" required class="input input-sm w-full bg-base-100 border-base-300 font-mono tabular-nums">
               </fieldset>
-              <div class="flex flex-col justify-end gap-1.5 pb-1">
+              <div class="flex flex-col justify-end gap-1.5 pb-1" x-show="isHttpSource">
                 <label class="label cursor-pointer justify-start gap-2 py-0">
                   <input type="checkbox" name="ignore_static_assets" value="1" x-model="ignoreStatics" class="checkbox checkbox-xs">
                   <span>Ignore static assets</span>
@@ -297,6 +373,9 @@
                   <span>Count distinct paths</span>
                 </label>
               </div>
+              <div class="flex items-end pb-1 text-xs text-base-content/65" x-show="!isHttpSource" x-cloak>
+                Set threshold to <code class="font-mono mx-1">1</code> for instant bans (e.g. root login trap).
+              </div>
             </div>
 
             <!-- Declarative Event Match Filters -->
@@ -304,11 +383,30 @@
               <summary class="px-3.5 py-2.5 cursor-pointer list-none text-xs font-medium text-base-content/85 flex items-center justify-between select-none">
                 <span class="flex items-center gap-2">
                   <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
-                  <span>Declarative event match filters (status, regex, UA, latency, ratio)</span>
+                  <span x-text="!isHttpSource ? 'Declarative event filters (event types, prefixes, usernames, services)' : 'Declarative event match filters (status, regex, UA, latency, ratio)'"></span>
                 </span>
                 <span class="badge badge-xs badge-ghost font-mono">Optional</span>
               </summary>
               <div class="p-3.5 pt-2.5 border-t border-base-300 space-y-3">
+                <div x-show="isNonHttpSource" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <fieldset class="fieldset">
+                    <label for="sc-match-event-types" class="label text-xs font-medium text-base-content/75">Event types (supports prefix wildcards like <code class="font-mono">mail.*</code>)</label>
+                    <input id="sc-match-event-types" type="text" name="match_event_types" x-model="matchEventTypes" placeholder="ssh.auth_failed, mail.*" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+                  </fieldset>
+                  <fieldset class="fieldset">
+                    <label for="sc-match-services" class="label text-xs font-medium text-base-content/75">Services</label>
+                    <input id="sc-match-services" type="text" name="match_services" x-model="matchServices" placeholder="sshd, postfix" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+                  </fieldset>
+                  <fieldset class="fieldset">
+                    <label for="sc-match-usernames" class="label text-xs font-medium text-base-content/75">Target usernames</label>
+                    <input id="sc-match-usernames" type="text" name="match_usernames" x-model="matchUsernames" placeholder="root, admin, ubuntu" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+                  </fieldset>
+                  <fieldset class="fieldset">
+                    <label for="sc-match-exclude-usernames" class="label text-xs font-medium text-base-content/75">Exclude usernames</label>
+                    <input id="sc-match-exclude-usernames" type="text" name="match_exclude_usernames" x-model="matchExcludeUsernames" placeholder="deploy, ansible" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+                  </fieldset>
+                </div>
+                <div x-show="isHttpSource" class="space-y-3">
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <fieldset class="fieldset">
                     <label for="sc-match-statuses" class="label text-xs font-medium text-base-content/75">Match HTTP statuses</label>
@@ -359,6 +457,7 @@
                     <input id="sc-match-num-paths" type="text" name="match_num_include_paths" x-model="matchNumIncludePaths" placeholder="/login" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
                   </fieldset>
                 </div>
+                </div>
               </div>
             </details>
 
@@ -384,23 +483,23 @@
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <fieldset class="fieldset">
+              <fieldset class="fieldset" x-show="isHttpSource">
                 <label for="sc-include-hosts" class="label text-xs font-medium text-base-content/80">Include hosts</label>
                 <input id="sc-include-hosts" type="text" name="include_hosts" x-model="includeHosts" placeholder="app.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
-              <fieldset class="fieldset">
+              <fieldset class="fieldset" x-show="isHttpSource">
                 <label for="sc-exclude-hosts" class="label text-xs font-medium text-base-content/80">Exclude hosts</label>
                 <input id="sc-exclude-hosts" type="text" name="exclude_hosts" x-model="excludeHosts" placeholder="internal.example.com" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
-              <fieldset class="fieldset">
+              <fieldset class="fieldset" x-show="isHttpSource">
                 <label for="sc-include-paths" class="label text-xs font-medium text-base-content/80">Include paths <span class="font-normal text-base-content/55">(one per line)</span></label>
                 <textarea id="sc-include-paths" name="include_paths" x-model="includePaths" rows="2" placeholder="/api/" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
               </fieldset>
-              <fieldset class="fieldset">
+              <fieldset class="fieldset" x-show="isHttpSource">
                 <label for="sc-exclude-paths" class="label text-xs font-medium text-base-content/80">Exclude paths <span class="font-normal text-base-content/55">(one per line)</span></label>
                 <textarea id="sc-exclude-paths" name="exclude_paths" x-model="excludePaths" rows="2" placeholder="/healthz" class="textarea textarea-xs w-full bg-base-100 border-base-300 font-mono"></textarea>
               </fieldset>
-              <fieldset class="fieldset sm:col-span-2">
+              <fieldset class="fieldset sm:col-span-2" x-show="isHttpSource">
                 <label for="sc-methods" class="label text-xs font-medium text-base-content/80">HTTP methods <span class="font-normal text-base-content/55">(optional)</span></label>
                 <input id="sc-methods" type="text" name="methods" x-model="methods" placeholder="POST, GET" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
               </fieldset>
@@ -450,11 +549,12 @@
             <!-- Visual Action Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {% for act_val, act_lbl, act_desc, act_ring in [
-                ('ban', 'Ban', 'Block offending IP/subnet at the edge', 'border-error bg-error/10'),
+                ('ban', 'Ban', 'Block offending IP/subnet across the fleet', 'border-error bg-error/10'),
                 ('challenge', 'PoW challenge', 'Require browser proof-of-work verification', 'border-info bg-info/10'),
                 ('log_only', 'Log only', 'Generate alerts without blocking traffic', 'border-warning bg-warning/10'),
               ] %}
               <label
+                {% if act_val == 'challenge' %}x-show="isHttpSource"{% endif %}
                 class="p-3 rounded-box border cursor-pointer transition-colors flex flex-col gap-1"
                 :class="action === '{{ act_val }}' ? '{{ act_ring }}' : 'bg-base-100 border-base-300 hover:border-primary/60'"
               >
@@ -466,6 +566,40 @@
               </label>
               {% endfor %}
             </div>
+
+            <!-- Optional Engine Tag / Scope Restriction (collapsed by default) -->
+            <details class="rounded-box border border-base-300 bg-base-200/60 group" :open="targetTags.trim().length > 0">
+              <summary class="px-3.5 py-2.5 cursor-pointer list-none text-xs font-medium text-base-content/85 flex items-center justify-between select-none">
+                <span class="flex items-center gap-2">
+                  <span class="text-base-content/60 transition-transform group-open:rotate-90 inline-flex">{{ icon('chevron-right', 'w-4 h-4 stroke-[1.5]') }}</span>
+                  <span>Optional: Restrict enforcement to specific tags or engines</span>
+                </span>
+                <span class="badge badge-xs badge-ghost font-mono" x-text="targetTags.trim() ? targetTags.trim() : 'Fleet-wide'"></span>
+              </summary>
+              <div class="px-3.5 pb-3.5 pt-2.5 border-t border-base-300 space-y-2">
+                <input
+                  id="sc-target-tags"
+                  type="text"
+                  name="target_tags"
+                  x-model="targetTags"
+                  placeholder="Leave blank for all engines (e.g. prod, bastion, http, host)"
+                  class="input input-sm w-full bg-base-100 border-base-300 font-mono text-xs"
+                >
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {% for chip in ((fleet_tags or []) + ['http', 'host']) %}
+                  <button
+                    type="button"
+                    @click="toggleTargetTag('{{ chip }}')"
+                    class="btn btn-xs h-5 min-h-0 px-1.5 font-mono text-xs"
+                    :class="hasTargetTag('{{ chip }}') ? 'btn-primary btn-soft' : 'bg-base-100 border-base-300 text-base-content/70'"
+                  >{{ chip }}</button>
+                  {% endfor %}
+                </div>
+                <p class="text-xs text-base-content/60">
+                  Leave blank to enforce resulting bans across every security engine in your fleet (CrowdSec-style cross-engine protection). Add tags (OR-matched) or <code class="font-mono">http</code> / <code class="font-mono">host</code> to narrow enforcement. Compute challenges automatically apply only to HTTP-capable engines.
+                </p>
+              </div>
+            </details>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <fieldset class="fieldset">
@@ -521,7 +655,7 @@
                 {% if is_new %}
                 <button type="button" @click="goToStep(3)" class="btn btn-sm bg-base-100 border-base-300 gap-1.5">{{ icon('arrow-left', 'w-4 h-4 stroke-[1.5]') }}<span>Back</span></button>
                 {% else %}
-                <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
+                <a href="{{ url_for('ui.rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
                 {% endif %}
               </div>
             </div>
@@ -543,7 +677,7 @@
         <textarea id="{{ 'add-scenario-yaml-text' if is_new else 'edit-scenario-yaml-text' }}" name="yaml_text" aria-label="Scenario YAML manifest" data-yaml-editor rows="18" spellcheck="false" class="textarea textarea-sm w-full bg-base-100 border-base-300 font-mono text-xs">{{ scenario_yaml }}</textarea>
         <div class="flex items-center gap-2 pt-2 border-t border-base-300">
           <button type="submit" class="btn btn-sm btn-primary">{{ 'Create from YAML' if is_new else 'Save YAML' }}</button>
-          <a href="{{ url_for('ui.rules', tab='scenarios') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
+          <a href="{{ url_for('ui.rules') }}" class="btn btn-sm bg-base-100 border-base-300">Cancel</a>
         </div>
       </form>
     </div>
@@ -562,6 +696,8 @@
           </div>
           <div class="p-3 rounded-field bg-base-200 border border-base-300 text-xs leading-relaxed text-base-content/90" x-text="liveSummary()"></div>
           <div class="flex flex-wrap gap-1.5 text-xs">
+            <span class="badge badge-xs badge-soft font-mono" :class="sourceEngine === 'http' ? 'badge-primary' : (sourceEngine === '*' ? 'badge-accent' : 'badge-secondary')" x-text="effectiveSourceLabel()"></span>
+            <span x-show="targetTags.trim().length > 0" x-cloak class="badge badge-xs badge-ghost font-mono" x-text="'Scope: ' + targetTags.trim()"></span>
             <span class="badge badge-xs badge-ghost font-mono" x-text="kind"></span>
             <span class="badge badge-xs badge-ghost font-mono" x-text="'by:' + groupBy"></span>
             <span x-show="dryRun" x-cloak class="badge badge-xs badge-soft badge-warning">Dry-run</span>
@@ -607,6 +743,10 @@
 {% set sc = scenario %}
 {% set sm = sc.match or {} %}
 {% set sm_num = (sm.get('numerator') if sm else {}) or {} %}
+{% set sc_metric_raw = sc.metric or 'count' %}
+{% set sc_is_attr_metric = sc_metric_raw.startswith('distinct_attr:') %}
+{% set sc_src_raw = ((sc.source_engines[0] if sc.source_engines else 'http') if sc.source_engines is defined else 'http') %}
+{% set known_svc_ids = ['http', 'ssh', '*'] + ((active_services or [])|map(attribute='id')|list) %}
 <script>
 const __fairwayScenarioInit = {{ {
   'isNew': is_new,
@@ -614,8 +754,12 @@ const __fairwayScenarioInit = {{ {
   'name': sc.name,
   'category': sc.category,
   'kind': sc.kind,
+  'sourceEngine': (sc_src_raw if sc_src_raw in known_svc_ids else '__custom__'),
+  'sourceEngineCustom': ('' if sc_src_raw in known_svc_ids else sc_src_raw),
+  'targetTags': ((sc.target_tags if sc.target_tags is defined else (sc.target_engines if sc.target_engines is defined else []))|join(', ')),
   'groupBy': sc.group_by,
-  'metric': sc.metric,
+  'metric': ('distinct_attr' if sc_is_attr_metric else sc_metric_raw),
+  'distinctAttrKey': (sc_metric_raw.split(':', 1)[1] if sc_is_attr_metric else ''),
   'threshold': sc.threshold,
   'windowSec': sc.window_sec,
   'action': sc.action,
@@ -643,6 +787,10 @@ const __fairwayScenarioInit = {{ {
   'matchExcludeUaPatterns': (sm.get('exclude_ua_patterns') or [])|join(', '),
   'matchEventActions': (sm.get('event_actions') or [])|join(', '),
   'matchRuleIds': (sm.get('rule_ids') or [])|join(', '),
+  'matchEventTypes': (sm.get('event_types') or [])|join(', '),
+  'matchServices': (sm.get('services') or [])|join(', '),
+  'matchUsernames': (sm.get('usernames') or [])|join(', '),
+  'matchExcludeUsernames': (sm.get('exclude_usernames') or [])|join(', '),
   'matchMinLatency': sm.get('min_latency_ms') or '',
   'matchRatioThreshold': sm.get('ratio_threshold') or '0.85',
   'matchNumStatuses': (sm_num.get('statuses') or [])|join(', '),
@@ -684,6 +832,50 @@ function scenarioBuilder() {
       this.selectedTemplate = '';
       this.validationError = '';
       this.step = 2;
+    },
+
+    get isHttpSource() {
+      return this.sourceEngine === 'http' || this.sourceEngine === '*';
+    },
+
+    get isNonHttpSource() {
+      return this.sourceEngine !== 'http';
+    },
+
+    effectiveSourceLabel() {
+      const src = this.sourceEngine === '__custom__' ? (this.sourceEngineCustom || 'custom').trim() : this.sourceEngine;
+      if (src === '*') return 'Multi';
+      return (src || 'http').toUpperCase();
+    },
+
+    onSourceEngineChange() {
+      if (!this.isHttpSource) {
+        if (this.sourceEngine === 'ssh') {
+          if (!['ssh_bruteforce', 'ssh_user_enum', 'ssh_preauth_scan', 'custom'].includes(this.kind)) {
+            this.kind = 'ssh_bruteforce';
+          }
+        } else {
+          this.kind = 'custom';
+        }
+        if (this.action === 'challenge') {
+          this.action = 'ban';
+        }
+        if (!['count', 'distinct_users', 'distinct_ips', 'distinct_attr'].includes(this.metric)) {
+          this.metric = 'count';
+        }
+        if (this.groupBy === 'ip_host' || this.groupBy === 'subnet_host') {
+          this.groupBy = 'ip';
+        }
+        this.ignoreStatics = false;
+        this.distinctPaths = false;
+      } else if (this.sourceEngine === 'http') {
+        if (['ssh_bruteforce', 'ssh_user_enum', 'ssh_preauth_scan'].includes(this.kind)) {
+          this.kind = '404_probing';
+        }
+        if (this.metric === 'distinct_users') {
+          this.metric = 'count';
+        }
+      }
     },
 
     nextFromStep2() {
@@ -733,16 +925,34 @@ function scenarioBuilder() {
       return map[this.action] || this.action;
     },
 
+    hasTargetTag(tag) {
+      return (this.targetTags || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).includes(tag);
+    },
+
+    toggleTargetTag(tag) {
+      const list = (this.targetTags || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      const i = list.indexOf(tag);
+      if (i >= 0) list.splice(i, 1);
+      else list.push(tag);
+      this.targetTags = list.join(', ');
+    },
+
     applyTemplate(tpl) {
       this.mode = 'form';
       this.selectedTemplate = tpl;
       this.validationError = '';
+      this.targetTags = '';
       this.matchStatuses = '';
       this.matchPathRegex = '';
       this.matchMinLatency = '';
+      this.matchEventTypes = '';
+      this.matchServices = '';
+      this.matchUsernames = '';
+      this.matchExcludeUsernames = '';
       this.dryRun = false;
 
       if (tpl === '404_probing') {
+        this.sourceEngine = 'http';
         this.name = 'HTTP 404 path probing';
         this.kind = '404_probing';
         this.metric = 'distinct_paths';
@@ -752,6 +962,7 @@ function scenarioBuilder() {
         this.banDurationSec = 14400;
         this.action = 'ban';
       } else if (tpl === 'auth_bruteforce') {
+        this.sourceEngine = 'http';
         this.name = 'Auth 401/403 brute-force';
         this.kind = 'auth_bruteforce';
         this.metric = 'count';
@@ -761,6 +972,7 @@ function scenarioBuilder() {
         this.banDurationSec = 7200;
         this.action = 'ban';
       } else if (tpl === 'rate_flood') {
+        this.sourceEngine = 'http';
         this.name = 'HTTP rate flood';
         this.kind = 'rate_flood';
         this.metric = 'count';
@@ -770,6 +982,7 @@ function scenarioBuilder() {
         this.banDurationSec = 3600;
         this.action = 'challenge';
       } else if (tpl === '5xx_abuse') {
+        this.sourceEngine = 'http';
         this.name = '5xx server error abuse';
         this.kind = '5xx_abuse';
         this.metric = 'count';
@@ -779,6 +992,7 @@ function scenarioBuilder() {
         this.banDurationSec = 3600;
         this.action = 'ban';
       } else if (tpl === 'custom_slow') {
+        this.sourceEngine = 'http';
         this.name = 'Slow endpoint resource exhaustion';
         this.kind = 'custom';
         this.metric = 'count';
@@ -789,6 +1003,47 @@ function scenarioBuilder() {
         this.banDurationSec = 3600;
         this.action = 'challenge';
         this.dryRun = true;
+      } else if (tpl === 'ssh_bruteforce') {
+        this.sourceEngine = 'ssh';
+        this.category = 'ssh';
+        this.name = 'SSH auth brute-force';
+        this.kind = 'ssh_bruteforce';
+        this.groupBy = 'ip';
+        this.metric = 'count';
+        this.distinctPaths = false;
+        this.ignoreStatics = false;
+        this.threshold = 5;
+        this.windowSec = 300;
+        this.banDurationSec = 14400;
+        this.action = 'ban';
+      } else if (tpl === 'ssh_user_enum') {
+        this.sourceEngine = 'ssh';
+        this.category = 'ssh';
+        this.name = 'SSH username enumeration';
+        this.kind = 'ssh_user_enum';
+        this.groupBy = 'ip';
+        this.metric = 'distinct_users';
+        this.distinctPaths = false;
+        this.ignoreStatics = false;
+        this.threshold = 4;
+        this.windowSec = 600;
+        this.banDurationSec = 28800;
+        this.action = 'ban';
+      } else if (tpl === 'ssh_root_trap') {
+        this.sourceEngine = 'ssh';
+        this.category = 'ssh';
+        this.name = 'SSH root login trap';
+        this.kind = 'custom';
+        this.groupBy = 'ip';
+        this.metric = 'count';
+        this.distinctPaths = false;
+        this.ignoreStatics = false;
+        this.matchEventTypes = 'ssh.auth_failed, ssh.invalid_user';
+        this.matchUsernames = 'root, admin';
+        this.threshold = 1;
+        this.windowSec = 600;
+        this.banDurationSec = 86400;
+        this.action = 'ban';
       }
 
       if (this.isNew) this.step = 2;
@@ -799,11 +1054,16 @@ function scenarioBuilder() {
         ? ('Issue PoW challenge for ' + fmtDur(this.banDurationSec || 3600))
         : (this.action === 'log_only' ? 'Alert only' : ('Ban for ' + fmtDur(this.banDurationSec || 14400)));
       var notes = [];
+      var metricLabel = this.metric === 'distinct_attr'
+        ? ('distinct_attr:' + ((this.distinctAttrKey || 'field').trim() || 'field'))
+        : this.metric;
+      if (this.targetTags && this.targetTags.trim()) notes.push('scope: ' + this.targetTags.trim());
       if (this.groupBy && this.groupBy !== 'ip') notes.push('per ' + this.groupBy);
-      if (this.ignoreStatics) notes.push('ignores static assets');
-      if (this.includeHosts && this.includeHosts.trim()) notes.push('hosts: ' + this.includeHosts.trim());
+      if (this.isHttpSource && this.ignoreStatics) notes.push('ignores static assets');
+      if (this.isHttpSource && this.includeHosts && this.includeHosts.trim()) notes.push('hosts: ' + this.includeHosts.trim());
+      if (this.isNonHttpSource && this.matchUsernames && this.matchUsernames.trim()) notes.push('users: ' + this.matchUsernames.trim());
       if (this.dryRun) notes.push('Dry-run');
-      return act + ' after ' + (this.threshold || 10) + ' ' + this.kind + ' hits (' + this.metric + ') in ' + fmtDur(this.windowSec || 60) + (notes.length ? ' · ' + notes.join(' · ') : '') + '.';
+      return act + ' after ' + (this.threshold || 10) + ' ' + this.kind + ' hits (' + metricLabel + ') in ' + fmtDur(this.windowSec || 60) + (notes.length ? ' · ' + notes.join(' · ') : '') + '.';
     },
   });
 }

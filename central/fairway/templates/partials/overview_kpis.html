@@ -18,9 +18,15 @@
   </a>
 
   <a href="{{ url_for('ui.logs') }}" class="stat hover:bg-base-200/50 transition-colors">
-    <div class="stat-title font-mono text-xs">Requests ({{ range_key }})</div>
-    <div class="stat-value text-2xl font-mono tabular-nums text-base-content" title="{{ total_reqs|fmt_num }}">{{ total_reqs|fmt_compact }}</div>
-    <div class="stat-desc">Total inspected HTTP hits</div>
+    <div class="stat-title font-mono text-xs">Events ({{ range_key }})</div>
+    <div class="stat-value text-2xl font-mono tabular-nums text-base-content" title="{{ (total_events if total_events is defined else total_reqs)|fmt_num }}">{{ (total_events if total_events is defined else total_reqs)|fmt_compact }}</div>
+    <div class="stat-desc font-mono tabular-nums">
+      {% if security_events_count %}
+      {{ total_reqs|fmt_compact }} HTTP &middot; {{ security_events_count|fmt_compact }} SSH
+      {% else %}
+      Inspected fleet events
+      {% endif %}
+    </div>
   </a>
 
   <a href="{{ url_for('ui.nodes') }}" class="stat hover:bg-base-200/50 transition-colors">
@@ -28,6 +34,12 @@
     <div class="stat-value text-2xl font-mono tabular-nums {{ 'text-success' if active_nodes > 0 and online_nodes == active_nodes else 'text-warning' }}">
       {{ online_nodes }}/{{ active_nodes }}
     </div>
-    <div class="stat-desc">Online Caddy edge nodes</div>
+    <div class="stat-desc font-mono tabular-nums">
+      {% if active_host_nodes %}
+      {{ online_caddy_nodes }} HTTP &middot; {{ online_host_nodes }} SSH/Firewall
+      {% else %}
+      Online fleet engines
+      {% endif %}
+    </div>
   </a>
 </div>

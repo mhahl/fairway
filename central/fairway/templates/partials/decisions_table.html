@@ -87,6 +87,9 @@
                 {% else %}
                 <span class="badge badge-xs badge-soft badge-error font-mono">ban</span>
                 {% endif %}
+                {% if d.target_tags %}
+                <span class="badge badge-xs badge-ghost font-mono" title="Restricted to engines matching: {{ d.target_tags|join(', ') }}">Scope: {{ d.target_tags|join(', ') }}</span>
+                {% endif %}
                 <span class="badge badge-xs badge-ghost font-mono">{{ d.source }}</span>
                 <span class="font-mono tabular-nums text-xs text-base-content/85 truncate max-w-[360px]" title="{{ d.scenario or d.reason }}">{{ d.scenario or d.reason }}</span>
               </div>
@@ -104,7 +107,7 @@
               <div class="inline-flex items-center gap-1">
                 <button
                   type="button"
-                  hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
+                  hx-delete="{{ url_for('ui.delete_decision', decision_id=d.id, tab=tab, action=action_filter, source=source_filter, target_engine=target_engine_filter, q=q, p=pg.page, per_page=pg.per_page) }}"
                   hx-confirm="Revoke active {{ d.action }} decision for {{ d.target }}?"
                   data-confirm-title="Revoke decision"
                   data-confirm-text="Revoke decision"
@@ -229,6 +232,7 @@
       'tab': tab,
       'action': action_filter if tab == 'active' else '',
       'source': source_filter if tab == 'active' else '',
+      'target_engine': target_engine_filter if tab == 'active' else '',
       'feed': feed_filter if tab == 'blocklists' else '',
       'q': q,
     },

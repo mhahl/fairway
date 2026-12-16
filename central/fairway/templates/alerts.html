@@ -44,6 +44,12 @@
       >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
 
+    <select name="engine" x-model="engine" aria-label="Filter by detection engine" class="select select-sm bg-base-100 border-base-300 text-xs w-auto">
+      {% for eng_val, eng_lbl in [('all', 'All engines'), ('http', 'Web (HTTP)'), ('ssh', 'SSH (Host)')] %}
+      <option value="{{ eng_val }}" {{ 'selected' if selected_engine == eng_val }}>{{ eng_lbl }}</option>
+      {% endfor %}
+    </select>
+
     <select name="node" x-model="node" aria-label="Filter by security engine" class="select select-sm bg-base-100 border-base-300 text-xs w-auto max-w-[180px]">
       <option value="">All security engines</option>
       {% for n in nodes %}
@@ -150,6 +156,7 @@
 <script>
   const __fairwayAlertsInit = {{ {
     'q': q,
+    'engine': selected_engine,
     'node': selected_node,
     'rangeKey': range_key,
     'activeOnly': active_only,
@@ -161,6 +168,7 @@
   function alertsConsole() {
     return {
       q: __fairwayAlertsInit.q || '',
+      engine: __fairwayAlertsInit.engine || 'all',
       node: __fairwayAlertsInit.node || '',
       rangeKey: __fairwayAlertsInit.rangeKey || '24h',
       activeOnly: !!__fairwayAlertsInit.activeOnly,
@@ -176,7 +184,7 @@
       },
 
       get hasActiveFilters() {
-        return this.q.trim() !== '' || this.node !== '' || this.rangeKey !== '24h' || this.activeOnly;
+        return this.q.trim() !== '' || this.engine !== 'all' || this.node !== '' || this.rangeKey !== '24h' || this.activeOnly;
       },
 
       triggerFilter(resetPage = false) {
@@ -191,6 +199,7 @@
 
       clearFilters() {
         this.q = '';
+        this.engine = 'all';
         this.node = '';
         this.rangeKey = '24h';
         this.activeOnly = false;

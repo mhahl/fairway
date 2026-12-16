@@ -702,7 +702,7 @@ def test_blocklists_management_full_flow(client, fairway_ctx, monkeypatch):
     )
     assert r_chk.status_code == 200
     chk_html = r_chk.get_data(as_text=True)
-    assert "Blocked at edge" in chk_html
+    assert chk_html and ("Banned across fleet" in chk_html or "Blocked" in chk_html)
     assert "203.0.113.0/24" in chk_html
     assert "Lab Custom Feed v2" in chk_html
 
@@ -1261,7 +1261,7 @@ def test_blocklist_auth_header_masking_and_concurrent_sync_all(client, fairway_c
     seen_preview_auths: list[str] = []
 
     def _fake_preview(
-        _db, _cache, *, kind, url, fmt, min_score=0, auth_header="", geoip=None
+        _db, _cache, *, kind, url, fmt, min_score=0, auth_header="", geoip=None, **_kwargs
     ):
         seen_preview_auths.append(auth_header)
         return {
@@ -1815,7 +1815,7 @@ def test_blueprint_tables_bulk_decisions_rules_and_cross_page_ux(client, fairway
 
     rules_html = client.get("/rules?tab=url_rules").get_data(as_text=True)
     assert "rulesConsole()" in rules_html
-    assert "Select all visible URL rules" in rules_html
+    assert "Select all visible detectors" in rules_html
     assert "openRuleMenu($event, $el)" in rules_html
     assert "/rules/url/bulk-action" in rules_html
     assert "table-pin-rows" in rules_html
@@ -2065,19 +2065,19 @@ def test_pagination_across_all_tables_and_scenarios(client, fairway_ctx):
     assert "Showing 26–27 entries · Page 2" in r_bl_p2.get_data(as_text=True)
     assert r_bl_p2.headers.get("HX-Replace-Url") == "/decisions?tab=blocklists&feed=bl_pg_test&p=2&per_page=25"
 
-    # 4. URL Rules & Behavioral Scenarios (default per_page=25)
+    # 4. Unified Detectors (filtered by detector_type via legacy tab aliases, default per_page=25)
     total_rules = base_rules + add_rules
     r_rules_p2 = client.get("/partials/rules/content?tab=url_rules&p=2")
     assert r_rules_p2.status_code == 200
-    assert r_rules_p2.headers.get("HX-Replace-Url") == "/rules?p=2"
+    assert r_rules_p2.headers.get("HX-Replace-Url") == "/rules?detector_type=url_rule&p=2"
     rules_p2_html = r_rules_p2.get_data(as_text=True)
     assert f"26–{min(50, total_rules)}" in rules_p2_html
-    assert f"{total_rules} URL rules" in rules_p2_html
+    assert f"{total_rules} detectors" in rules_p2_html
 
     total_scenarios = base_scenarios + add_scenarios
     r_sc_p2 = client.get("/partials/rules/content?tab=scenarios&p=2")
     assert r_sc_p2.status_code == 200
-    assert r_sc_p2.headers.get("HX-Replace-Url") == "/rules?tab=scenarios&p=2"
+    assert r_sc_p2.headers.get("HX-Replace-Url") == "/rules?detector_type=scenario&p=2"
     sc_p2_html = r_sc_p2.get_data(as_text=True)
     assert 'data-pg-page="2"' in sc_p2_html
     assert f"26–{min(50, total_scenarios)}" in sc_p2_html

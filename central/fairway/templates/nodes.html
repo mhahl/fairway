@@ -5,6 +5,9 @@
   data-enroll-token="{{ enroll_token }}"
   data-public-url="{{ public_url }}"
   data-health-filter="{{ health_filter }}"
+  data-role-filter="{{ role_filter or 'all' }}"
+  data-engine-type-filter="{{ engine_type_filter or 'all' }}"
+  data-tag-filter="{{ tag_filter or '' }}"
   data-q="{{ q }}"
   data-logs-url="{{ url_for('ui.logs') }}"
   data-alerts-url="{{ url_for('ui.alerts') }}"
@@ -71,7 +74,7 @@
   </button>
 
   <button type="button" @click="enrollModal = true" class="btn btn-sm btn-primary gap-1.5">
-    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Enroll new Caddy node
+    {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }} Enroll security engine
   </button>
 </div>
 {% endblock %}
@@ -88,16 +91,45 @@
     class="rounded-box bg-base-100 border border-base-300 p-3 flex flex-wrap items-center justify-between gap-3"
   >
     <input type="hidden" name="health" :value="healthFilter">
+    <input type="hidden" name="engine_type" :value="engineTypeFilter">
+    <input type="hidden" name="tag" :value="tagFilter">
     <input type="hidden" name="p" value="{{ pg.page }}">
     <input type="hidden" name="per_page" value="{{ pg.per_page }}">
-    <label class="input input-sm flex-1 min-w-[240px] bg-base-100 border-base-300 font-mono text-xs gap-2">
+
+    <div role="tablist" aria-label="Filter engines by tag" class="tabs tabs-box tabs-xs bg-base-200 p-0.5 shrink-0 flex-wrap">
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="!tagFilter && engineTypeFilter === 'all'"
+        @click="setTag('')"
+        class="tab gap-1.5 text-xs"
+        :class="(!tagFilter && engineTypeFilter === 'all') ? 'tab-active font-medium' : 'text-base-content/70'"
+      >
+        <span>All engines</span>
+        <span class="font-mono tabular-nums text-xs opacity-80">{{ total_nodes }}</span>
+      </button>
+      {% for t in (fleet_tags or []) %}
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="tagFilter === '{{ t }}'"
+        @click="setTag('{{ t }}')"
+        class="tab gap-1.5 text-xs font-mono"
+        :class="tagFilter === '{{ t }}' ? 'tab-active font-medium' : 'text-base-content/70'"
+      >
+        <span>{{ t }}</span>
+        <span class="tabular-nums text-xs opacity-80">{{ tag_counts.get(t, 0) if tag_counts is defined else 0 }}</span>
+      </button>
+      {% endfor %}
+    </div>
+    <label class="input input-sm flex-1 min-w-[220px] bg-base-100 border-base-300 font-mono text-xs gap-2">
       <span class="text-base-content/50 shrink-0">{{ icon('search', 'w-4 h-4 stroke-[1.5]') }}</span>
       <input
         type="text"
         name="q"
         x-model="q"
-        aria-label="Filter security engines by name, ID, version, or ETag"
-        placeholder="Filter by node name, ID, Caddy/plugin version, or ETag…"
+        aria-label="Filter security engines by name, ID, tag, role, version, or ETag"
+        placeholder="Filter by engine name, ID, tag, role, version, or ETag…"
         class="grow min-w-0"
       >
       <button
@@ -109,6 +141,18 @@
         aria-label="Clear search query"
       >{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
     </label>
+    <select
+      name="role"
+      x-model="roleFilter"
+      @change="triggerFilter(true)"
+      aria-label="Filter by engine role"
+      class="select select-sm bg-base-100 border-base-300 text-xs w-auto shrink-0"
+    >
+      <option value="all">All roles ({{ role_counts.all if role_counts is defined else total_nodes }})</option>
+      <option value="hybrid">Hybrid ({{ role_counts.hybrid if role_counts is defined else 0 }})</option>
+      <option value="bouncer">Bouncers ({{ role_counts.bouncer if role_counts is defined else 0 }})</option>
+      <option value="sensor">Sensors ({{ role_counts.sensor if role_counts is defined else 0 }})</option>
+    </select>
     <div class="flex items-center gap-2 text-xs">
       <template x-if="healthFilter">
         <button
@@ -130,7 +174,7 @@
     id="nodes-table-wrap"
     hx-get="{{ url_for('ui.partial_nodes_table') }}"
     hx-include="#nodes-filter-form"
-    hx-trigger="every 10s[window.__fairwayNodesLive !== false]"
+    hx-trigger="every 10s[window.__fairwayNodesLive !== false], refreshNodes from:body"
     hx-swap="innerHTML"
   >
     {% include 'partials/nodes_table.html' %}
@@ -167,7 +211,7 @@
       <li>
         <a :href="logsUrl + '?node=' + encodeURIComponent(nodeMenu.name)" @click="closeNodeMenu()" class="gap-2">
           {{ icon('terminal', 'w-4 h-4 stroke-[1.5] text-base-content/65') }}
-          <span>View access logs</span>
+          <span>View activity</span>
         </a>
       </li>
       <li>
@@ -216,17 +260,170 @@
       <div class="px-6 py-4 flex items-start justify-between gap-3 border-b border-base-300">
         <div>
           <div class="flex flex-wrap items-center gap-2">
-            <h3 id="enroll-modal-title" class="sg-heading text-base font-bold">Enroll new Caddy security engine</h3>
+            <h3 id="enroll-modal-title" class="sg-heading text-base font-bold">Enroll new security engine</h3>
             <span class="badge badge-xs badge-soft {{ 'badge-success' if auto_approve else 'badge-warning' }}">
               {{ 'Auto-approve ON' if auto_approve else 'Manual approval required' }}
             </span>
           </div>
-          <p class="text-xs text-base-content/65 mt-0.5">Drop-in deployment with automatic credential storage in <code class="font-mono">/data/fairway/credentials.json</code>.</p>
+          <p class="text-xs text-base-content/65 mt-0.5">Enroll a Caddy HTTP edge proxy (<code class="font-mono">fairway-caddy</code>) or a Linux host engine (<code class="font-mono">fairway-agent</code>: hybrid, firewall bouncer, or log sensor).</p>
         </div>
         <button type="button" @click="enrollModal = false" aria-label="Close enrollment modal" class="btn btn-ghost btn-xs btn-square">{{ icon('x', 'w-4 h-4 stroke-[1.5]') }}</button>
       </div>
 
       <div class="p-6 space-y-5">
+        <!-- Component Selector (1 tab per software component) -->
+        <div role="tablist" aria-label="Security engine component" class="tabs tabs-box tabs-sm grid grid-cols-2 bg-base-200 p-1">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="enrollEngineType === 'caddy'"
+            @click="enrollEngineType = 'caddy'; if (nodeName === 'prod-ssh-01') nodeName = 'edge-eu-01'"
+            class="tab text-xs font-medium"
+            :class="enrollEngineType === 'caddy' ? 'tab-active' : 'text-base-content/70'"
+          >Web Edge (fairway-caddy)</button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="enrollEngineType === 'host'"
+            @click="enrollEngineType = 'host'; if (nodeName === 'edge-eu-01') nodeName = 'prod-ssh-01'"
+            class="tab text-xs font-medium"
+            :class="enrollEngineType === 'host' ? 'tab-active' : 'text-base-content/70'"
+          >Linux Host (fairway-agent)</button>
+        </div>
+
+        <div x-show="enrollEngineType === 'host'" x-cloak class="space-y-4 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <fieldset class="fieldset">
+              <label for="enroll-host-name" class="label text-xs font-medium text-base-content/80">Host / engine name</label>
+              <input id="enroll-host-name" type="text" x-model="nodeName" placeholder="prod-ssh-01" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset">
+              <label for="enroll-host-role" class="label text-xs font-medium text-base-content/80">Role</label>
+              <select
+                id="enroll-host-role"
+                x-model="hostRole"
+                @change="if (hostRole !== 'bouncer') hostAuthMode = 'enroll_token'"
+                class="select select-sm w-full bg-base-100 border-base-300"
+              >
+                <option value="hybrid">Hybrid (collect logs + block)</option>
+                <option value="bouncer">Bouncer only (firewall)</option>
+                <option value="sensor">Sensor only (logs only)</option>
+              </select>
+            </fieldset>
+            <fieldset class="fieldset" x-show="hostRole !== 'sensor'">
+              <label for="enroll-host-backend" class="label text-xs font-medium text-base-content/80">Firewall backend</label>
+              <select id="enroll-host-backend" x-model="hostBackend" class="select select-sm w-full bg-base-100 border-base-300 font-mono">
+                <option value="firewalld">firewalld (RHEL / Fedora)</option>
+                <option value="nftables">nftables (native atomic)</option>
+              </select>
+            </fieldset>
+          </div>
+
+          <div class="rounded-box bg-base-200 border border-base-300 px-3 py-2 text-xs text-base-content/75">
+            <span x-show="hostRole === 'hybrid'"><strong>Hybrid:</strong> collects local SSH/service logs and enforces Central bans &amp; blocklists via <code class="font-mono" x-text="hostBackend"></code>.</span>
+            <span x-show="hostRole === 'bouncer'" x-cloak><strong>Bouncer only:</strong> enforces Central bans &amp; blocklists via <code class="font-mono" x-text="hostBackend"></code> without reading or uploading local logs.</span>
+            <span x-show="hostRole === 'sensor'" x-cloak><strong>Sensor only:</strong> streams local SSH/service logs to Central for behavioral detection without touching the local firewall.</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <fieldset class="fieldset">
+              <label for="enroll-host-tags" class="label text-xs font-medium text-base-content/80">Initial tags (optional)</label>
+              <input id="enroll-host-tags" type="text" x-model="hostTags" placeholder="prod, bastion" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset" x-show="hostRole !== 'sensor'">
+              <label for="enroll-host-allow" class="label text-xs font-medium text-base-content/80">Local anti-lockout CIDR</label>
+              <input id="enroll-host-allow" type="text" x-model="hostLocalAllow" placeholder="10.0.0.0/8" class="input input-sm w-full bg-base-100 border-base-300 font-mono">
+            </fieldset>
+            <fieldset class="fieldset" x-show="hostRole !== 'sensor'">
+              <label for="enroll-host-blocklists" class="label text-xs font-medium text-base-content/80">Central blocklists</label>
+              <select id="enroll-host-blocklists" x-model="hostEnforceBlocklists" class="select select-sm w-full bg-base-100 border-base-300">
+                <option value="true">Blocklists + Decisions</option>
+                <option value="false">Decisions only</option>
+              </select>
+            </fieldset>
+          </div>
+
+          <!-- Authentication switcher (Dedicated one-time API key scoped to Bouncer-only role) -->
+          <div x-show="hostRole === 'bouncer'" x-cloak class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span class="font-medium text-base-content/80">Authentication</span>
+            <div role="tablist" aria-label="Bouncer authentication method" class="tabs tabs-box tabs-xs bg-base-200 p-0.5">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="hostAuthMode === 'enroll_token'"
+                @click="hostAuthMode = 'enroll_token'"
+                class="tab text-xs font-medium"
+                :class="hostAuthMode === 'enroll_token' ? 'tab-active' : 'text-base-content/70'"
+              >Fleet enroll token</button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="hostAuthMode === 'api_key'"
+                @click="hostAuthMode = 'api_key'"
+                class="tab text-xs font-medium"
+                :class="hostAuthMode === 'api_key' ? 'tab-active' : 'text-base-content/70'"
+              >Dedicated API key</button>
+            </div>
+          </div>
+
+          <!-- Dedicated one-time API key provisioning (Bouncer-only) -->
+          <div x-show="hostRole === 'bouncer' && hostAuthMode === 'api_key'" x-cloak class="space-y-3">
+            <form
+              hx-post="{{ url_for('ui.create_bouncer_ui') }}"
+              hx-target="#bouncer-provision-result"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button[type='submit']"
+              class="space-y-3 rounded-box bg-base-200 border border-base-300 p-3.5"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="name" :value="(nodeName || '').trim()">
+              <input type="hidden" name="engine_type" :value="hostBackend">
+              <input type="hidden" name="enforce_blocklists" :value="hostEnforceBlocklists">
+              <input type="hidden" name="tags" :value="hostTags">
+              <input type="hidden" name="local_allowlist" :value="hostLocalAllow">
+              <fieldset class="fieldset">
+                <label for="bouncer-desc" class="label text-xs font-medium text-base-content/80">Description (optional)</label>
+                <input id="bouncer-desc" type="text" name="description" maxlength="255" placeholder="e.g. Border gateway firewall bouncer" class="input input-sm w-full bg-base-100 border-base-300">
+              </fieldset>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-base-content/65">Mints a one-time Bearer key locked to enforce-only (<code class="font-mono">POST /events</code> denied).</span>
+                <button type="submit" :disabled="!validNodeName()" class="btn btn-sm btn-primary gap-1.5 shrink-0">
+                  <span class="htmx-indicator loading loading-spinner loading-xs"></span>
+                  {{ icon('plus', 'w-4 h-4 stroke-[1.5]') }}
+                  <span>Mint bouncer API key</span>
+                </button>
+              </div>
+            </form>
+            <div id="bouncer-provision-result"></div>
+          </div>
+
+          <!-- Fleet enroll_token live snippets -->
+          <div x-show="!(hostRole === 'bouncer' && hostAuthMode === 'api_key')" class="space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-base-content/70">Requires Python &ge; 3.12 (zero PyPI deps) + <code class="font-mono" x-text="hostRole === 'sensor' ? 'journald / log file' : hostBackend"></code>. Runs unprivileged as <code class="font-mono">fairway</code>.</span>
+              <label class="label cursor-pointer gap-2 py-0 shrink-0">
+                <input type="checkbox" x-model="showToken" class="checkbox checkbox-xs">
+                <span class="text-xs text-base-content/75">Reveal token</span>
+              </label>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold">1. Install RPM &amp; initialize <code class="font-mono">/etc/fairway/config.toml</code></span>
+                <button type="button" @click="copyText(hostInitSnippet(false), $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
+              </div>
+              <pre class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code x-text="hostInitSnippet(!showToken)"></code></pre>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold">2. Or write <code class="font-mono">/etc/fairway/config.toml</code> directly (Ansible / Kickstart)</span>
+                <button type="button" @click="copyText(hostTomlSnippet(false), $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
+              </div>
+              <pre class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code x-text="hostTomlSnippet(!showToken)"></code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div x-show="enrollEngineType === 'caddy'" class="space-y-5">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <fieldset class="fieldset">
             <label for="enroll-node-name" class="label text-xs font-medium text-base-content/80">Node name</label>
@@ -301,9 +498,7 @@
                 <button type="button" @click="copyText(snippetText(false), $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
               </div>
             </div>
-            <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3 overflow-x-auto">
-              <pre data-prefix="$"><code x-text="snippetText(!showToken)"></code></pre>
-            </div>
+            <pre class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code x-text="snippetText(!showToken)"></code></pre>
           </div>
 
           <!-- Step 2 -->
@@ -312,12 +507,10 @@
               <span class="font-semibold">2. Add one line to Caddyfile</span>
               <button type="button" @click="copyText($refs.step2.innerText, $el)" class="btn btn-xs bg-base-100 border-base-300">Copy</button>
             </div>
-            <div class="mockup-code bg-neutral text-neutral-content border border-base-300 text-xs font-mono py-3 overflow-x-auto">
-              <pre x-ref="step2" data-prefix=">"><code>example.com {
+            <pre x-ref="step2" class="rounded-box bg-neutral text-neutral-content border border-base-300 text-xs font-mono leading-relaxed px-4 py-3 overflow-x-auto"><code>example.com {
     fairway
     reverse_proxy app:8080
 }</code></pre>
-            </div>
           </div>
 
           <!-- Step 3 -->
@@ -337,6 +530,7 @@
             </a>
           </div>
         </div>
+        </div>
       </div>
 
       <div class="modal-action m-0 px-6 py-3 sg-box-bar border-t border-base-300 flex justify-end">
@@ -351,6 +545,13 @@
 function fairwayNodesPage(el) {
   return {
     enrollModal: false,
+    enrollEngineType: 'caddy',
+    hostRole: 'hybrid',
+    hostBackend: 'firewalld',
+    hostAuthMode: 'enroll_token',
+    hostEnforceBlocklists: 'true',
+    hostLocalAllow: '',
+    hostTags: '',
     nodeName: 'edge-eu-01',
     variant: 'base',
     deployTab: 'compose',
@@ -362,6 +563,9 @@ function fairwayNodesPage(el) {
     livePoll: true,
     q: el.dataset.q || '',
     healthFilter: el.dataset.healthFilter || '',
+    roleFilter: el.dataset.roleFilter || 'all',
+    engineTypeFilter: el.dataset.engineTypeFilter || 'all',
+    tagFilter: el.dataset.tagFilter || '',
     enrollToken: el.dataset.enrollToken || '',
     publicUrl: el.dataset.publicUrl || '',
     logsUrl: el.dataset.logsUrl || '/logs',
@@ -401,10 +605,72 @@ function fairwayNodesPage(el) {
       this.healthFilter = (this.healthFilter === h) ? '' : h;
       this.$nextTick(() => this.triggerFilter(true));
     },
+    setEngineType(et) {
+      this.engineTypeFilter = et || 'all';
+      this.$nextTick(() => this.triggerFilter(true));
+    },
+    setTag(t) {
+      this.tagFilter = (this.tagFilter === t) ? '' : (t || '');
+      this.engineTypeFilter = 'all';
+      this.$nextTick(() => this.triggerFilter(true));
+    },
     clearFilters() {
       this.q = '';
       this.healthFilter = '';
+      this.roleFilter = 'all';
+      this.engineTypeFilter = 'all';
+      this.tagFilter = '';
       this.$nextTick(() => this.triggerFilter(true));
+    },
+    hostInitSnippet(masked) {
+      const url = (this.publicUrl || window.location.origin).replace(/\/+$/, '');
+      const tok = masked ? '<FAIRWAY_ENROLL_TOKEN>' : (this.enrollToken || '<FAIRWAY_ENROLL_TOKEN>');
+      const name = (this.nodeName || 'prod-ssh-01').trim();
+      const roleFlag = (this.hostRole && this.hostRole !== 'hybrid')
+        ? ` \\\n  --role "${this.hostRole}"`
+        : '';
+      const backendFlag = (this.hostRole !== 'sensor' && this.hostBackend && this.hostBackend !== 'firewalld')
+        ? ` \\\n  --backend "${this.hostBackend}"`
+        : '';
+      const allowFlag = (this.hostRole !== 'sensor' && (this.hostLocalAllow || '').trim())
+        ? ` \\\n  --allow "${this.hostLocalAllow.trim()}"`
+        : '';
+      const noBlocklistsFlag = (this.hostRole !== 'sensor' && this.hostEnforceBlocklists === 'false')
+        ? ` \\\n  --no-blocklists`
+        : '';
+      const tagFlags = (this.hostTags || '')
+        .split(/[,\s]+/)
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean)
+        .map(t => ` \\\n  --tag "${t}"`)
+        .join('');
+      const nftDropin = (this.hostRole !== 'sensor' && this.hostBackend === 'nftables')
+        ? `\nsudo install -D -m 0644 /usr/share/doc/fairway-agent/10-nftables.conf \\\n  /etc/systemd/system/fairway-agent.service.d/10-nftables.conf\nsudo systemctl daemon-reload`
+        : '';
+      return `sudo dnf install -y fairway-agent-*.noarch.rpm\nsudo fairway-agent init \\\n  --url "${url}" \\\n  --token "${tok}" \\\n  --name "${name}"${roleFlag}${backendFlag}${noBlocklistsFlag}${tagFlags}${allowFlag}${nftDropin}\nsudo systemctl enable --now fairway-agent`;
+    },
+    hostTomlSnippet(masked) {
+      const url = (this.publicUrl || window.location.origin).replace(/\/+$/, '');
+      const tok = masked ? '<FAIRWAY_ENROLL_TOKEN>' : (this.enrollToken || '<FAIRWAY_ENROLL_TOKEN>');
+      const name = (this.nodeName || 'prod-ssh-01').trim();
+      const role = this.hostRole || 'hybrid';
+      const backend = this.hostBackend || 'firewalld';
+      const enfBl = this.hostEnforceBlocklists !== 'false';
+      const parsedTags = (this.hostTags || '').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+      const tagsLine = parsedTags.length ? `\ntags = [${parsedTags.map(t => `"${t}"`).join(', ')}]` : '';
+      const allowExtra = (this.hostLocalAllow || '').trim()
+        ? `,\n  "${this.hostLocalAllow.trim()}"`
+        : '';
+      const collectorBlock = role === 'bouncer'
+        ? ''
+        : `\n\n[collectors.sshd]\nenabled = true\nsource = "journald"`;
+      const bouncerBlock = role === 'sensor'
+        ? `\n\n[bouncer]\nenabled = false`
+        : `\n\n[bouncer]\nenabled = true\nbackend = "${backend}"\nenforce_blocklists = ${enfBl ? 'true' : 'false'}\nlocal_allowlist = [\n  "127.0.0.0/8",\n  "::1/128"${allowExtra}\n]`;
+      const nftSection = (role !== 'sensor' && backend === 'nftables')
+        ? `\n\n[bouncer.nftables]\ntable = "fairway"\nchain = "input"\npriority = -10`
+        : '';
+      return `[central]\nurl = "${url}"\nenroll_token = "${tok}"\n\n[node]\nname = "${name}"\nrole = "${role}"${tagsLine}${collectorBlock}${bouncerBlock}${nftSection}`;
     },
     openNodeMenu(evt, btn) {
       var id = btn.dataset.nodeId || '';
@@ -451,7 +717,7 @@ function fairwayNodesPage(el) {
         var ppVal = (form && form.querySelector('input[name="per_page"]')?.value) || '25';
         window.htmx.ajax('POST', url, {
           target: '#nodes-table-wrap',
-          values: { status: nextStatus, q: this.q, health: this.healthFilter, p: pVal, per_page: ppVal },
+          values: { status: nextStatus, q: this.q, health: this.healthFilter, role: this.roleFilter, tag: this.tagFilter, engine_type: this.engineTypeFilter, p: pVal, per_page: ppVal },
         });
       };
       if (nextStatus === 'revoked' && typeof window.fairwayConfirm === 'function') {
@@ -477,7 +743,7 @@ function fairwayNodesPage(el) {
         var ppVal = (form && form.querySelector('input[name="per_page"]')?.value) || '25';
         window.htmx.ajax('DELETE', url, {
           target: '#nodes-table-wrap',
-          values: { q: this.q, health: this.healthFilter, p: pVal, per_page: ppVal },
+          values: { q: this.q, health: this.healthFilter, role: this.roleFilter, tag: this.tagFilter, engine_type: this.engineTypeFilter, p: pVal, per_page: ppVal },
         });
       };
       if (typeof window.fairwayConfirm === 'function') {

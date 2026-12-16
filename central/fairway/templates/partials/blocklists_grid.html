@@ -92,9 +92,11 @@
       <div class="stat-desc">Active CIDRs</div>
     </div>
     <div class="stat">
-      <div class="stat-title font-mono text-xs">Collapsed edge snapshot</div>
-      <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="{{ (snapshot_ips + snapshot_cidrs)|fmt_num }}">{{ (snapshot_ips + snapshot_cidrs)|fmt_compact }}</div>
-      <div class="stat-desc font-mono tabular-nums">{{ snapshot_gzip_kb }} KB gz</div>
+      <div class="stat-title font-mono text-xs">Collapsed snapshot</div>
+      <div class="stat-value text-2xl font-mono tabular-nums text-accent" title="HTTP snapshot: {{ (snapshot_ips + snapshot_cidrs)|fmt_num }} · Host bans: {{ ((host_snapshot_ips or 0) + (host_snapshot_cidrs or 0))|fmt_num }}">{{ (snapshot_ips + snapshot_cidrs)|fmt_compact }}</div>
+      <div class="stat-desc font-mono tabular-nums">
+        {{ snapshot_gzip_kb }} KB gzipped &middot; {{ ((host_snapshot_ips or 0) + (host_snapshot_cidrs or 0))|fmt_compact }} firewall CIDRs
+      </div>
     </div>
     <div class="stat">
       <div class="stat-title font-mono text-xs">Feed health</div>
@@ -193,7 +195,10 @@
               <h3 class="sg-heading text-sm font-bold truncate">{{ f.name }}</h3>
               <div class="flex flex-wrap items-center gap-1.5 mt-1">
                 {% if f.action == 'challenge' %}
-                <span class="badge badge-xs badge-soft badge-info font-mono" title="Matching IPs receive a compute challenge">Compute challenge</span>
+                <span class="badge badge-xs badge-soft badge-info font-mono" title="Matching IPs receive a compute challenge on HTTP-capable engines">Compute challenge</span>
+                {% endif %}
+                {% if f.target_tags %}
+                <span class="badge badge-xs badge-ghost font-mono" title="Restricted to engines matching: {{ f.target_tags|join(', ') }}">Scope: {{ f.target_tags|join(', ') }}</span>
                 {% endif %}
                 {% if f.kind == 'geo_country' %}
                 <span class="badge badge-xs badge-ghost font-mono" title="GeoIP country blocklist: {{ f.url }}">GeoIP: {{ f.url }}</span>
