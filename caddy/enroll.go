@@ -22,10 +22,11 @@ type Credentials struct {
 }
 
 type enrollRequest struct {
-	EnrollToken   string `json:"enroll_token"`
-	NodeName      string `json:"node_name"`
-	CaddyVersion  string `json:"caddy_version"`
-	PluginVersion string `json:"plugin_version"`
+	EnrollToken   string   `json:"enroll_token"`
+	NodeName      string   `json:"node_name"`
+	CaddyVersion  string   `json:"caddy_version"`
+	PluginVersion string   `json:"plugin_version"`
+	Tags          []string `json:"tags,omitempty"`
 }
 
 type enrollResponse struct {
@@ -100,6 +101,7 @@ func enrollOnce(ctx context.Context, client *http.Client, cfg Config, caddyVersi
 		NodeName:      cfg.NodeName,
 		CaddyVersion:  caddyVersion,
 		PluginVersion: PluginVersion,
+		Tags:          cfg.NodeTags,
 	})
 	if err != nil {
 		return nil, "", err

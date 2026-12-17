@@ -10,7 +10,8 @@ COPY fairway/templates ./fairway/templates
 COPY fairway/ui ./fairway/ui
 RUN npm run build:fonts && npm run build:css && npm run build:editor && npm run build:icons
 
-FROM ghcr.io/sigaint-au/oidc-proxy-sigaint:latest AS oauth2-proxy
+# Pinned multi-arch OCI index (linux/amd64 + linux/arm64) for reproducible builds
+FROM ghcr.io/sigaint-au/oidc-proxy-sigaint@sha256:91aabe2cdf737c7f9b9089521465165e335dc6843fc14d6ff3904930cf5dc9bd AS oauth2-proxy
 
 FROM docker.io/library/python:3.15-slim
 ENV PYTHONUNBUFFERED=1 \

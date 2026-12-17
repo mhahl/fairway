@@ -1,12 +1,12 @@
 %global pkg_name fairway-agent
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.0.0}
 Release:        %{?pkg_release}%{!?pkg_release:1}%{?dist}
 Summary:        Fairway Linux host security engine (telemetry & firewalld/nftables enforcer)
 
 License:        Apache-2.0
-URL:            https://github.com/fairway/fairway
+URL:            https://github.com/mhahl/fairway
 Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      noarch
@@ -111,5 +111,8 @@ fi
 %dir %attr(0750, fairway, fairway) %{_sharedstatedir}/fairway
 
 %changelog
-* Tue Dec 15 2026 Fairway Contributors <security@fairway.local> - 0.1.0-1
+* Wed Dec 16 2026 Mark Hahl <448102+mhahl@users.noreply.github.com> - 1.0.0-1
+- Fairway v1.0.0 release: multi-role agent (hybrid, enforcer, sensor), firewalld D-Bus & atomic nftables backends with opt-in 10-nftables.conf drop-in, OpenSSH + declarative regex_log parsers, static enforcer api_key support, and engine routing tags
+
+* Tue Dec 15 2026 Mark Hahl <448102+mhahl@users.noreply.github.com> - 0.1.0-1
 - Initial RHEL 10 / Fedora noarch RPM release for fairway-agent

@@ -1,6 +1,6 @@
 [Unit]
 Description=Fairway Host Security Engine (Linux host telemetry & firewalld/nftables enforcer)
-Documentation=https://github.com/fairway/fairway
+Documentation=https://github.com/mhahl/fairway
 After=network-online.target firewalld.service nftables.service
 Wants=network-online.target
 

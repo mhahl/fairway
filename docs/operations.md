@@ -43,6 +43,28 @@ For Kubernetes/OpenShift deployments using CloudNativePG (`deploy/k8s/overlays/o
 
 ---
 
+## Linux Host Engines & Standalone Enforcers (`fairway-agent`)
+
+> See **[Host Agent & Enforcer Guide](agent-guide.md)** for full RPM installation, `firewalld` Polkit vs. `nftables` drop-in (`10-nftables.conf`), and `regex_log` collector setup.
+
+- **Pre-provisioned `enforcer` key rotation & revocation**: Standalone enforcers provisioned via **Security Engines → Enroll Engine** (`POST /api/v1/enforcers`) authenticate with a static `sk_node_...` key instead of `FAIRWAY_ENROLL_TOKEN`. Revoking the enforcer immediately returns `403` on `/api/v1/enforcer/decisions`; rotating its key requires updating `api_key` (or `api_key_file`) on the host and restarting `fairway-agent`.
+- **`decision_changelog` pruning & `full_sync` recovery**: Standalone enforcers poll `GET /api/v1/enforcer/decisions?cursor=<id>`. The hourly `prune` job cleans old `decision_changelog` rows; if an offline enforcer reconnects with an expired cursor, Central automatically returns `full_sync: true` with the full active decision snapshot so the enforcer atomically reconciles its firewall sets.
+- **`firewalld` reload resilience**: `fairway-agent` monitors `firewalld` ipset state and automatically recreates `fairway_v4` / `fairway_v6` ipsets and `drop` zone bindings after `firewall-cmd --reload`.
+
+---
+
+## Production Kustomize Image Pinning
+
+`deploy/k8s/base/` tracks `:latest` for development convenience. Pin production Kustomize overlays (such as `deploy/k8s/overlays/openshift/kustomization.yaml`) to a tagged release using Kustomize `images:`:
+
+```yaml
+images:
+  - name: ghcr.io/mhahl/fairway-central
+    newTag: "1.0.0"
+```
+
+---
+
 ## Blocklist Circuit Breakers & Force Sync
 
 Every HTTP blocklist refresh enforces these safety guards:
@@ -81,4 +103,4 @@ Each `fairway-caddy` node buffers access events in an **8,192-event** channel (p
 ### Log Retention (`access_logs`)
 
 - Configure **Retention Days (1–30)** in **Settings** (`log_retention_days`, default `7`) or `FAIRWAY_SETTING_LOG_RETENTION_DAYS`.
-- `python3 -m fairway.jobs prune` runs hourly via Kubernetes `CronJob` in **5,000-row chunks** to clean up expired `access_logs`, `alerts` (`alert_retention_days`, default `30`), and `offense_history` (7 days).
+- `python3 -m fairway.jobs prune` runs hourly via Kubernetes `CronJob` in **5,000-row chunks** to clean up expired `access_logs`, `security_events`, `alerts` (`alert_retention_days`, default `30`), `offense_history` (7 days), and old `decision_changelog` entries.

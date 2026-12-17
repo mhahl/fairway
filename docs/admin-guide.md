@@ -1,6 +1,6 @@
 # Fairway Admin & Operations Guide
 
-This guide covers deploying, configuring, securing, monitoring, and maintaining **`fairway-caddy`** edge nodes and the **`fairway-central`** control plane.
+This guide covers deploying, configuring, securing, monitoring, and maintaining **`fairway-caddy`** edge nodes and the **`fairway-central`** control plane. For Linux host engines and firewall enforcers (`fairway-agent`), see the **[Host Agent & Enforcer Guide](agent-guide.md)**.
 
 ---
 
@@ -65,6 +65,7 @@ health.example.com {
 | `FAIRWAY_URL` | Yes | — | Base URL of `fairway-central`. Public hosts require `https://` unless `FAIRWAY_ALLOW_INSECURE_HTTP=true`. |
 | `FAIRWAY_ENROLL_TOKEN` | Yes* | — | Fleet enrollment token (*only needed until `/data/fairway/credentials.json` is persisted with mode `0600`). |
 | `FAIRWAY_NODE_NAME` | No | hostname | Unique node identifier (`[a-zA-Z0-9._-]{1,64}`). |
+| `FAIRWAY_NODE_TAGS` | No | *(empty)* | Comma-separated Engine Tags sent on initial enrollment (e.g. `web-edge,dmz,prod`). |
 | `FAIRWAY_SYNC_INTERVAL` | No | `15s` | Poll interval for `GET /api/v1/sync` (Go duration). |
 | `FAIRWAY_FLUSH_INTERVAL` | No | `5s` | Max flush interval for `POST /api/v1/events`. |
 | `FAIRWAY_BLOCK_MODE` | No | `html` | `html` (HTML for browser `Accept: text/html`, JSON otherwise), `plain`, or `custom_status`. |
@@ -114,9 +115,10 @@ See [docs/deployment-oidc.md](deployment-oidc.md) for reverse-proxy headers and 
 - `FAIRWAY_OIDC_ISSUER_URL`, `FAIRWAY_OIDC_CLIENT_ID`, `FAIRWAY_OIDC_CLIENT_SECRET`, `FAIRWAY_OIDC_COOKIE_SECRET`
 - `FAIRWAY_OIDC_EMAIL_DOMAINS`, `FAIRWAY_OIDC_ALLOWED_GROUPS`, `FAIRWAY_OIDC_ALLOWED_EMAILS`, `FAIRWAY_OIDC_SCOPE`, `FAIRWAY_OIDC_SESSION_STORE` (`cookie` or `redis`)
 
-### Health & Readiness Probes
+### Health, Readiness & Security Headers
 - `GET /healthz`: Fast process liveness probe (`200 {"status":"ok"}`).
 - `GET /readyz`: Verifies PostgreSQL (`SELECT 1`) and Redis (`PING`), returning `200` when both are healthy or `503` otherwise. Both bypass `oauth2-proxy`.
+- Every Console response sets `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a self-hosted `Content-Security-Policy` (`default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`).
 
 ---
 
@@ -128,7 +130,7 @@ Scheduled maintenance is decoupled from web pods into Redis-locked CLI invocatio
 |---|---|---|---|
 | `maintenance` | `* * * * *` | Flush Redis node heartbeats to PostgreSQL, delete expired `decisions`, auto-disable expired `url_rules` & `scenarios`, alert on active nodes offline `>120s`. | — |
 | `feeds` | `*/5 * * * *` | Refresh due enabled HTTP and GeoIP/ASN blocklists (auto-bootstrapping GeoIP into `system_blobs` on first run), invalidate `SyncCache`, dispatch feed-error alerts. | `--force` |
-| `prune` | `15 * * * *` | Chunked retention cleanup (5,000 rows/batch) for `access_logs` (`log_retention_days`), `alerts` (`alert_retention_days`), and `offense_history` (7 days). | — |
+| `prune` | `15 * * * *` | Chunked retention cleanup (5,000 rows/batch) for `access_logs`, `security_events`, `alerts` (`alert_retention_days`), `offense_history` (7 days), and old `decision_changelog` rows. | — |
 | `cloudflare` | `0 3 * * *` | Sync Cloudflare IPv4/IPv6 ranges when `cloudflare_auto_sync=true`. | `--force` |
 | `geoip` | `0 4 * * 0` | Download `ip2asn-combined.tsv.gz`, store in PostgreSQL `system_blobs`, update Redis `geoip:sha256`, and recompile enabled GeoIP/ASN blocklists. | `--force` |
 | `sync-config` | *(on-demand)* | Apply YAML files from `FAIRWAY_SEED_DIR` into PostgreSQL. | `--mode seed|merge|reconcile`, `--seed-dir <paths>` |

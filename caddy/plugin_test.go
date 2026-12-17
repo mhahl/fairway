@@ -1738,3 +1738,70 @@ func TestSyncOversizedPayloadAndTempCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigNodeTags(t *testing.T) {
+	t.Setenv("FAIRWAY_NODE_TAGS", " Web-Edge , dmz,web-edge, , PROD-AU ")
+	cfg := LoadConfigFromEnv()
+	want := []string{"web-edge", "dmz", "prod-au"}
+	if len(cfg.NodeTags) != len(want) {
+		t.Fatalf("NodeTags = %v, want %v", cfg.NodeTags, want)
+	}
+	for i := range want {
+		if cfg.NodeTags[i] != want[i] {
+			t.Fatalf("NodeTags[%d] = %q, want %q", i, cfg.NodeTags[i], want[i])
+		}
+	}
+
+	t.Setenv("FAIRWAY_NODE_TAGS", "  ,  ")
+	if empty := LoadConfigFromEnv().NodeTags; len(empty) != 0 {
+		t.Fatalf("expected empty NodeTags, got %v", empty)
+	}
+}
+
+func TestEnrollSendsNodeTags(t *testing.T) {
+	var received map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/nodes/enroll" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Fatalf("decode enroll body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(enrollResponse{
+			NodeID: "node-123",
+			APIKey: "sk_node_test123",
+			Status: "active",
+		})
+	}))
+	defer srv.Close()
+
+	cfg := Config{
+		CentralURL:        srv.URL,
+		EnrollToken:       "enr_secret",
+		NodeName:          "edge-tagged-01",
+		NodeTags:          []string{"web-edge", "dmz"},
+		AllowInsecureHTTP: true,
+	}
+	creds, status, err := enrollOnce(context.Background(), srv.Client(), cfg, "v2.11.9")
+	if err != nil {
+		t.Fatalf("enrollOnce failed: %v", err)
+	}
+	if status != "active" || creds.APIKey != "sk_node_test123" {
+		t.Fatalf("unexpected enroll result: creds=%+v status=%q", creds, status)
+	}
+	rawTags, ok := received["tags"].([]any)
+	if !ok || len(rawTags) != 2 || rawTags[0] != "web-edge" || rawTags[1] != "dmz" {
+		t.Fatalf("expected tags [web-edge dmz] in enroll request, got %#v", received["tags"])
+	}
+
+	// Empty tags must be omitted cleanly
+	received = nil
+	cfg.NodeTags = nil
+	if _, _, err := enrollOnce(context.Background(), srv.Client(), cfg, "v2.11.9"); err != nil {
+		t.Fatalf("enrollOnce without tags failed: %v", err)
+	}
+	if _, exists := received["tags"]; exists {
+		t.Fatalf("expected tags to be omitted when empty, got %#v", received["tags"])
+	}
+}

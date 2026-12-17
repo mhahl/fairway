@@ -6,23 +6,23 @@ This guide covers day-to-day security monitoring, rule authoring, custom behavio
 
 ## 1. Navigating the Web Console
 
-- **Quick Jump Search (`/`)**: Press `/` anywhere in the console to focus the top search bar and jump directly to an IP, CIDR, hostname, or `fw-...` block Reference ID.
-- **Fleet Sync Indicator**: The top-right pill shows whether all active `fairway-caddy` edge nodes have pulled the latest `SyncCache` ETag (`Fleet Synced` vs `Node Stale`).
-- **Theme Toggle**: Switch between `night` (dark) and `corporate` (light) themes from the left sidebar footer.
+- **Quick Jump Search (`/` or `Cmd+K`)**: Press `/` anywhere in the console to focus the command palette and jump directly to an IP, CIDR, hostname, or `fw-...` block Reference ID.
+- **Fleet Sync Indicator**: Shows whether all active `fairway-caddy` and `fairway-agent` engines have pulled the latest `SyncCache` ETag or delta cursor (`Fleet Synced` vs `Node Stale`).
+- **Theme Toggle**: Switch between `sigaint-dark` (dark) and `sigaint-light` (light) themes from the sidebar footer (high-contrast variants are also supported).
 
 ### Console Pages
 
 | Section | Page | Purpose |
 |---|---|---|
-| **Monitoring** | **Overview** | KPI cards, traffic/block/challenge timeline (`1h`, `24h`, `7d`), top targeted hosts, offending ASNs/countries, and active alerts/decisions summary. |
-| **Monitoring** | **Alerts** | Searchable incident feed (`fw-...` Ref ID, IP, host, scenario, ASN) with the **Incident Inspector** slide-over drawer. |
-| **Monitoring** | **Access Logs** | Filterable request telemetry from all edge nodes, including bulk Ban/Challenge/Allowlist actions. |
-| **Protection** | **Decisions** | Active IP and CIDR `ban` / `challenge` decisions, manual ban/challenge creation, bulk unban/extend, and quick unban. |
-| **Protection** | **Blocklists** | HTTP threat feeds (`lines`, `csv`, `json`, `ndjson`), GeoIP Country & ASN feeds, Curated Feed Catalog, **24h Impact Preview**, and **CIDR IP Lookup**. |
-| **Protection** | **Rules & Scenarios** | **URL & Header Rules**, **Behavioral Scenarios** (built-in + Tier-1 custom detectors), **Live Rule Tester**, **Preset Packs**, and **CRD YAML Editor**. |
+| **Monitoring** | **Overview** | KPI cards, traffic/block/challenge timeline (`1h`, `24h`, `7d`), top targeted hosts/services, offending ASNs/countries, and active alerts/decisions summary. |
+| **Monitoring** | **Alerts** | Searchable multi-engine incident feed (`fw-...` Ref ID, IP, host/service, scenario, ASN) with the **Incident Inspector** slide-over drawer. |
+| **Monitoring** | **Activity** | Unified telemetry view with tabs for **HTTP Access Logs** (`fairway-caddy`) and **Host Security Events** (`fairway-agent` SSH / `regex_log`), with quick Ban/Challenge/Allowlist actions. |
+| **Protection** | **Decisions** | Active IP and CIDR `ban` / `challenge` decisions (global or tag-scoped), manual creation, bulk unban/extend, and quick unban. |
+| **Protection** | **Blocklists** | HTTP threat feeds (`lines`, `csv`, `json`, `ndjson`), GeoIP Country & ASN feeds, engine & tag targeting (`target_tags`), Curated Feed Catalog, **24h Impact Preview**, and **CIDR IP Lookup**. |
+| **Protection** | **Detectors** | Unified **URL & Header Rules**, **Behavioral Scenarios** (HTTP + SSH/host + Tier-1 custom detectors), **Live Rule Tester**, **Preset Packs**, and **CRD YAML Editor**. |
 | **Protection** | **Compute Challenge** | Global PoW settings, host-scoped `pow_policies` (`auto` / `interactive`), and live **Challenge Preview** (`/pow/preview`). |
-| **Infrastructure** | **Security Engines** | Connected `fairway-caddy` node health, `synced_etag`, request/block/challenge/dropped-event counters, approval, key rotation, and revocation. |
-| **Infrastructure** | **Settings** | Allowlists & `trusted_proxy` CIDRs, enrollment token & auto-approve toggle, log retention, SMTP/Telegram notifications, and YAML backup export. |
+| **Infrastructure** | **Security Engines** | Unified fleet table for `fairway-caddy` web edges and `fairway-agent` Linux hosts (`hybrid`, `enforcer`, `sensor`), role & tag filtering, inline Engine Tags management, unified 2-tab **Enroll Engine** modal, approval, key rotation, and revocation. |
+| **Infrastructure** | **Settings** | Allowlists & `trusted_proxy` CIDRs, enrollment token & auto-approve toggle, automation API tokens (`fwt_*`), log retention, SMTP/Telegram notifications, and YAML backup export. |
 
 ---
 
@@ -126,8 +126,10 @@ Click **Rules & Scenarios → Behavioral Scenarios → Add Scenario** to build c
    - `distinct_ips`: Unique source IPs (pair with `group_by: subnet` to catch distributed credential stuffing).
    - `distinct_uas`: Unique `User-Agent` strings per IP/subnet (catches rotating-UA scrapers).
    - `distinct_queries`: Unique `path?query` combinations (catches parameter fuzzing / ID enumeration).
+   - `distinct_users` / `distinct_attr:<field>`: Unique usernames or custom structured attributes from host/SSH events (e.g. `distinct_attr:username`, `distinct_attr:sasl_user`).
    - `ratio`: Triggers when `numerator_hits / total_hits >= ratio_threshold` once `total_hits >= threshold` (min samples). Example: catch scanners whose requests are `>= 85%` HTTP `404` over `>= 25` requests without false-positives on normal NAT IPs.
 4. **Configure Declarative Match Filters**:
+   - `Source Engines` (`http`, `ssh`, `*`) and `Event Types` (exact names or prefix wildcards like `ssh.*`, `mail.*`).
    - `Status Codes / Ranges`: e.g. `401, 403, 4xx, 500-504`
    - `Path Regex (RE2)` & `Query Regex (RE2)`
    - `UA Substrings` (use `<empty>` to match blank User-Agents) & `Exclude UA Substrings`
@@ -160,6 +162,16 @@ Manage Compute Challenge under **Compute Challenge** in the sidebar:
 - **24h Impact Preview**: Paste or select a candidate feed URL and click **Preview 24h Impact** to see which IPs and hosts from the past 24 hours of `access_logs` would match before enabling enforcement.
 - **CIDR IP Lookup**: Test whether any IP is currently matched by an active decision or blocklist CIDR.
 
-### Preset Packs & CRD YAML Editor (**Rules & Scenarios**)
-- **Preset Packs**: Click **Preset Packs** to install curated packs (WordPress hardening, PHP/Java exploits, AI scrapers, strict auth, PoW shield) non-destructively.
+### Preset Packs & CRD YAML Editor (**Detectors**)
+- **Preset Packs**: Click **Preset Packs** to install curated packs (WordPress hardening, PHP/Java exploits, AI scrapers, strict auth, SSH hardening, PoW shield) non-destructively.
 - **YAML Tab**: Edit all URL rules and scenarios (or Full Config) in Kubernetes CRD format (`FairwayURLRule`, `FairwayScenario`, `FairwayRuleSet`). Click **Validate & Diff** to inspect `added` / `updated` / `removed` counts before clicking **Apply YAML**. Uncheck **Replace** to merge/upsert instead of replacing existing items.
+
+---
+
+## 8. Security Engines, Engine Tags & Targeted Enforcement
+
+Manage your entire fleet of `fairway-caddy` web edges and `fairway-agent` Linux hosts under **Security Engines**:
+
+- **Unified 2-Tab Enroll Modal**: Click **Enroll Engine** and pick either **Web Edge (`fairway-caddy`)** or **Linux Host (`fairway-agent`)** (`hybrid`, `enforcer`, or `sensor` role, `firewalld` or `nftables` backend) to get ready-to-run installation & enrollment commands. Pre-provisioned `enforcer` mode generates a one-time `sk_node_...` API key directly in the modal.
+- **Engine Tags**: Assign lowercase routing tags (e.g. `web-edge`, `dmz`, `ssh-bastion`, `prod`) either at startup (`FAIRWAY_NODE_TAGS` on `fairway-caddy`, `--tag` on `fairway-agent`) or directly from each engine's row in **Security Engines**.
+- **Targeted Blocklists & Decisions**: Leave **Target Tags** blank on a blocklist or decision to enforce it globally across all eligible engines, or add one or more tags (OR-matched) to restrict enforcement to specific engine groups. See [Host Agent & Enforcer Guide](agent-guide.md) for Linux host details.

@@ -10,13 +10,14 @@ import (
 	"time"
 )
 
-const PluginVersion = "0.1.0"
+const PluginVersion = "1.0.0"
 
 // Config holds the node-level Fairway configuration parsed from environment variables.
 type Config struct {
 	CentralURL        string
 	EnrollToken       string
 	NodeName          string
+	NodeTags          []string
 	SyncInterval      time.Duration
 	FlushInterval     time.Duration
 	BlockMode         string
@@ -74,6 +75,7 @@ func LoadConfigFromEnv() Config {
 		CentralURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("FAIRWAY_URL")), "/"),
 		EnrollToken:       strings.TrimSpace(os.Getenv("FAIRWAY_ENROLL_TOKEN")),
 		NodeName:          nodeName,
+		NodeTags:          parseTagsEnv("FAIRWAY_NODE_TAGS"),
 		SyncInterval:      syncInterval,
 		FlushInterval:     flushInterval,
 		BlockMode:         blockMode,
@@ -90,6 +92,30 @@ func parseBoolEnv(key string, def bool) bool {
 		return def
 	}
 	return raw == "1" || raw == "true" || raw == "yes" || raw == "on"
+}
+
+func parseTagsEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var tags []string
+	for _, part := range strings.Split(raw, ",") {
+		tag := strings.ToLower(strings.TrimSpace(part))
+		if tag == "" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		tags = append(tags, tag)
+		if len(tags) >= 16 {
+			break
+		}
+	}
+	return tags
 }
 
 // ValidateCentralURL ensures plain HTTP is only used for private/loopback/internal hosts unless explicitly allowed.

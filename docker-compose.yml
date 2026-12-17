@@ -111,11 +111,46 @@ services:
       FAIRWAY_URL: "http://fairway-central:5000"
       FAIRWAY_ENROLL_TOKEN: "enr_demo_local_secret_token"
       FAIRWAY_NODE_NAME: "edge-demo-01"
+      FAIRWAY_NODE_TAGS: "web-edge,demo"
     volumes:
       - ./deploy/Caddyfile.demo:/etc/caddy/Caddyfile:ro,z
       - caddy_data:/data
+
+  # Opt-in Linux host engine demo (safe noop firewall backend — no host root/NET_ADMIN required).
+  # Start the full 3-component fleet with: docker compose --profile agent up -d
+  fairway-agent:
+    profiles: ["agent"]
+    image: docker.io/library/python:3.15-slim
+    depends_on:
+      fairway-central:
+        condition: service_healthy
+    environment:
+      PYTHONPATH: "/opt/fairway-agent"
+      PYTHONUNBUFFERED: "1"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        touch /var/lib/fairway/demo-sshd.log
+        python3 -m fairway_agent init \
+          --url http://fairway-central:5000 \
+          --token enr_demo_local_secret_token \
+          --name host-demo-01 \
+          --role hybrid \
+          --backend noop \
+          --sshd-source file \
+          --tag ssh-bastion \
+          --tag demo \
+          --state-dir /var/lib/fairway \
+          --config /var/lib/fairway/config.toml
+        sed -i 's|log_path = "/var/log/secure"|log_path = "/var/lib/fairway/demo-sshd.log"|' /var/lib/fairway/config.toml
+        exec python3 -m fairway_agent run --config /var/lib/fairway/config.toml
+    volumes:
+      - ./agent:/opt/fairway-agent:ro,z
+      - agent_data:/var/lib/fairway
 
 volumes:
   postgres_data:
   redis_data:
   caddy_data:
+  agent_data:

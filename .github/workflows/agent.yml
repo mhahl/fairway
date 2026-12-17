@@ -3,15 +3,9 @@ name: Test & Build Host Agent RPMs
 on:
   push:
     branches: [main]
-    paths:
-      - "agent/**"
-      - ".github/workflows/agent.yml"
     tags: ["v*"]
   pull_request:
     branches: [main]
-    paths:
-      - "agent/**"
-      - ".github/workflows/agent.yml"
   workflow_dispatch:
 
 permissions:
@@ -22,7 +16,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.detect.outputs.test }}
+      build: ${{ steps.detect.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Always test and build RPMs on version tags or manual workflow_dispatch
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] || [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "test=true" >> "$GITHUB_OUTPUT"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="origin/${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "${BASE}...HEAD")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              echo "test=true" >> "$GITHUB_OUTPUT"
+              echo "build=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          TEST=false
+          BUILD=false
+          if echo "$CHANGED" | grep -Eq '^(agent/|central/|\.github/workflows/agent\.yml$)'; then TEST=true; fi
+          if echo "$CHANGED" | grep -Eq '^(agent/|\.github/workflows/agent\.yml$)'; then BUILD=true; fi
+
+          echo "test=$TEST" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
   version:
+    needs: [changes]
+    if: needs.changes.outputs.test == 'true' || needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     outputs:
       pkg_version: ${{ steps.ver.outputs.pkg_version }}
@@ -49,11 +89,13 @@ jobs:
           echo "is_release=${IS_REL}" >> "${GITHUB_OUTPUT}"
 
   test-agent:
+    needs: [changes]
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,7 +107,8 @@ jobs:
         run: PYTHONPATH=agent pytest -v agent/tests/
 
   build-tarball:
-    needs: [version, test-agent]
+    needs: [changes, version, test-agent]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +124,8 @@ jobs:
           if-no-files-found: error
 
   build-rpm:
-    needs: [version, build-tarball]
+    needs: [changes, version, build-tarball]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -127,11 +171,21 @@ jobs:
           test -f /usr/lib/systemd/system/fairway-agent.service
           test -f /usr/lib/sysusers.d/fairway-agent.conf
           test -f /usr/lib/tmpfiles.d/fairway-agent.conf
+          test -f /usr/share/doc/fairway-agent/10-nftables.conf
           STAT_CFG="$(stat -c '%a %U:%G' /etc/fairway/config.toml)"
           echo "config.toml perms: ${STAT_CFG}"
           test "${STAT_CFG}" = "640 root:fairway"
           fairway-agent --version
           fairway-agent check-config --config /etc/fairway/config.toml
+          fairway-agent init \
+            --role enforcer \
+            --backend nftables \
+            --api-key sk_node_smoke_test \
+            --url http://127.0.0.1:5000 \
+            --config /tmp/smoke-enforcer.toml
+          grep -q 'api_key = "sk_node_smoke_test"' /tmp/smoke-enforcer.toml
+          fairway-agent check-config --config /tmp/smoke-enforcer.toml
+          rm -f /tmp/smoke-enforcer.toml
           printf '%s\n' \
             'Dec 15 12:00:01 host sshd[101]: Failed password for invalid user admin from 203.0.113.5 port 54321 ssh2' \
             'Dec 15 12:00:02 host sshd-session[102]: Invalid user deploy from 2001:db8::9 port 44444' \
@@ -143,8 +197,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: needs.version.outputs.is_release == 'true'
-    needs: [version, build-tarball, build-rpm]
+    if: needs.changes.outputs.build == 'true' && needs.version.outputs.is_release == 'true'
+    needs: [changes, version, build-tarball, build-rpm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

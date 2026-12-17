@@ -2,7 +2,7 @@
 
 Fairway exposes a full-coverage JSON/YAML REST API under `/api/v1/*` for CI/CD pipelines, Ansible/Terraform, SOAR playbooks, and custom scripts. All `/api/v1/*` routes bypass OIDC cookies and CSRF checks and authenticate exclusively with **DB-managed Bearer API tokens (`fwt_*`)**.
 
-> Edge Caddy nodes use separate `fwk_*` keys on `/api/v1/sync` and `/api/v1/events`. Edge keys are rejected by the management API, and `fwt_*` tokens are rejected by edge wire endpoints.
+> Security engines (`fairway-caddy` and `fairway-agent`) use separate `sk_node_*` Bearer keys on wire endpoints (`/api/v1/sync`, `/api/v1/events`, `/api/v1/security-events`, and `/api/v1/enforcer/decisions`). Engine `sk_node_*` keys are rejected by the management API, and `fwt_*` tokens are rejected by engine wire endpoints.
 
 ---
 
@@ -71,16 +71,17 @@ High-volume endpoints (`/api/v1/logs` and `/api/v1/blocklists/entries`) use look
 ### Status & Discovery
 - `GET /api/v1/status` — version, fleet ETag, Postgres/Redis health, and object counts
 - `GET /api/v1/me` — active token metadata & scopes
-- `GET /api/v1/openapi.json` — OpenAPI 3.1 schema
+- `GET /api/v1/openapi.json` — OpenAPI 3.1 schema (auto-generated from all registered API routes)
+- `GET /api/v1/services` — active service catalog observed across HTTP and host security engines
 - `GET /api/v1/overview/timeline?range=24h` — traffic & enforcement buckets (`1h`, `24h`, `7d`)
 
 ### Decisions (Bans & Challenges)
 ```bash
-# Ban an IP for 24 hours
+# Ban an IP for 24 hours (optionally scoped to specific engine tags via target_tags)
 curl -sS -X POST "$FAIRWAY_URL/api/v1/decisions" \
   -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"target":"203.0.113.42","action":"ban","duration_sec":86400,"reason":"SOAR playbook"}'
+  -d '{"target":"203.0.113.42","action":"ban","duration_sec":86400,"reason":"SOAR playbook","target_tags":["dmz","ssh-bastion"]}'
 
 # Check effective enforcement for an IP (allowlist + active decisions + blocklists)
 curl -sS -H "Authorization: Bearer $FAIRWAY_TOKEN" \
@@ -97,15 +98,19 @@ curl -sS -X POST "$FAIRWAY_URL/api/v1/decisions/bulk" \
   -d '{"op":"revoke","ids":[10,11,12]}'
 ```
 
-### Alerts & Access Logs
+### Alerts, Access Logs & Host Security Events
 ```bash
-# Query recent alerts
+# Query recent alerts (filterable by engine=http|host, range, active_only)
 curl -sS -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   "$FAIRWAY_URL/api/v1/alerts?range=24h&active_only=1&per_page=25" | jq
 
-# Query access logs by IP, host, status, or action
+# Query HTTP access logs by IP, host, status, or action
 curl -sS -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   "$FAIRWAY_URL/api/v1/logs?action=blocked&status=403&per_page=50" | jq
+
+# Query non-HTTP host security events (SSH, regex_log collectors)
+curl -sS -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  "$FAIRWAY_URL/api/v1/security-events?service=sshd&event_type=ssh.auth_failed&per_page=50" | jq
 ```
 
 ### URL Rules & Behavioral Scenarios
@@ -139,8 +144,14 @@ curl -sS -X POST "$FAIRWAY_URL/api/v1/rules/test" \
 # Behavioral scenarios CRUD: GET/POST /api/v1/scenarios, GET/PUT/PATCH/DELETE /api/v1/scenarios/<id>
 ```
 
-### Blocklists, Compute Challenge (PoW), Nodes & Allowlists
+### Blocklists, Compute Challenge (PoW), Security Engines, Enforcers & Allowlists
 ```bash
+# Create a tag-targeted blocklist (empty target_tags applies to all engines)
+curl -sS -X POST "$FAIRWAY_URL/api/v1/blocklists" \
+  -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"SSH Abuse Feed","kind":"http","url":"https://feeds.example.com/ssh.txt","format":"lines","action":"ban","target_tags":["ssh-bastion"]}'
+
 # Trigger sync for all enabled blocklist feeds
 curl -sS -X POST -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   "$FAIRWAY_URL/api/v1/blocklists/sync-all"
@@ -151,7 +162,23 @@ curl -sS -X POST "$FAIRWAY_URL/api/v1/pow/policies" \
   -H "Content-Type: application/json" \
   -d '{"name":"API Challenge","difficulty":4,"mode":"auto","include_hosts":["api.example.com"]}'
 
-# Approve all pending edge Caddy nodes
+# List security engines filtered by role (hybrid|enforcer|sensor), tag, or engine type
+curl -sS -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  "$FAIRWAY_URL/api/v1/nodes?role=enforcer&tag=dmz" | jq
+
+# Pre-create a standalone firewall enforcer and receive a one-time sk_node_* API key
+curl -sS -X POST "$FAIRWAY_URL/api/v1/enforcers" \
+  -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"fw-perimeter-01","engine_type":"host","tags":["dmz","edge-fw"]}' | jq
+
+# Update routing tags on any security engine
+curl -sS -X PUT "$FAIRWAY_URL/api/v1/nodes/<node_id>/tags" \
+  -H "Authorization: Bearer $FAIRWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"tags":["prod","ssh-bastion"]}'
+
+# Approve all pending security engines
 curl -sS -X POST -H "Authorization: Bearer $FAIRWAY_TOKEN" \
   "$FAIRWAY_URL/api/v1/nodes/approve-all"
 
@@ -197,6 +224,21 @@ curl -sS -X POST "$FAIRWAY_URL/api/v1/config/yaml/apply?scope=rules&replace=true
   -H "Content-Type: application/x-yaml" \
   --data-binary @rules.yaml | jq
 ```
+
+### Standalone Enforcer Wire Endpoint (`sk_node_*`)
+Authenticated with a `sk_node_*` Bearer token issued via `POST /api/v1/enforcers` (or `/api/v1/nodes/enroll`):
+
+```bash
+# Initial bootstrap (cursor=0 returns full_sync=true with active decisions + next_cursor)
+curl -sS -H "Authorization: Bearer $ENFORCER_API_KEY" \
+  "$FAIRWAY_URL/api/v1/enforcer/decisions?cursor=0" | jq
+
+# Subsequent incremental delta poll (returns added[] and deleted[] since cursor)
+curl -sS -H "Authorization: Bearer $ENFORCER_API_KEY" \
+  "$FAIRWAY_URL/api/v1/enforcer/decisions?cursor=42" | jq
+```
+
+If an enforcer's `cursor` falls behind the pruned `decision_changelog` window, the server responds with `full_sync: true` so the enforcer atomically replaces its firewall sets and resumes delta polling.
 
 ### Settings, Cache & Tokens
 - `GET /api/v1/settings`, `PATCH /api/v1/settings` (returns `409` for env/ConfigMap-managed keys)

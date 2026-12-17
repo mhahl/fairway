@@ -724,7 +724,12 @@ def test_app_security_headers_max_content_length_and_secret_fallback(app, client
     assert resp.headers.get("X-Frame-Options") == "DENY"
     assert resp.headers.get("X-Content-Type-Options") == "nosniff"
     assert resp.headers.get("Referrer-Policy") == "no-referrer"
-    assert resp.headers.get("Content-Security-Policy") == "frame-ancestors 'none'"
+    csp = resp.headers.get("Content-Security-Policy") or ""
+    assert "default-src 'self'" in csp
+    assert "object-src 'none'" in csp
+    assert "base-uri 'self'" in csp
+    assert "form-action 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
 
     assert app.config["MAX_CONTENT_LENGTH"] == 4 * 1024 * 1024
     assert app.config["TEMPLATES_AUTO_RELOAD"] is True
