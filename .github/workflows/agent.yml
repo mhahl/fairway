@@ -166,7 +166,8 @@ jobs:
       - name: Clean install & CLI smoke test
         run: |
           set -euo pipefail
-          dnf -y install "rpms-${{ matrix.distro }}"/fairway-agent-*.noarch.rpm
+          rpm -qlp "rpms-${{ matrix.distro }}"/fairway-agent-*.noarch.rpm | grep -q '/usr/share/doc/fairway-agent/10-nftables.conf'
+          dnf -y --setopt=tsflags="" install "rpms-${{ matrix.distro }}"/fairway-agent-*.noarch.rpm
           test -f /usr/share/polkit-1/rules.d/50-fairway-agent.rules
           test -f /usr/lib/systemd/system/fairway-agent.service
           test -f /usr/lib/sysusers.d/fairway-agent.conf
