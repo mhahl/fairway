@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const PluginVersion = "1.0.0"
+const PluginVersion = "1.0.1"
 
 // Config holds the node-level Fairway configuration parsed from environment variables.
 type Config struct {

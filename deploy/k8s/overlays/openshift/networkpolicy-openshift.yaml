@@ -1,25 +1,6 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-fairway-central-ingress
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: fairway-central
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              policy-group.network.openshift.io/ingress: ""
-      ports:
-        - protocol: TCP
-          port: 5000
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: allow-fairway-db-ingress
 spec:
   podSelector:

@@ -4,6 +4,13 @@ All notable changes to Fairway (`fairway-central`, `fairway-caddy`, and `fairway
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-17
+
+### Changed
+
+- **Packaging (`fairway-agent`):** Added Fedora 44 (`fc44`) RPM/SRPM build target alongside EL10 and Fedora latest in `.github/workflows/agent.yml`.
+- **Kubernetes / OpenShift (`deploy/k8s/`):** Pinned the OpenShift overlay (`deploy/k8s/overlays/openshift/kustomization.yaml`) to `fairway-central` release tags and converted `NetworkPolicy/allow-fairway-central-ingress` to a Kustomize JSON patch to eliminate resource ID conflicts.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added

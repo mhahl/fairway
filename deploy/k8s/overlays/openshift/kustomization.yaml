@@ -13,8 +13,28 @@ resources:
   - router-rbac.yaml
   - networkpolicy-openshift.yaml
 
+images:
+  - name: ghcr.io/mhahl/fairway-central
+    newTag: "1.0.0"
+
 patches:
   - path: patches/configmap-env.yaml
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: allow-fairway-central-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress
+        value:
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    policy-group.network.openshift.io/ingress: ""
+            ports:
+              - protocol: TCP
+                port: 5000
   - target:
       group: apps
       version: v1

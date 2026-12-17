@@ -133,6 +133,8 @@ jobs:
         include:
           - distro: el10
             image: almalinux:10
+          - distro: fc44
+            image: registry.fedoraproject.org/fedora:44
           - distro: fedora
             image: registry.fedoraproject.org/fedora:latest
     container:
