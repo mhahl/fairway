@@ -35,7 +35,7 @@ For Kubernetes/OpenShift deployments using CloudNativePG (`deploy/k8s/overlays/o
 |---|---|
 | `active` | Full access to `GET /api/v1/sync` and `POST /api/v1/events`. |
 | `pending` | Created when `auto_approve_nodes=false`. Sync/events return `403`; the edge node stays fail-open and polls every 60s until approved in **Security Engines**. |
-| `revoked` | Sync/events immediately return `403`. **Revoked nodes cannot auto-reactivate via `/api/v1/nodes/enroll`** even if `auto_approve_nodes=true` — an administrator must explicitly reactivate or delete the node in the console. |
+| `revoked` | Sync/events immediately return `403`. **Revoked nodes cannot auto-reactivate via `/api/v1/nodes/enroll`** even if `auto_approve_nodes=true`; an administrator must explicitly reactivate or delete the node in the console. |
 
 - **Single node re-key**: Rotating a node's key or deleting the node in **Security Engines** causes `GET /api/v1/sync` to return `401`. If the edge node still has a valid `FAIRWAY_ENROLL_TOKEN`, it clears the rejected key from memory and re-enrolls automatically, writing `/data/fairway/credentials.json` (`0600`).
 - **Rotating `FAIRWAY_ENROLL_TOKEN`**: Rotate in **Settings** (or in your Kubernetes Secret / Doppler when env-managed). Existing `active` nodes keep using their `sk_node_...` keys unaffected; only newly enrolling nodes require the new token.

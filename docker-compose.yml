@@ -116,7 +116,7 @@ services:
       - ./deploy/Caddyfile.demo:/etc/caddy/Caddyfile:ro,z
       - caddy_data:/data
 
-  # Opt-in Linux host engine demo (safe noop firewall backend — no host root/NET_ADMIN required).
+  # Opt-in Linux host engine demo (safe noop firewall backend; no host root/NET_ADMIN required).
   # Start the full 3-component fleet with: docker compose --profile agent up -d
   fairway-agent:
     profiles: ["agent"]

@@ -1,4 +1,4 @@
-# Fairway Central — Kubernetes & OpenShift Deployment Guide
+# Fairway Central: Kubernetes & OpenShift Deployment Guide
 
 This directory contains Kustomize manifests for running **Fairway Central** as a stateless, high-availability (`replicas: 2`) Kubernetes-native control plane backed by **PostgreSQL** and **Redis**.
 

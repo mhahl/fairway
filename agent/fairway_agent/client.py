@@ -23,11 +23,11 @@ class WireAPIError(RuntimeError):
 
 
 class AuthError(WireAPIError):
-    """HTTP 401 Unauthorized — credentials invalid or re-enrollment needed."""
+    """HTTP 401 Unauthorized: credentials invalid or re-enrollment needed."""
 
 
 class RevokedError(WireAPIError):
-    """HTTP 403 Forbidden — node has been revoked in Fairway Central."""
+    """HTTP 403 Forbidden: node has been revoked in Fairway Central."""
 
 
 @dataclass(slots=True)

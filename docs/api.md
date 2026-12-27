@@ -69,11 +69,11 @@ High-volume endpoints (`/api/v1/logs` and `/api/v1/blocklists/entries`) use look
 ## 3. Endpoints & Examples
 
 ### Status & Discovery
-- `GET /api/v1/status` — version, fleet ETag, Postgres/Redis health, and object counts
-- `GET /api/v1/me` — active token metadata & scopes
-- `GET /api/v1/openapi.json` — OpenAPI 3.1 schema (auto-generated from all registered API routes)
-- `GET /api/v1/services` — active service catalog observed across HTTP and host security engines
-- `GET /api/v1/overview/timeline?range=24h` — traffic & enforcement buckets (`1h`, `24h`, `7d`)
+- `GET /api/v1/status`: version, fleet ETag, Postgres/Redis health, and object counts
+- `GET /api/v1/me`: active token metadata & scopes
+- `GET /api/v1/openapi.json`: OpenAPI 3.1 schema (auto-generated from all registered API routes)
+- `GET /api/v1/services`: active service catalog observed across HTTP and host security engines
+- `GET /api/v1/overview/timeline?range=24h`: traffic & enforcement buckets (`1h`, `24h`, `7d`)
 
 ### Decisions (Bans & Challenges)
 ```bash
@@ -242,5 +242,5 @@ If an enforcer's `cursor` falls behind the pruned `decision_changelog` window, t
 
 ### Settings, Cache & Tokens
 - `GET /api/v1/settings`, `PATCH /api/v1/settings` (returns `409` for env/ConfigMap-managed keys)
-- `POST /api/v1/cache/rebuild` — force immediate sync snapshot ETag rebuild
+- `POST /api/v1/cache/rebuild`: force immediate sync snapshot ETag rebuild
 - `GET /api/v1/tokens`, `POST /api/v1/tokens`, `POST /api/v1/tokens/<id>/revoke`, `DELETE /api/v1/tokens/<id>` (`*` or `tokens:admin` required)

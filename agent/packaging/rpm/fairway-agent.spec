@@ -35,7 +35,7 @@ enforcer-only, and sensor-only roles.
 %autosetup -n %{name}-%{version}
 
 %build
-# Pure Python 3.12+ stdlib package — no build artifacts required.
+# Pure Python 3.12+ stdlib package; no build artifacts required.
 
 %install
 # Install Python package into system sitelib

@@ -197,7 +197,7 @@ class FileTailer:
                     yield LogRecord(ts=int(time.time()), service="sshd", message=line.rstrip("\r\n"))
                     continue
 
-                # No new data — check for rotation or truncation.
+                # No new data; check for rotation or truncation.
                 try:
                     st_path = os.stat(self.path)
                     pos = fh.tell()

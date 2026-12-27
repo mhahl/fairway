@@ -313,7 +313,7 @@ def test_deploy_rules_attack_detection_and_no_benign_false_positives(client):
         body = _run_test(**kwargs)
         assert expected_rule_id in body, f"Expected {expected_rule_id} to match {kwargs}, got:\n{body}"
 
-    # Negative (benign traffic) checks — must NOT match any enabled rule
+    # Negative (benign traffic) checks: must NOT match any enabled rule
     benign_cases = [
         {"url": "/"},
         {"url": "/blog/2026/how-to-select-a-union-representative"},

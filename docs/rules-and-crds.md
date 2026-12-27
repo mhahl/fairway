@@ -1,6 +1,6 @@
 # Rules, Custom Detectors & Kubernetes CRD Reference
 
-Fairway uses Kubernetes CRD-style YAML (`apiVersion: fairway.io/v1alpha1`) for rules, behavioral detectors, presets, and full-config exports—ready for GitOps (`FAIRWAY_SEED_DIR` / `ConfigMap`) and future Kubernetes Operator reconciliation.
+Fairway uses Kubernetes CRD-style YAML (`apiVersion: fairway.io/v1alpha1`) for rules, behavioral detectors, engine configs, presets, and full-config exports, ready for GitOps (`FAIRWAY_SEED_DIR` / `ConfigMap`) and future Kubernetes Operator reconciliation.
 
 > **Compatibility:** Both `camelCase` (canonical) and `snake_case` keys are accepted inside `spec`, and legacy `version: 1` flat YAML continues to import cleanly. Multi-document (`---`), Kubernetes `v1` `List`, and `FairwayRuleSet` formats are all supported.
 
@@ -17,6 +17,7 @@ Fairway uses Kubernetes CRD-style YAML (`apiVersion: fairway.io/v1alpha1`) for r
 | `FairwayPowPolicy` | `fairway.io/v1alpha1` | Host-scoped Compute Challenge (Proof of Work) policy. |
 | `FairwayPowConfig` | `fairway.io/v1alpha1` | Global non-secret Compute Challenge defaults. |
 | `FairwayAllowlist` | `fairway.io/v1alpha1` | `allow` or `trusted_proxy` CIDR entry. |
+| `FairwayEngineConfig` | `fairway.io/v1alpha1` | Fleet-wide or per-node Security Engine runtime configuration (`bypassPaths`, `ignoreLogPaths`, `dryRun`, `blockMode`, sync intervals). |
 | `List` | `v1` | Standard Kubernetes list wrapper (`items: [...]`). |
 
 ### `metadata` Conventions (Operator Readiness)
@@ -444,4 +445,54 @@ spec:
   cidr: 198.51.100.0/24
   kind: allow
   note: Office VPN
+```
+
+---
+
+## 5. `FairwayEngineConfig`
+
+Central-managed runtime configuration synced to `fairway-caddy` edge nodes via ETag-gated `GET /api/v1/nodes/me/config`. Omit `spec.nodeName` (or set `metadata.name: fleet-defaults`) for fleet-wide defaults; set `spec.nodeName` to apply per-engine overrides.
+
+### `spec` Fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `nodeName` | string | `""` | Target Security Engine name (blank = fleet defaults). |
+| `bypassPaths` | list[str] | `[]` | Path prefixes completely bypassed (no enforcement or access logging). |
+| `ignoreLogPaths` | list[str] | `[]` | Path prefixes excluded from routine `allow` access logs while keeping enforcement active. |
+| `bypassHosts` | list[str] | `[]` | Hostnames (or `*.domain`) bypassed by Fairway on this engine. |
+| `replaceFleetLists` | bool | `false` | When `true` on a per-node override, replaces fleet `bypassPaths`/`ignoreLogPaths`/`bypassHosts` instead of merging. |
+| `dryRun` | bool \| null | `null` | Override edge dry-run mode (`null` = inherit fleet/local default). |
+| `blockMode` | string | `""` | Override block response format (`html`, `json`, `text`, `empty`). |
+| `blockStatus` | int \| null | `null` | Override default HTTP block status (`400`–`599`). |
+| `logStaticAssets` | bool \| null | `null` | Whether to log allowed static asset requests. |
+| `allowLogSampleRate` | float \| null | `null` | Sampling rate (`0.0`–`1.0`) for allowed access logs. |
+| `syncIntervalSec` | int \| null | `null` | Policy sync polling interval in seconds. |
+| `flushIntervalSec` | int \| null | `null` | Event batch flush interval in seconds. |
+| `eventBatchMax` | int \| null | `null` | Maximum events buffered per batch flush. |
+
+```yaml
+apiVersion: fairway.io/v1alpha1
+kind: FairwayEngineConfig
+metadata:
+  name: fleet-defaults
+spec:
+  ignoreLogPaths:
+    - /healthz
+    - /metrics
+  blockMode: html
+  blockStatus: 403
+  logStaticAssets: false
+---
+apiVersion: fairway.io/v1alpha1
+kind: FairwayEngineConfig
+metadata:
+  name: edge-nb-01-override
+spec:
+  nodeName: edge-nb-01
+  ignoreLogPaths:
+    - /signalexchange.SignalExchange/
+  bypassPaths:
+    - /relay
+  replaceFleetLists: false
 ```

@@ -4,9 +4,9 @@
 
 Fairway separates real-time enforcement from stateful behavioral analysis across three cooperating components:
 
-- **`fairway-caddy`** — Web/HTTP security engines (Caddy reverse-proxy plugin) enforcing URL/header rules, CIDR tries, and Compute Challenges (PoW) lock-free in memory.
-- **`fairway-agent`** — Linux host security engines (Python 3.12+ zero-PyPI-dep daemon for RHEL 10 & Fedora) streaming OpenSSH telemetry (`sshd` / `sshd-session` via `journald` or `/var/log/secure`) and enforcing bans directly via `firewalld` D-Bus ipsets (`fairway_v4` / `fairway_v6` in the `drop` zone).
-- **`fairway-central`** — Stateless, horizontally scalable control plane (PostgreSQL + Redis) correlating Web + SSH events into cross-engine bans, compiling 3 bounded `SyncCache` snapshot profiles (`web`, `host`, `host_decisions_only`), and serving the Console UI.
+- **`fairway-caddy`**: Web/HTTP security engines (Caddy reverse-proxy plugin) enforcing URL/header rules, CIDR tries, and Compute Challenges (PoW) lock-free in memory.
+- **`fairway-agent`**: Linux host security engines (Python 3.12+ zero-PyPI-dep daemon for RHEL 10 & Fedora) streaming OpenSSH telemetry (`sshd` / `sshd-session` via `journald` or `/var/log/secure`) and enforcing bans directly via `firewalld` D-Bus ipsets (`fairway_v4` / `fairway_v6` in the `drop` zone).
+- **`fairway-central`**: Stateless, horizontally scalable control plane (PostgreSQL + Redis) correlating Web + SSH events into cross-engine bans, compiling 3 bounded `SyncCache` snapshot profiles (`web`, `host`, `host_decisions_only`), and serving the Console UI.
 
 ```text
 Internet HTTP Traffic                     Internet SSH / Host Traffic
@@ -111,7 +111,7 @@ PostgreSQL (`psycopg3` + SQLAlchemy 2.0) is the sole relational database (`FAIRW
 
 - **Safe multi-replica startup:** Schema creation, idempotent migrations, default settings, and declarative YAML bootstrap execute under a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock(hashtext('fairway_schema_init'))`) so pods starting concurrently never race.
 - **Authoritative Kubernetes setting overrides:** Environment variables (`FAIRWAY_SETTING_<UPPER_KEY>` and dedicated secret vars `FAIRWAY_ENROLL_TOKEN`, `FAIRWAY_FLASK_SECRET_KEY`, `FAIRWAY_POW_SECRET`, `FAIRWAY_SMTP_PASSWORD`, `FAIRWAY_TELEGRAM_BOT_TOKEN`) take authoritative precedence over PostgreSQL `settings` rows. Secrets stay out of the database and are rendered read-only ("Managed via ConfigMap/Secret") in the Settings UI while unset keys remain UI-editable.
-- **Declarative ConfigMap + Secret rules (`FAIRWAY_SEED_DIR`):** Accepts colon-separated directory/file paths (e.g. `/etc/fairway/rules:/etc/fairway/secret-rules`), recursively loading Kubernetes CRD YAML (`apiVersion: fairway.io/v1alpha1`: `FairwayURLRule`, `FairwayScenario`, `FairwayRuleSet`, `List`, etc., plus backward-compatible `version: 1` YAML) while skipping Kubernetes ConfigMap/Secret dot-symlinks (`..data`). Controlled by `FAIRWAY_CONFIG_SYNC_MODE`: `seed` (default — bootstrap only when empty), `merge` (upsert), or `reconcile` (replace). Canonical rules live in `deploy/k8s/base/rules/` and are packaged natively by Kustomize (`deploy/k8s/`).
+- **Declarative ConfigMap + Secret rules (`FAIRWAY_SEED_DIR`):** Accepts colon-separated directory/file paths (e.g. `/etc/fairway/rules:/etc/fairway/secret-rules`), recursively loading Kubernetes CRD YAML (`apiVersion: fairway.io/v1alpha1`: `FairwayURLRule`, `FairwayScenario`, `FairwayRuleSet`, `List`, etc., plus backward-compatible `version: 1` YAML) while skipping Kubernetes ConfigMap/Secret dot-symlinks (`..data`). Controlled by `FAIRWAY_CONFIG_SYNC_MODE`: `seed` (default: bootstrap only when empty), `merge` (upsert), or `reconcile` (replace). Canonical rules live in `deploy/k8s/base/rules/` and are packaged natively by Kustomize (`deploy/k8s/`).
 
 ---
 
@@ -134,7 +134,7 @@ Scheduled maintenance is decoupled from web pods into stateless, Redis-locked CL
 
 All `/api/v1/*` endpoints (along with `/healthz` and `/readyz`) bypass `oauth2-proxy`.
 
-### 1. Node Enrollment — `POST /api/v1/nodes/enroll`
+### 1. Node Enrollment (`POST /api/v1/nodes/enroll`)
 
 Unauthenticated by API key; authenticates using the shared fleet `enroll_token`. Rate-limited per client IP (10 failures per 300s window → `429`).
 
@@ -164,7 +164,7 @@ Unauthenticated by API key; authenticates using the shared fleet `enroll_token`.
 - Re-enrolling an existing `revoked` node is rejected (`403`) until an administrator explicitly re-activates it in the console.
 - Edge nodes persist credentials atomically to `/data/fairway/credentials.json` (`0600`).
 
-### 2. State Sync & Heartbeat — `GET /api/v1/sync`
+### 2. State Sync & Heartbeat (`GET /api/v1/sync`)
 
 Authenticated via `Authorization: Bearer sk_node_...`.
 
@@ -246,7 +246,7 @@ Authenticated via `Authorization: Bearer sk_node_...`.
 - `401 Unauthorized`: Unknown/rotated API key (triggers edge re-enrollment if the key matches the request's key).
 - `403 Forbidden`: Node is `pending` or `revoked` (edge backs off to 60s poll intervals).
 
-### 3. Event Telemetry Ingestion — `POST /api/v1/events`
+### 3. Event Telemetry Ingestion (`POST /api/v1/events`)
 
 Authenticated via `Authorization: Bearer sk_node_...`. Accepts JSON or `Content-Encoding: gzip` JSON (max 2 MB compressed, 16 MB decompressed, max 1,000 events per batch).
 

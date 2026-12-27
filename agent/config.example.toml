@@ -83,7 +83,7 @@ ipset_v6 = "fairway_v6"
 zone = "drop"
 maxelem = 500000
 
-# Strictly local emergency allowlist — never overridden by Fairway Central.
+# Strictly local emergency allowlist, never overridden by Fairway Central.
 # Loopback (127.0.0.0/8, ::1/128) is always included automatically.
 local_allowlist = [
     "127.0.0.0/8",

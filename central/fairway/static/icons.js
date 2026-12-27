@@ -1,5 +1,5 @@
 /**
- * Fairway Web Console — Tree-shaken Lucide icon hydration (zero CDN).
+ * Fairway Web Console: Tree-shaken Lucide icon hydration (zero CDN).
  * Hydrates [data-lucide] placeholders once on mount and per swapped subtree on HTMX updates.
  */
 

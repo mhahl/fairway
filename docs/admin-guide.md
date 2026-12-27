@@ -62,8 +62,8 @@ health.example.com {
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `FAIRWAY_URL` | Yes | — | Base URL of `fairway-central`. Public hosts require `https://` unless `FAIRWAY_ALLOW_INSECURE_HTTP=true`. |
-| `FAIRWAY_ENROLL_TOKEN` | Yes* | — | Fleet enrollment token (*only needed until `/data/fairway/credentials.json` is persisted with mode `0600`). |
+| `FAIRWAY_URL` | Yes | - | Base URL of `fairway-central`. Public hosts require `https://` unless `FAIRWAY_ALLOW_INSECURE_HTTP=true`. |
+| `FAIRWAY_ENROLL_TOKEN` | Yes* | - | Fleet enrollment token (*only needed until `/data/fairway/credentials.json` is persisted with mode `0600`). |
 | `FAIRWAY_NODE_NAME` | No | hostname | Unique node identifier (`[a-zA-Z0-9._-]{1,64}`). |
 | `FAIRWAY_NODE_TAGS` | No | *(empty)* | Comma-separated Engine Tags sent on initial enrollment (e.g. `web-edge,dmz,prod`). |
 | `FAIRWAY_SYNC_INTERVAL` | No | `15s` | Poll interval for `GET /api/v1/sync` (Go duration). |
@@ -90,9 +90,9 @@ health.example.com {
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `FAIRWAY_DATABASE_URL` | Yes | — | PostgreSQL URL (`postgresql+psycopg://...`; `postgres://` and `postgresql://` are normalized). |
+| `FAIRWAY_DATABASE_URL` | Yes | - | PostgreSQL URL (`postgresql+psycopg://...`; `postgres://` and `postgresql://` are normalized). |
 | `FAIRWAY_LOGS_DATABASE_URL` | No | *(inherits `FAIRWAY_DATABASE_URL`)* | Optional separate PostgreSQL instance for high-volume `access_logs`. |
-| `FAIRWAY_REDIS_URL` | Yes | — | Redis URL (`redis://:password@host:6379/0`) for sliding windows, `SyncCache`, heartbeats, rate limits, and CronJob locks. |
+| `FAIRWAY_REDIS_URL` | Yes | - | Redis URL (`redis://:password@host:6379/0`) for sliding windows, `SyncCache`, heartbeats, rate limits, and CronJob locks. |
 | `FAIRWAY_REDIS_PREFIX` | No | `fairway` | Namespace prefix for all Fairway Redis keys. |
 | `FAIRWAY_SEED_DIR` | No | *(empty)* | Colon-separated directories/YAML files (`FAIRWAY_SEED_FILE` alias also supported). Dotfiles and Kubernetes `..data` symlinks are skipped. |
 | `FAIRWAY_CONFIG_SYNC_MODE` | No | `seed` | `seed` (only when DB config tables are empty), `merge` (non-destructive upsert), or `reconcile` (replace DB config from YAML, preserving auto-synced Cloudflare proxies). |
@@ -128,9 +128,9 @@ Scheduled maintenance is decoupled from web pods into Redis-locked CLI invocatio
 
 | Task | Default Schedule | Purpose | Options |
 |---|---|---|---|
-| `maintenance` | `* * * * *` | Flush Redis node heartbeats to PostgreSQL, delete expired `decisions`, auto-disable expired `url_rules` & `scenarios`, alert on active nodes offline `>120s`. | — |
+| `maintenance` | `* * * * *` | Flush Redis node heartbeats to PostgreSQL, delete expired `decisions`, auto-disable expired `url_rules` & `scenarios`, alert on active nodes offline `>120s`. | - |
 | `feeds` | `*/5 * * * *` | Refresh due enabled HTTP and GeoIP/ASN blocklists (auto-bootstrapping GeoIP into `system_blobs` on first run), invalidate `SyncCache`, dispatch feed-error alerts. | `--force` |
-| `prune` | `15 * * * *` | Chunked retention cleanup (5,000 rows/batch) for `access_logs`, `security_events`, `alerts` (`alert_retention_days`), `offense_history` (7 days), and old `decision_changelog` rows. | — |
+| `prune` | `15 * * * *` | Chunked retention cleanup (5,000 rows/batch) for `access_logs`, `security_events`, `alerts` (`alert_retention_days`), `offense_history` (7 days), and old `decision_changelog` rows. | - |
 | `cloudflare` | `0 3 * * *` | Sync Cloudflare IPv4/IPv6 ranges when `cloudflare_auto_sync=true`. | `--force` |
 | `geoip` | `0 4 * * 0` | Download `ip2asn-combined.tsv.gz`, store in PostgreSQL `system_blobs`, update Redis `geoip:sha256`, and recompile enabled GeoIP/ASN blocklists. | `--force` |
 | `sync-config` | *(on-demand)* | Apply YAML files from `FAIRWAY_SEED_DIR` into PostgreSQL. | `--mode seed|merge|reconcile`, `--seed-dir <paths>` |

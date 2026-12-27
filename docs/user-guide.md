@@ -70,7 +70,7 @@ Go to **Rules & Scenarios → URL & Header Rules → Add URL Rule** (or edit an 
 | `http_version` | Protocol version | e.g. `HTTP/1.0`, `HTTP/1.1`, `HTTP/2.0`. |
 | `content_length` | Request `Content-Length` | Supports numeric comparisons: `>10485760`, `>=0`, `<512`, `=0`. |
 
-**Match types:** `prefix`, `contains_ci` (case-insensitive substring), `exact`, `regex` (Go **RE2** syntax — validated automatically; PCRE lookaheads/backreferences are rejected), and `missing` (fires when header/cookie/query is absent or empty). Enable **Negate (`NOT`)** to invert the match.
+**Match types:** `prefix`, `contains_ci` (case-insensitive substring), `exact`, `regex` (Go **RE2** syntax, validated automatically; PCRE lookaheads/backreferences are rejected), and `missing` (fires when header/cookie/query is absent or empty). Enable **Negate (`NOT`)** to invert the match.
 
 ### Actions & Precedence
 At the edge, enforcing rules execute before dry-run rules in strict precedence order:
@@ -81,7 +81,7 @@ At the edge, enforcing rules execute before dry-run rules in strict precedence o
 - **`instant_ban`**: Rejects immediately, caches a 60s local edge ban, and triggers a fleet-wide ban in `fairway-central`.
 - **`block_and_count`**: Rejects the request and bans the IP across the fleet once `count_threshold` hits occur within `count_window_sec`.
 - **`challenge`**: Enforces a Compute Challenge (optionally overriding `challenge_difficulty` 1–8).
-- **`log_only`**: Records telemetry (`action=log_only_rule`) without blocking—great for feeding custom behavioral detectors.
+- **`log_only`**: Records telemetry (`action=log_only_rule`) without blocking, ideal for feeding custom behavioral detectors.
 
 ### Advanced Scoping & Edge Rate Limiting
 Expand **Path, Geo / ASN / CIDR Scoping, Edge Rate Limit & Expiry** in the rule modal to scope any rule by:
@@ -117,7 +117,7 @@ Click **Rules & Scenarios → Behavioral Scenarios → Add Scenario** to build c
 1. **Choose `kind: custom`** (or augment any built-in kind with extra filters).
 2. **Select `Group By`**:
    - `ip`: Track per client IP (triggers `ip` decision).
-   - `subnet`: Track across `/24` (IPv4) or `/48` (IPv6) — triggers a `cidr` decision (skips subnets overlapping allowlists).
+   - `subnet`: Track across `/24` (IPv4) or `/48` (IPv6); triggers a `cidr` decision (skips subnets overlapping allowlists).
    - `ip_host` / `subnet_host`: Track per-IP or per-subnet scoped independently to each `Host`.
    - `asn`: Aggregate across all traffic from the same ASN (`AS...`).
 3. **Select `Metric`**:

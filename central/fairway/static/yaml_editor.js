@@ -1,5 +1,5 @@
 /**
- * Fairway Web Console — CodeMirror 6 YAML Editor with live AST highlighting,
+ * Fairway Web Console: CodeMirror 6 YAML Editor with live AST highlighting,
  * js-yaml diagnostics, Sigaint v3.0 theme sync, and transparent textarea binding.
  */
 

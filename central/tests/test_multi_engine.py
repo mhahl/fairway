@@ -111,7 +111,7 @@ def test_host_enrollment_sync_profiles_and_allow_only_subtraction(app, client):
                 expires_at=now + 3600,
             )
         )
-        # IP inside trusted_proxy CIDR — subtracted for Web, KEPT for Host firewall!
+        # IP inside trusted_proxy CIDR: subtracted for Web, KEPT for Host firewall!
         s.add(
             Decision(
                 target="173.245.48.55",
@@ -124,7 +124,7 @@ def test_host_enrollment_sync_profiles_and_allow_only_subtraction(app, client):
                 expires_at=now + 3600,
             )
         )
-        # IP inside explicit allowlist — subtracted for BOTH Web and Host!
+        # IP inside explicit allowlist: subtracted for BOTH Web and Host!
         s.add(
             Decision(
                 target="198.51.100.10",

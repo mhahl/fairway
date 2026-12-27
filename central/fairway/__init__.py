@@ -1,3 +1,3 @@
-"""Fairway Central — Collaborative WAF & Intrusion Prevention Server."""
+"""Fairway Central: Collaborative WAF & Intrusion Prevention Server."""
 
 __version__ = "1.0.1"
