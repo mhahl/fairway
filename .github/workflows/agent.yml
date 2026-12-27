@@ -117,7 +117,7 @@ jobs:
           set -euo pipefail
           bash agent/packaging/build-tarball.sh "${{ needs.version.outputs.pkg_version }}" dist
           ls -la dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fairway-agent-tarball
           path: dist/fairway-agent-*.tar.gz
@@ -193,7 +193,7 @@ jobs:
             'Dec 15 12:00:01 host sshd[101]: Failed password for invalid user admin from 203.0.113.5 port 54321 ssh2' \
             'Dec 15 12:00:02 host sshd-session[102]: Invalid user deploy from 2001:db8::9 port 44444' \
             | fairway-agent test-log --json | grep -q 'ssh.auth_failed'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fairway-agent-rpm-${{ matrix.distro }}
           path: rpms-${{ matrix.distro }}/*.rpm
