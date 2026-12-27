@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/caddyserver/caddy/v2 v2.11.9
-	github.com/gaissmai/bart v0.30.0
+	github.com/gaissmai/bart v0.31.3
 	go.uber.org/zap v1.28.0
 )
 
